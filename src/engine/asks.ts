@@ -29,7 +29,8 @@ export const SYSTEM_KEEP = '保持暂停'
 
 /** 告警的唯一实现：追加全局 events.log，属于某个链接的再追加该链接的 events.jsonl，最后发 alert 事件。 */
 export async function raiseAlert(deps: Pick<EngineDeps, 'stores' | 'emit'>, code: AlertCode, linkId: LinkId | undefined, text: string): Promise<void> {
-  await deps.stores.events.log('[' + code + '] ' + (linkId ? linkId + ' ' : '') + text)
+  const label = linkId ? (await deps.stores.links.get(linkId))?.label : undefined
+  await deps.stores.events.log({ type: code, ...(linkId ? { link_id: linkId } : {}), ...(label ? { label } : {}), text })
   if (linkId) await deps.stores.events.append(linkId, { kind: 'alert:' + code, text })
   deps.emit({ type: 'alert', code, link_id: linkId, text })
 }
@@ -106,9 +107,10 @@ export function validateAnswers(req: AskRequest, answers: AskAnswer[]): AskAnswe
       if (!text) errors.push(at + '需要填写文字')
       if (selected.length > 0) errors.push(at + '是自由填写题，不能选选项')
     } else if (q.kind === 'single') {
-      if (selected.length + (other ? 1 : 0) !== 1) errors.push(at + '单选必须恰好选一个，或只填「其他」')
+      if (selected.length > 1) errors.push(at + '单选最多选一个选项')
+      else if (selected.length === 0 && !other) errors.push(at + '单选需要选一个选项，或填写「其他」')
     } else {
-      if (selected.length < 1) errors.push(at + '多选至少选一个')
+      if (selected.length < 1 && !a.note?.trim()) errors.push(at + '多选需要至少选一个选项，或填写补充说明')
       if (other) errors.push(at + '多选没有「其他」')
     }
     const rec: AskAnswer = { index: i, selected }
@@ -126,6 +128,8 @@ export interface AskEngine {
   create(link: LinkRecord, req: AskRequest): Promise<{ ask_id: string; hold_sent: boolean }>
   await(link: LinkRecord, askId: string, waitMs: number, signal: AbortSignal): Promise<AskPoll>
   answer(askId: string, answers: AskAnswer[]): Promise<void>
+  /** 管理员在详情页恢复暂停：上限翻倍并继续调度；暂停求助还没结束时等同答「恢复并提高上限」，已答「保持暂停」时直接恢复。 */
+  restoreUsage(id: LinkId): Promise<void>
   createSystem(link: LinkRecord, action: AskRecord['system_action']): Promise<AskRecord>
   cancelAll(id: LinkId, reason: AskRecord['cancelled_reason']): Promise<void>
 }
@@ -175,10 +179,10 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
       return out
     })
 
-  const applyUsageRestore = async (link: LinkRecord, ask: AskRecord): Promise<boolean> => {
-    const action = ask.system_action
-    if (!action || link.paused?.ask_id !== ask.id) return false
-    const key = LIMIT_KEY[action.limit]
+  /** 暂停的恢复：把触发暂停的那一项上限翻倍、清暂停标记；调用方持有该链接的锁。 */
+  const applyUsageRestore = async (link: LinkRecord): Promise<boolean> => {
+    if (!link.paused) return false
+    const key = LIMIT_KEY[link.paused.reason]
     await stores.links.update(link.id, (l) => { l.limits[key] *= 2; delete l.paused })
     const u = await stores.usage.get(link.id)
     if (u.paused_reason !== undefined) { delete u.paused_reason; await stores.usage.save(link.id, u) }
@@ -202,7 +206,7 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
           await stores.messages.append(cur.id, { role: 'agent', kind: 'hold', text, file_ids: [], client_visible: true, takeover: cur.mode === 'manual', ask_id: rec.id })
         }
         await stores.events.append(cur.id, { kind: 'ask_created', text: norm.reason, data: { ask_id: rec.id } })
-        await stores.events.log('求助 ' + cur.label + '（' + cur.id + '）：' + norm.reason)
+        await stores.events.log({ type: 'help', link_id: cur.id, label: cur.label, text: norm.reason })
         deps.emit({ type: 'help_new', link_id: cur.id, ask_id: rec.id })
         if (holdNeeded) deps.emit({ type: 'message', link_id: cur.id })
         return { ask_id: rec.id, hold_sent: holdNeeded }
@@ -255,7 +259,7 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
         const done = await stores.asks.update(linkId, askId, (x) => { x.status = 'answered'; x.answers = normalized; x.answered_at = nowIso() })
         if (done.origin === 'system' && normalized[0].selected[0] === SYSTEM_RESTORE) {
           const cur = await stores.links.get(linkId)
-          if (cur) restored = await applyUsageRestore(cur, done)
+          if (cur?.paused?.ask_id === done.id) restored = await applyUsageRestore(cur)
         }
         await stores.events.append(linkId, { kind: 'ask_answered', text: done.reason, data: { ask_id: askId } })
         deps.emit({ type: 'help_answered', link_id: linkId, ask_id: askId })
@@ -263,6 +267,22 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
       })
       wake(askId)
       if (restored) await deps.tick(linkId)
+    },
+
+    async restoreUsage(id) {
+      const link = await stores.links.get(id)
+      if (!link?.paused) return
+      const ask = await stores.asks.get(id, link.paused.ask_id)
+      if (ask?.status === 'pending') { await engine.answer(ask.id, [{ index: 0, selected: [SYSTEM_RESTORE] }]); return }
+      let restored = false
+      await withLink(id, async () => {
+        const cur = await stores.links.get(id)
+        if (!cur?.paused) return
+        restored = await applyUsageRestore(cur)
+        await stores.events.append(id, { kind: 'usage_restored', text: '管理员恢复暂停' })
+        deps.emit({ type: 'link_updated', link_id: id })
+      })
+      if (restored) await deps.tick(id)
     },
 
     async createSystem(link, action) {
@@ -282,7 +302,7 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
       }
       await stores.asks.add(link.id, rec)
       await stores.events.append(link.id, { kind: 'ask_created', text: rec.reason, data: { ask_id: rec.id, origin: 'system' } })
-      await stores.events.log('系统求助 ' + link.label + '（' + link.id + '）：' + rec.background)
+      await stores.events.log({ type: 'help', link_id: link.id, label: link.label, text: rec.background })
       deps.emit({ type: 'help_new', link_id: link.id, ask_id: rec.id })
       return rec
     },

@@ -7,6 +7,11 @@ import type { Core } from './context.js'
 const DAY = 86_400_000
 const HOUR = 3_600_000
 const PROBE_INTERVAL_MS = 60_000
+/** 定时器每分钟触发，实际间隔会在 60 秒上下抖动；差一点不到 60 秒也算到点，避免隔轮才测。 */
+const PROBE_JITTER_MS = 1_000
+/** 停会话重试的升级告警：第 5 次、第 30 次，之后每 60 次失败重发一次。 */
+const STOP_ESCALATE_AT = [5, 30]
+const STOP_ESCALATE_EVERY = 60
 const PREVIEW_ALERT_INTERVAL_MS = HOUR
 
 const ENDABLE: LinkRecord['status'][] = ['active', 'preparing', 'prepare_failed']
@@ -38,10 +43,38 @@ export async function endLink(core: Core, id: string, reason: 'expired' | 'revok
     return next
   })
   if (!ended) return null
-  await core.stopSession(ended)
+  if (!(await core.stopSession(ended))) await markStopPending(core, id, true)
   if (reason === 'expired') await core.alert('expired', id, '链接已到期')
   await refreshSelfTestBanner(core)
   return ended
+}
+
+async function markStopPending(core: Core, id: string, pending: boolean): Promise<void> {
+  await withLink(id, async () => {
+    const cur = await core.stores.links.get(id)
+    if (!cur || !!cur.stop_pending === pending) return
+    await core.stores.links.update(id, (l) => { if (pending) l.stop_pending = true; else delete l.stop_pending })
+  })
+}
+
+const stopRetries = new Map<string, number>()
+
+/**
+ * 已到期或已收回但会话没能停下的链接：每分钟重试停会话，成功后清除标记。
+ * 每次失败都由 stopSession 告警会刷屏，重试只在第 5、30 次与之后每 60 次失败时升级告警。
+ */
+async function retryStop(core: Core, link: LinkRecord): Promise<void> {
+  if (await core.stopSession(link, { quiet: true })) {
+    stopRetries.delete(link.id)
+    await markStopPending(core, link.id, false)
+    await core.stores.events.append(link.id, { kind: 'stop_retry_ok', text: '会话已停止' })
+    return
+  }
+  const n = (stopRetries.get(link.id) ?? 0) + 1
+  stopRetries.set(link.id, n)
+  if (STOP_ESCALATE_AT.includes(n) || (n > 30 && (n - 30) % STOP_ESCALATE_EVERY === 0)) {
+    await core.alert('stop_failed', link.id, '会话已重试停止 ' + n + ' 次仍未停下，预览端口可能仍在对外提供服务：' + link.label)
+  }
 }
 
 /** 延期：有效或已过期的链接，从「当前到期时间与现在中较晚者」起算；自创建起累计不得超过 max_total_days。 */
@@ -118,6 +151,7 @@ export async function lifecyclePass(core: Core): Promise<void> {
       if (left <= 0) await endLink(core, l.id, 'expired')
       else if (left <= DAY) await notifyOnce(core, l, 'ttl:' + l.expires_at, '链接将在 24 小时内到期：' + l.label)
     } else if ((l.status === 'expired' || l.status === 'revoked') && l.cleanup_at) {
+      if (l.stop_pending) await retryStop(core, l)
       const left = Date.parse(l.cleanup_at) - now
       if (left <= 0) await cleanupLink(core, l)
       else if (left <= DAY) await notifyOnce(core, l, 'cleanup:' + l.cleanup_at, '工作区将在 24 小时内清理，需要合回请尽快处理：' + l.label)
@@ -134,7 +168,7 @@ export async function previewProbePass(core: Core): Promise<void> {
     if (l.status !== 'active') continue
     for (const a of await core.stores.artifacts.list(l.id)) {
       if (a.kind !== 'preview' || a.port === undefined) continue
-      if (a.last_probe_at && now - Date.parse(a.last_probe_at) < PROBE_INTERVAL_MS) continue
+      if (a.last_probe_at && now - Date.parse(a.last_probe_at) < PROBE_INTERVAL_MS - PROBE_JITTER_MS) continue
       const reachable = await probePreview(a.port)
       await withLink(l.id, () => core.stores.artifacts.update(l.id, a.id, (x) => { x.reachable = reachable; x.last_probe_at = new Date(now).toISOString() }))
       if (reachable !== a.reachable) core.emit({ type: 'link_updated', link_id: l.id })

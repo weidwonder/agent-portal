@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureGuardFiles, verifyGuardFiles, scanGlobalInstructions, loadCoreTexts } from '../../src/guard/texts.js'
@@ -103,6 +103,21 @@ test('AC-050 verifyGuardFiles：就绪时返回路径；缺失、权限不符、
     await assert.rejects(verifyGuardFiles(data, [data]), /writable|可写/)
     await chmod(ok.globalFile, 0o644)
     await assert.rejects(verifyGuardFiles(data, []), /0444|权限/)
+  } finally { await tmp.cleanup() }
+})
+
+test('AC-050 verifyGuardFiles：守则文件换成符号链接被拒；属主不是当前用户被拒', async () => {
+  const tmp = await makeTmp('guard')
+  try {
+    const data = join(tmp.dir, 'data'); const src = await srcDir(tmp.dir, 'G\n', 'X\n')
+    const ok = await ensureGuardFiles(data, src)
+    const myUid = process.getuid!()
+    await assert.rejects(verifyGuardFiles(data, [], { uid: myUid + 1 }), /属主/)
+    assert.deepEqual(await verifyGuardFiles(data, [], { uid: myUid }), ok)
+    // 把 guard.md 换成指向另一份 0444 文件的符号链接：链接目标内容无关紧要，链接本身就不允许
+    const other = join(tmp.dir, 'other.md'); await writeFile(other, 'G\n'); await chmod(other, 0o444)
+    await rm(ok.guardFile, { force: true }); await symlink(other, ok.guardFile)
+    await assert.rejects(verifyGuardFiles(data, []), /不是普通文件/)
   } finally { await tmp.cleanup() }
 })
 

@@ -60,3 +60,16 @@ test('答复校验：与题目一一对应、标签合法、单选恰好一个�
   assert.equal(validateAnswers(multi, [{ index: 0, selected: ['是', '否'] }])[0].selected.length, 2)
   assert.throws(() => validateAnswers(multi, [{ index: 0, selected: [] }]), ValidationError)
 })
+
+test('FR-013 答复口径与收件箱界面一致：单选可选项加「其他」同填，多选可只写补充说明', () => {
+  const r = sampleRequest()
+  const both = validateAnswers(r, [{ index: 0, selected: ['是'], other: '再加一条' }])[0]
+  assert.deepEqual([both.selected, both.other], [['是'], '再加一条'])
+  assert.throws(() => validateAnswers(r, [{ index: 0, selected: [], other: '  ' }]), ValidationError, '单选什么都没填仍拒绝')
+  assert.throws(() => validateAnswers(r, [{ index: 0, selected: ['是', '否'], other: 'x' }]), ValidationError, '单选最多一个选项')
+  const multi = { ...r, questions: [{ ...r.questions[0], kind: 'multi' as const }] }
+  const noteOnly = validateAnswers(multi, [{ index: 0, selected: [], note: '只写说明' }])[0]
+  assert.deepEqual([noteOnly.selected, noteOnly.note], [[], '只写说明'])
+  assert.throws(() => validateAnswers(multi, [{ index: 0, selected: [], note: '   ' }]), ValidationError, '多选选项与说明都空仍拒绝')
+  assert.throws(() => validateAnswers(multi, [{ index: 0, selected: ['是'], other: 'x' }]), ValidationError, '多选没有「其他」')
+})

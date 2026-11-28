@@ -36,7 +36,7 @@ export interface World {
 const settle = async (): Promise<void> => { for (let i = 0; i < 3; i++) await new Promise<void>((r) => { setImmediate(r) }) }
 let counter = 0
 
-export async function makeWorld(opts: { maxActive?: number | null; turnMinutes?: number } = {}): Promise<World> {
+export async function makeWorld(opts: { maxActive?: number | null; turnMinutes?: number; scenarioTurnMinutes?: number } = {}): Promise<World> {
   const tmp = await makeTmp('turns')
   const clock = new FakeClock()
   const stores = createStores(tmp.dir, clock)
@@ -67,6 +67,7 @@ export async function makeWorld(opts: { maxActive?: number | null; turnMinutes?:
   const deps: TurnDeps = {
     stores, clock, ids, alert, emit, usage,
     config: { limits: { max_active_turns: opts.maxActive ?? null, turn_minutes: opts.turnMinutes ?? 30 } },
+    ...(opts.scenarioTurnMinutes === undefined ? {} : { turnMinutes: () => opts.scenarioTurnMinutes as number }),
     runnerFor: () => counting,
     selectSeat: async () => w.seatResult.value,
     taskContext: async (link) => ({ manifest, texts: { preamble: 'PREAMBLE ' + link.envelope_tag, instruction: 'INSTRUCTION' } }),

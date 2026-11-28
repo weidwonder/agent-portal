@@ -32,6 +32,17 @@ test('AC-012 令牌不存在 401；失效 410；准备中 503', async () => {
   try { assert.deepEqual(await guard.resolveClient('NOPE', '10.0.0.1', false), { error: 401 }) } finally { await tmp.cleanup() }
 })
 
+test('AC-024 有效期已过但状态仍是 active：立即 410，并触发转入到期', async () => {
+  const { tmp, clock, st } = await open()
+  try {
+    const expired: string[] = []
+    const guard = createIpGuard({ links: st.links, clock, alert: () => {}, expire: (l) => { expired.push(l.id) } })
+    await clock.advance(8 * 86_400_000)
+    assert.deepEqual(await guard.resolveClient(TOKEN, '10.0.0.1', false), { error: 410 })
+    assert.deepEqual(expired, ['lk_00000001'])
+  } finally { await tmp.cleanup() }
+})
+
 test('AC-012 锁定后同 IP 正常，其他 IP 403 且 10 分钟内同 IP 只通知一次', async () => {
   const { tmp, guard, alerts, clock } = await open({ ip_lock: { locked: true, ip: '10.0.0.1' }, client: { ip: '10.0.0.1', ips_seen: ['10.0.0.1'] } })
   try {

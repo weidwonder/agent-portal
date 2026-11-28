@@ -22,6 +22,7 @@ export interface LinkRecord {
   ttl_days: 1 | 7 | 14 | 30
   created_at: IsoTime; expires_at: IsoTime
   ended_at?: IsoTime; ended_reason?: 'expired' | 'revoked'; cleanup_at?: IsoTime
+  stop_pending?: boolean // 到期或收回时会话没能停下：生命周期检查每分钟重试，停下后清除
   status: LinkStatus; mode: Mode
   runner: RunnerKind; self_test: boolean; seat?: string // seat：首次起会话前选定，续聊沿用
   paused?: { reason: UsageLimit; at: IsoTime; ask_id: string }

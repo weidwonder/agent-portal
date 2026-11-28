@@ -8,6 +8,7 @@ import { createPortal, type Portal, type PortalOptions } from '../../src/core/po
 import { makePasswordHash } from '../../src/http/admin/login.js'
 import { startServers, type RunningServers } from '../../src/server.js'
 import { FakeRunner } from '../../src/runner/fake.js'
+import type { Exec } from '../../src/runner/dwc.js'
 import type { PortalConfig } from '../../src/types/config.js'
 import { FakeClock } from './fakeClock.js'
 import { makeGitRepo } from './gitFixture.js'
@@ -99,7 +100,12 @@ export async function makeEnv(o: EnvOptions = {}): Promise<Env> {
   if ('error' in loaded) throw new Error('测试配置不合法：' + loaded.error.join('；'))
   const clock = new FakeClock()
   const fake = new FakeRunner(clock)
-  const portal = await createPortal({ config: loaded.config, configPath: cfgPath, clock, fakeRunner: fake, ...(o.portal ?? {}) })
+  // 启动自检要运行 dwc --help；测试机没有 dwc，默认替身只应答 --help，其余命令仍按「不可用」处理。
+  const defaultExec: Exec = async (argv) => {
+    if (argv.includes('--help')) return { stdout: 'usage', stderr: '', exitCode: 0 }
+    throw new Error('dwc 不可用（测试默认替身）')
+  }
+  const portal = await createPortal({ config: loaded.config, configPath: cfgPath, clock, fakeRunner: fake, exec: defaultExec, ...(o.portal ?? {}) })
   await portal.start()
   const servers = await startServers(portal, loaded.config.listen)
   const adminBase = 'http://127.0.0.1:' + admin

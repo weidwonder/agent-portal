@@ -53,7 +53,7 @@ function makeWorld(): World {
   const link = sampleLink({ label: '产品经理甲', client: { ip: '192.168.50.31', host_name: '甲的电脑', ips_seen: [] }, params: { project: 'Ace', branch: 'feat/x' } })
   const row = (id: string, label: string, st: LinkRow['display_status'], over: Partial<LinkRow> = {}): LinkRow => ({
     id, label, client: { ip: '10.0.0.' + id.length }, ip_lock: { locked: false }, scenario: 'prd', params: { project: 'Ace', branch: 'feat/' + id },
-    display_status: st, expires_in_days: 7, self_test: false, mode: 'auto', last_activity: new Date().toISOString(), ...over,
+    display_status: st, expires_in_days: 7, self_test: false, mode: 'auto', queued: false, last_activity: new Date().toISOString(), ...over,
   })
   return {
     authed: false, me: { admin_name: '管理员' }, calls: [], es: null, mergeConflictOnce: false,
@@ -64,7 +64,8 @@ function makeWorld(): World {
         { id: 'art_1', kind: 'preview', title: '原型预览', note: '3 页', registered_at: '', url: 'http://192.168.50.20:7311/', port: 7311, reachable: true }],
       files: [{ id: 'f_1', name: '流程图.png', bytes: 2048, sha256: 'x', ts: '2026-11-26T02:05:00.000Z', direction: 'client_to_agent' },
         { id: 'f_2', name: 'PRD.docx', bytes: 4096, sha256: 'y', ts: '2026-11-26T02:06:00.000Z', direction: 'agent_to_client' }],
-      asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, release: false, ip_lock: true, merge_back: true },
+      asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: true },
+      queued: false,
     },
     pending: [], history: [ask('old_1', { status: 'answered', answers: [{ index: 0, selected: ['保留'] }], answered_at: '2026-11-25T08:00:00.000Z' })],
     scenarios: [
@@ -207,9 +208,9 @@ describe('管理台冒烟', () => {
     assert.equal(chips.done, '已完成 0')
     t.q('.ap-chip[data-filter=work]').click()
     assert.equal(t.all('#ap-rows tr').length, 2)
-    assert.equal(t.all('#ap-rows tr .ap-lock').length, 0)
+    assert.equal(t.all('#ap-rows tr .ap-lock.is-locked').length, 0, '没锁的行是空心锁')
     t.q('.ap-chip[data-filter=help]').click()
-    assert.equal(t.all('#ap-rows tr .ap-lock').length, 1, '锁定的链接带锁')
+    assert.equal(t.all('#ap-rows tr .ap-lock.is-locked').length, 1, '锁定的链接是实心锁')
   })
 
   it('没有待处理求助时无红色计数、无横幅，收件箱显示空态但历史仍在（AC-018）', async () => {
@@ -280,7 +281,7 @@ describe('管理台冒烟', () => {
     await t.go('#/inbox')
     t.q('[data-other="0"]').click()
     t.q('[data-other-in="0"]').type('四级')
-    assert.ok(!t.q('.ap-qtab[data-qtab=0]').classList.contains('is-done') === false)
+    assert.ok(t.q('.ap-qtab[data-qtab=0]').classList.contains('is-done'), '「其他」写了字，这一题标为已答')
     t.w.es!.emit({ type: 'help_answered', link_id: 'x', ask_id: 'other' })
     await flush()
     assert.equal(t.q('[data-other-in="0"]').value, '四级')
@@ -358,6 +359,64 @@ describe('管理台冒烟', () => {
     t.q('#ap-paused [data-act=unpause]').click()
     await flush()
     assert.ok(t.w.calls.some((c) => c.path.endsWith('/unpause')))
+  })
+
+  it('一览：IP 悬停电脑名，锁图标可点且先确认；已接管与排队标出，顶部有排队数（FR-029 FR-008 AC-037）', async () => {
+    const w = makeWorld()
+    w.rows[0].client = { ip: '10.0.0.5', host_name: '甲的电脑' }
+    w.rows[1].mode = 'manual'
+    w.rows[2].mode = 'takeover_pending'; w.rows[2].queued = true
+    const t = await boot({ world: w })
+    const first = t.all('#ap-rows tr')[0]
+    assert.equal(first.querySelector('[data-col=ip]')!.getAttribute('title'), '甲的电脑')
+    t.all('#ap-rows tr')[0].querySelector('[data-act=row-lock]')!.click()
+    t.q('.ap-modal [data-act=confirm]').click()
+    await flush()
+    assert.deepEqual(t.w.calls.find((c) => c.path === '/links/a/ip-lock')!.body, { locked: true })
+    assert.match(t.all('#ap-rows tr')[1].textContent, /已接管/)
+    assert.match(t.all('#ap-rows tr')[2].textContent, /待接管/); assert.match(t.all('#ap-rows tr')[2].textContent, /排队中/)
+    assert.doesNotMatch(t.all('#ap-rows tr')[0].textContent, /排队中|已接管/)
+    assert.equal(t.q('#ap-queued').visible, true); assert.match(t.q('#ap-queued').textContent, /^1 个链接在排队/)
+  })
+
+  it('详情：接管等待中可取消接管；已接管与排队标出（FR-015 FR-029）', async () => {
+    const t = await boot()
+    t.w.detail.link.mode = 'takeover_pending'
+    t.w.detail.actions.cancel_takeover = true; t.w.detail.actions.takeover = false
+    t.w.detail.queued = true
+    await t.go('#/links/lk_00000001')
+    assert.match(t.q('#ap-banner').textContent, /接管等待中/)
+    assert.match(t.q('.ap-side').textContent, /待接管/); assert.match(t.q('.ap-side').textContent, /排队中/)
+    t.q('#ap-banner [data-act=cancel-takeover]').click()
+    await flush()
+    assert.ok(t.w.calls.some((c) => c.method === 'POST' && c.path === '/links/lk_00000001/cancel-takeover'))
+  })
+
+  it('详情：产物有登记时间与完整可见范围说明；文件可点开也可下载；已删除文件在对话里带标记（FR-018 AC-025 FR-017）', async () => {
+    const t = await boot()
+    t.w.detail.artifacts.push({ id: 'art_2', kind: 'file', title: '方案', note: '', registered_at: '2026-11-26T03:04:00.000Z', file_id: 'f_2' })
+    t.w.detail.files[0].deleted_at = '2026-11-26T05:00:00.000Z'
+    t.w.detail.messages.push(msg(7, 'client', '看这个', { file_ids: ['f_1'] }))
+    await t.go('#/links/lk_00000001')
+    const vis = t.q('#ap-vis').textContent
+    for (const k of ['对网段内可见', '不受 IP 锁约束', '收回/到期即停止']) assert.ok(vis.includes(k), k)
+    assert.match(t.q('[data-reg=art_2]').textContent, /^登记于 \d{2}-\d{2} /)
+    assert.match(t.q('[data-art=art_2]').textContent, /PRD\.docx/)
+    assert.equal(t.all('[data-art=art_2] .ap-fname').length, 1, '产物里的文件名可点击')
+    assert.equal(t.all('[data-file=f_2] [data-act=download-file]').length, 1, '往来文件逐个有下载入口')
+    assert.equal(t.all('[data-file=f_1] [data-act=download-file]').length, 0, '已删除的没有')
+    assert.match(t.q('[data-file-ref=f_1]').textContent, /流程图\.png（已删除）/)
+  })
+
+  it('详情：IP 锁先过确认层', async () => {
+    const t = await boot()
+    await t.go('#/links/lk_00000001')
+    t.q('[data-act=ip-lock]').click()
+    assert.equal(t.all('.ap-modal').length, 1)
+    assert.equal(t.w.calls.some((c) => c.path.endsWith('/ip-lock')), false, '确认前不调接口')
+    t.q('.ap-modal [data-act=confirm]').click()
+    await flush()
+    assert.deepEqual(t.w.calls.find((c) => c.path.endsWith('/ip-lock'))!.body, { locked: true })
   })
 
   it('合回：改动清单标出非文档类，确认带 digest；清单变化(409)后重新读取', async () => {
@@ -440,6 +499,28 @@ describe('管理台冒烟', () => {
     assert.equal(post.body.params.project, 'Ace')
     assert.match(t.q('#new-url').textContent, /\/l\/TTTT/)
     assert.equal(t.q('#new-words').value.includes('请打开此链接'), true)
+  })
+
+  it('新建链接：可选填四项用量上限，留空不带，填了随请求提交，非正整数拒绝（FR-001）', async () => {
+    const w = makeWorld(); w.me = { admin_name: '管理员', link_limits: { daily_turns: 50, disk_mb: 2048, file_mb: 50, exchange_mb: 500 } }
+    const t = await boot({ world: w })
+    t.q('[data-act=open-new]').click()
+    await flush()
+    assert.equal(t.all('[data-limit]').length, 4)
+    assert.equal(t.q('[data-limit=daily_turns]').getAttribute('placeholder'), '默认 50')
+    t.q('#new-who').value = '丙'
+    t.q('select[data-param=project]').value = 'Ace'; t.q('select[data-param=project]').dispatch('change')
+    await flush()
+    t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
+    t.q('[data-limit=daily_turns]').value = 'abc'
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.match(t.q('#new-errors').textContent, /每日回合数必须是正整数/)
+    assert.equal(t.w.calls.some((c) => c.method === 'POST' && c.path === '/links'), false)
+    t.q('[data-limit=daily_turns]').value = '5'; t.q('[data-limit=file_mb]').value = '10'
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.deepEqual(t.w.calls.find((c) => c.method === 'POST' && c.path === '/links')!.body.limits, { daily_turns: 5, file_mb: 10 })
   })
 
   it('新建链接：配置打开自测时出现选项并随请求提交', async () => {

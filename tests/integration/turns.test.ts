@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { renderT13 } from '../../src/guard/texts.js'
 import { retryRunner, recoverActiveLinks } from '../../src/engine/lifecycle.js'
 import type { MessageRecord } from '../../src/types/message.js'
 import { makeWorld, type World } from './turn-harness.js'
@@ -333,6 +334,18 @@ test('出站脱敏：交付的是脱敏后的文本', async () => withWorld(asyn
   assert.deepEqual(replies.map((m) => m.text), [T07])
 }))
 
+test('重启窗口：回复已写入存档但回合进度没记上时，重进不重复交付同一回合的回复', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一回合回复', { afterMs: 5_000 })
+  await say(w, id, '你好')
+  // 模拟崩溃前已把第 1 回合的回复写进存档
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '第一回合回复', file_ids: [], client_visible: true, takeover: false, turn: 1 })
+  await w.drive(id, 10)
+  const replies = (await visibleAgent(w, id)).filter((m) => m.text === '第一回合回复')
+  assert.equal(replies.length, 1)
+  assert.equal((await w.stores.turn.get(id)).delivered_round, 1, '进度照常记上')
+}))
+
 test('仅同步（deliver_reply=false）：回复只存档，对方不可见', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   w.runner.reply('已收到同步')
@@ -350,7 +363,9 @@ test('回复超过 64 KB：全文存为发给对方的文件，消息里只放�
   await say(w, id, '你好'); await w.drive(id, 1)
   const [m] = await visibleAgent(w, id)
   assert.ok(Buffer.byteLength(m.text) < 64 * 1024)
-  assert.ok(big.startsWith(m.text))
+  assert.ok(m.text.startsWith('甲'.repeat(2000) + '\n\n'), '开头部分原样保留')
+  assert.equal(m.text, '甲'.repeat(2000) + '\n\n' + renderT13({ chars: 30_000, file: 'reply-1.md' }), '末尾说明含总字数与附件名')
+  assert.match(m.text, /30000/); assert.match(m.text, /reply-1\.md/)
   assert.equal(m.file_ids.length, 1)
   const rec = (await w.stores.files.list(id)).find((f) => f.id === m.file_ids[0])!
   assert.equal(rec.direction, 'agent_to_client'); assert.equal(rec.bytes, Buffer.byteLength(big))
@@ -368,6 +383,16 @@ test('回合超时：告警一次，不杀会话', async () => withWorld(async (
   assert.equal(w.events.filter((e) => e.type === 'alert' && e.code === 'turn_timeout').length, 1)
   assert.equal((await w.runner.poll({ kind: 'fake', name: 'fake-1' })).state, 'running')
 }, { turnMinutes: 1 }))
+
+test('场景级回合时限覆盖全局：全局 30 分钟、场景 1 分钟，1 分钟后告警', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('很慢', { afterMs: 10 * 60_000 })
+  await say(w, id, '你好')
+  await w.drive(id, 59)
+  assert.ok(!w.events.some((e) => e.type === 'alert' && e.code === 'turn_timeout'))
+  await w.drive(id, 3)
+  assert.equal(w.events.filter((e) => e.type === 'alert' && e.code === 'turn_timeout').length, 1)
+}, { turnMinutes: 30, scenarioTurnMinutes: 1 }))
 
 test('会话在回合中消失：条目回到 pending，回合回到 idle，按失败计数重试', async () => withWorld(async (w) => {
   const { id } = await w.addLink()

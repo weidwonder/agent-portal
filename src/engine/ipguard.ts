@@ -17,6 +17,8 @@ export interface IpGuardDeps {
   clock: Clock
   /** 管理员告警：落 events.log 与推送由调用方负责。 */
   alert: (code: 'ip_mismatch' | 'new_ip', link: LinkRecord, text: string) => void | Promise<void>
+  /** 有效期已过但状态还是 active 的链接：立即转入到期（停会话、取消求助），调用方随后按 410 回复。 */
+  expire?: (link: LinkRecord) => void | Promise<void>
   /** 回环与本机网卡地址，自测链接只接受这些来源。 */
   localAddresses?: () => string[]
 }
@@ -51,12 +53,12 @@ export function createIpGuard(deps: IpGuardDeps) {
     return recent.length
   }
 
-  async function alertOnce(code: 'ip_mismatch', key: string, link: LinkRecord, text: string): Promise<void> {
+  async function alertOnce(key: string, link: LinkRecord, text: string): Promise<void> {
     const t = nowMs()
     const last = alerted.get(key)
     if (last !== undefined && t - last < ALERT_WINDOW_MS) return
     alerted.set(key, t)
-    await deps.alert(code, link, text)
+    await deps.alert('ip_mismatch', link, text)
   }
 
   async function resolveClient(token: Token, rawIp: string, entry: boolean): Promise<ResolveResult> {
@@ -65,9 +67,10 @@ export function createIpGuard(deps: IpGuardDeps) {
     if (!link) return { error: recordFailure(ip) > FAIL_LIMIT ? 429 : 401 }
     if (link.status === 'expired' || link.status === 'revoked' || link.status === 'cleaned') return { error: 410 }
     if (link.status === 'preparing' || link.status === 'prepare_failed') return { error: 503 }
+    if (Date.parse(link.expires_at) <= nowMs()) { await deps.expire?.(link); return { error: 410 } }
     if (link.self_test && !local().has(ip)) return { error: 403 }
     if (link.ip_lock.locked && link.ip_lock.ip !== undefined && normalizeIp(link.ip_lock.ip) !== ip) {
-      await alertOnce('ip_mismatch', link.id + '|' + ip, link, A.ipMismatch(link.label, ip))
+      await alertOnce(link.id + '|' + ip, link, A.ipMismatch(link.label, ip))
       return { error: 403 }
     }
     if (entry || link.client.ips_seen.includes(ip)) return { link }
@@ -89,11 +92,3 @@ export function createIpGuard(deps: IpGuardDeps) {
 }
 export type IpGuard = ReturnType<typeof createIpGuard>
 
-let current: IpGuard | null = null
-/** 装配时登记进程内唯一的 IpGuard，供模块级 resolveClient 使用。 */
-export function configureIpGuard(guard: IpGuard | null): void { current = guard }
-
-export function resolveClient(token: Token, ip: string, entry: boolean): Promise<ResolveResult> {
-  if (!current) return Promise.reject(new Error('ipguard is not configured'))
-  return current.resolveClient(token, ip, entry)
-}

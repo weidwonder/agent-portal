@@ -422,6 +422,8 @@
 .ap-nhint[hidden]{display:none}
 .ap-lock{border:0;background:transparent;cursor:pointer;padding:0 0 0 6px;vertical-align:middle;color:var(--muted-foreground)}
 .ap-lock .ap-lk{width:15px;height:15px}.ap-lock .ap-lk-on{display:none}.ap-lock.is-locked .ap-lk-on{display:inline}.ap-lock.is-locked .ap-lk-off{display:none}.ap-lock.is-locked{color:var(--foreground)}
+.ap-lock:not(.is-locked){opacity:.45}.ap-lock.is-locked svg{fill:currentColor}
+.ap-tag{margin-left:6px}
 .lk-o{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}.lk-s{fill:currentColor;stroke:currentColor;stroke-width:2}
 .ap-fname{border:0;background:transparent;padding:0;font:inherit;font-weight:600;color:var(--foreground);text-decoration:underline;text-underline-offset:2px;cursor:pointer;text-align:left;word-break:break-all}
 .ap-fname:hover{color:var(--success)}

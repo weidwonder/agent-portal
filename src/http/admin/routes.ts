@@ -1,9 +1,10 @@
 import { createReadStream } from 'node:fs'
-import { json, readText, type Handler, type Route, type RouteRequest, type RouteResponse, type RouteTable } from '../router.js'
+import { json, type Handler, type Route, type RouteRequest, type RouteResponse, type RouteTable } from '../router.js'
 import { serveStatic, contentTypeFor } from '../static.js'
 import { sseResponse } from './sse.js'
 import { buildFileRoutes, type Opener } from './files.js'
 import { buildMergeRoutes } from './merge.js'
+import { BadRequest, readJson } from './body.js'
 import { SESSION_TTL_MS, type LoginGuard } from './login.js'
 import type { AdminFacade, CreateLinkRequest } from '../../types/api.js'
 import type { AskAnswer } from '../../types/ask.js'
@@ -12,7 +13,6 @@ import type { Clock } from '../../util/clock.js'
 import { TooLargeError, ValidationError } from '../../util/errors.js'
 
 export const COOKIE_NAME = 'portal_admin'
-const BODY_LIMIT = 1024 * 1024
 
 /** 管理接口用到、但 AdminFacade 之外的依赖；由装配层（S12）提供。 */
 export interface AdminDeps {
@@ -32,12 +32,10 @@ export interface AdminDeps {
   /** 覆盖「恢复暂停」的默认实现（答复暂停求助「恢复并提高上限」）。 */
   unpause?: (id: LinkId) => Promise<void>
   /** GET /me 返回给管理台的能力开关：是否允许建自测链接、直接 claude 运行器是否可选；缺省都为 false。 */
-  capabilities?: () => { allow_unconfined: boolean; claude_enabled: boolean }
+  capabilities?: () => { allow_unconfined: boolean; claude_enabled: boolean; link_limits?: { daily_turns: number; disk_mb: number; file_mb: number; exchange_mb: number } }
   /** 允许的 Host 主机名；默认只放行回环名，挡 DNS 重绑定。 */
   allowedHosts?: string[]
 }
-
-class BadRequest extends Error {}
 
 const WRITE = new Set(['POST', 'PUT', 'DELETE', 'PATCH'])
 const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]']
@@ -59,15 +57,6 @@ function cookieOf(header: string | undefined): string | undefined {
     if (i > 0 && part.slice(0, i).trim() === COOKIE_NAME) return part.slice(i + 1).trim()
   }
   return undefined
-}
-
-async function readJson(req: RouteRequest): Promise<Record<string, unknown>> {
-  const raw = await readText(req.body, BODY_LIMIT)
-  if (raw.trim() === '') return {}
-  let v: unknown
-  try { v = JSON.parse(raw) } catch { throw new BadRequest('请求体不是合法 JSON') }
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new BadRequest('请求体必须是 JSON 对象')
-  return v as Record<string, unknown>
 }
 
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
@@ -165,6 +154,7 @@ export function buildAdminRoutes(f: AdminFacade, auth: LoginGuard, deps: AdminDe
       const cancel = (await readJson(req)).cancel_ask
       await f.takeover(req.params.id, { cancelAsk: cancel === true }); return json(200, { ok: true })
     }),
+    r('POST', '/links/:id/cancel-takeover', async (req) => { await f.cancelTakeover(req.params.id); return json(200, { ok: true }) }),
     r('GET', '/links/:id/release-preview', async (req) => json(200, await f.releasePreview(req.params.id))),
     r('POST', '/links/:id/release', async (req) => {
       const note = (await readJson(req)).note

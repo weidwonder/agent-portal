@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { Readable } from 'node:stream'
-import { T } from '../guard/texts.js'
+import { renderT13, T } from '../guard/texts.js'
 import type { Stores } from '../store/index.js'
 import type { TurnEngine } from '../types/engine.js'
 import { idleTurn } from '../store/turn.js'
@@ -23,6 +23,8 @@ export interface TurnDeps {
   clock: Clock
   ids: Ids
   config: { limits: { max_active_turns: number | null; turn_minutes: number } }
+  /** 该链接的回合时限（分钟）：场景清单的 limits.turn_minutes 覆盖全局；缺省取 config.limits.turn_minutes。 */
+  turnMinutes?(link: LinkRecord): number
   runnerFor(link: LinkRecord): Runner
   /** 首次起会话前选座；选不出返回 null。 */
   selectSeat(link: LinkRecord): Promise<string | null>
@@ -47,7 +49,7 @@ const GATE = '__turn-gate__'
 
 type StepResult = 'again' | 'stop'
 
-export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; dispose(): void; whenIdle(): Promise<void> } {
+export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; isQueued(id: LinkId): boolean; dispose(): void; whenIdle(): Promise<void> } {
   const { stores } = d
   const now = (): Date => d.clock.now()
   const iso = (): string => now().toISOString()
@@ -235,9 +237,10 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     if (s.state === 'idle' && s.round > t.round_before) { await finish(link, t, s); return 'stop' }
     if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail); return 'stop' }
     const key = link.id + ':' + t.batch_id
-    if (t.sent_at && !timedOut.has(key) && now().getTime() - Date.parse(t.sent_at) > d.config.limits.turn_minutes * 60_000) {
+    const limitMin = d.turnMinutes?.(link) ?? d.config.limits.turn_minutes
+    if (t.sent_at && !timedOut.has(key) && now().getTime() - Date.parse(t.sent_at) > limitMin * 60_000) {
       timedOut.add(key)
-      await d.alert('turn_timeout', link.id, '回合已超过 ' + d.config.limits.turn_minutes + ' 分钟仍未结束')
+      await d.alert('turn_timeout', link.id, '回合已超过 ' + limitMin + ' 分钟仍未结束')
     }
     return 'stop'
   }
@@ -259,10 +262,15 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
           const w = await stores.files.writeBodyStream(link.id, fileId, name, Readable.from([Buffer.from(text)]), Buffer.byteLength(text))
           await stores.files.add(link.id, { id: fileId, name, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client' })
           fileIds.push(fileId)
-          text = [...text].slice(0, REPLY_HEAD_CHARS).join('')
+          const all = [...text]
+          text = all.slice(0, REPLY_HEAD_CHARS).join('') + '\n\n' + renderT13({ chars: all.length, file: name })
         }
-        await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
-        d.emit({ type: 'message', link_id: link.id })
+        // 写入回复与记下 delivered_round 之间崩溃时重进：该回合的回复已在存档里，不再追加第二份。
+        const already = (await stores.messages.readAll(link.id)).some((m) => m.role === 'agent' && m.kind === 'chat' && m.turn === s.round)
+        if (!already) {
+          await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
+          d.emit({ type: 'message', link_id: link.id })
+        }
       } else {
         await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text: reply, file_ids: [], client_visible: false, takeover: false, turn: s.round })
       }
@@ -331,6 +339,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       await tick(id)
     },
     queuedCount: () => queued.size,
+    isQueued: (id) => queued.has(id),
     dispose() { disposed = true; for (const c of timers.values()) c(); timers.clear() },
     async whenIdle() { while (background.size > 0) await Promise.all([...background]) },
   }

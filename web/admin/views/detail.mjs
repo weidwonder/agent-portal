@@ -1,5 +1,5 @@
 import { ApiError } from '../api.mjs'
-import { append, badge, btn, confirmDialog, fmtBytes, fmtDuration, fmtTime, h, icon, modal, replace, showError, toast } from './util.mjs'
+import { append, badge, btn, confirmDialog, fmtBytes, fmtDuration, fmtTime, h, icon, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
 
 // 本机默认软件只打开这些类型；其余走下载。服务端另有白名单兜底（eng-spec §3.3）。
 const OPENABLE = /\.(png|jpe?g|gif|webp|pdf|txt|md)$/i
@@ -23,6 +23,11 @@ export async function renderDetail(app, id) {
   const side = h('aside', { class: 'ap-side', id: 'ap-side' })
 
   const fileName = (fid) => (d.files.find((f) => f.id === fid) || {}).name || fid
+  /** 对话与产物里引用的文件名；本体已删除的加「（已删除）」。 */
+  const fileLabel = (fid) => {
+    const f = d.files.find((x) => x.id === fid)
+    return f ? (f.deleted_at ? f.name + '（已删除）' : f.name) : fid
+  }
   const pendingAsk = () => d.asks.find((a) => a.status === 'pending')
 
   function msgEl(m) {
@@ -31,7 +36,7 @@ export async function renderDetail(app, id) {
     return h('div', { class: 'ap-msg ' + cls, 'data-role': m.role, 'data-seq': String(m.seq) },
       h('div', { class: 'ap-mhead' }, h('b', {}, who), h('span', { class: 'ap-muted' }, fmtTime(m.ts)),
         m.takeover ? h('span', { class: 'ap-dir ap-in2' }, '接管期间') : null, m.kind === 'hold' ? h('span', { class: 'ap-dir ap-in2' }, '等待语') : null),
-      h('div', { class: 'ap-mbody' }, m.text, m.file_ids.map((fid) => h('span', { class: 'ap-thumb' }, icon('file'), fileName(fid)))))
+      h('div', { class: 'ap-mbody' }, m.text, m.file_ids.map((fid) => h('span', { class: 'ap-thumb', 'data-file-ref': fid }, icon('file'), fileLabel(fid)))))
   }
 
   function drawChat() {
@@ -48,7 +53,8 @@ export async function renderDetail(app, id) {
       replace(banner, icon('lock'), '你已接管对话：代理暂停自动回复，你写的内容会直接发给' + d.link.label + '。接管期间已往来 ',
         h('b', { id: 'ap-tk-n' }, String(n)), ' 条。', d.actions.release ? btn('交还给代理', { cls: 'ap-sm', act: 'release', onclick: doRelease }) : null)
     } else if (mode === 'takeover_pending') {
-      replace(banner, icon('clock'), '接管等待中：代理这一轮的回复交付后生效。')
+      replace(banner, icon('clock'), '接管等待中：代理这一轮的回复交付后生效。',
+        d.actions.cancel_takeover ? btn('取消接管', { cls: 'ap-sm', act: 'cancel-takeover', onclick: act(() => app.api.cancelTakeover(id), '已取消接管') }) : null)
     }
     const p = d.link.paused
     pausedBar.hidden = !p
@@ -84,6 +90,16 @@ export async function renderDetail(app, id) {
     if (ok) await act(() => app.api.takeover(id, !!pend), '已接管')()
   }
 
+  /** 点锁先确认：锁定会让其他电脑被拒绝，解除会放开。 */
+  async function toggleIpLock() {
+    const l = d.link
+    const next = !l.ip_lock.locked
+    const ok = await confirmDialog(next
+      ? { title: '锁定到这台电脑', text: '锁定后，只有「' + l.client.ip + '」这台电脑能用这条链接，换电脑会被拒绝。', confirmText: '锁定' }
+      : { title: '解除锁定', text: '解除后，其他电脑也能打开这条链接（新来源会通知你）。', confirmText: '解除' })
+    if (ok) await act(() => app.api.setIpLock(id, next), next ? '已锁定' : '已解除锁定')()
+  }
+
   const fileBtn = (f) => {
     if (f.deleted_at) return h('span', { class: 'ap-muted' }, f.name + '（已删除）')
     if (OPENABLE.test(f.name)) return h('button', { class: 'ap-fname', type: 'button', 'data-act': 'open-file', onclick: act(() => app.api.openFile(id, f.id)) }, f.name)
@@ -93,10 +109,10 @@ export async function renderDetail(app, id) {
   function drawSide() {
     const l = d.link
     const lockBtn = h('button', { class: 'ap-lock' + (l.ip_lock.locked ? ' is-locked' : ''), type: 'button', 'data-act': 'ip-lock', disabled: !d.actions.ip_lock || !l.client.ip,
-      title: l.ip_lock.locked ? '已锁定到这台电脑，点击解锁' : '锁定到这台电脑', onclick: act(() => app.api.setIpLock(id, !l.ip_lock.locked)) }, icon('lock', 'icon ap-lk'))
+      title: l.ip_lock.locked ? '已锁定到这台电脑，点击解锁' : '锁定到这台电脑', onclick: toggleIpLock }, icon('lock', 'icon ap-lk'))
     const session = h('div', { class: 'ap-card' }, h('div', { class: 'ap-ct' }, '代理与会话'),
       h('dl', { class: 'ap-kv' },
-        kv('代理状态', badge(d.display_status, l.paused), l.agent.runner_failed ? h('span', { class: 'ap-warn' }, '　代理没有起来') : null),
+        kv('代理状态', badge(d.display_status, l.paused), modeTag(l.mode), queueTag(d.queued), l.agent.runner_failed ? h('span', { class: 'ap-warn' }, '　代理没有起来') : null),
         kv('运行方式', l.runner),
         kv('对方电脑', h('span', { class: 'ap-ip', id: 'ap-ip' }, l.client.ip || '尚未来访'), l.client.host_name ? ' · ' + l.client.host_name : '', lockBtn),
         kv('会话', d.session.name || '尚未开始'),
@@ -105,15 +121,17 @@ export async function renderDetail(app, id) {
         kv('有效期', fmtTime(l.expires_at) + ' 到期')),
       l.status === 'prepare_failed' ? h('div', { class: 'ap-nhint ap-bad', style: 'position:static;width:auto;margin-top:8px' }, '工作区准备失败：' + (l.prepare_error || '')) : null)
 
+    const artFile = (fid) => { const f = d.files.find((x) => x.id === fid); return f ? fileBtn(f) : fid }
     const arts = h('div', { class: 'ap-card' }, h('div', { class: 'ap-ct' }, '代理登记的产物'),
-      h('div', { class: 'ap-muted ap-xs', id: 'ap-vis' }, '预览地址不带令牌：局域网内知道地址的人都能打开，只放可以给对方看的内容。'),
+      h('div', { class: 'ap-muted ap-xs', id: 'ap-vis' }, '预览地址对网段内可见，不受 IP 锁约束，链接收回/到期即停止；地址不带令牌，只放可以给对方看的内容。'),
       d.artifacts.length === 0 ? h('div', { class: 'ap-noprod' }, '代理还没登记产物')
         : h('div', { class: 'ap-prods' }, d.artifacts.map((a) => h('div', { class: 'ap-item ap-prod', 'data-art': a.id },
           icon(a.kind === 'preview' ? 'eye' : 'file'),
           h('div', {}, h('b', {}, a.title), h('div', { class: 'ap-muted ap-xs' }, a.note),
+            h('div', { class: 'ap-muted ap-xs', 'data-reg': a.id }, '登记于 ' + fmtTime(a.registered_at)),
             a.kind === 'preview' ? [h('div', { class: 'ap-muted ap-xs ap-mono' }, a.url || ('端口 ' + a.port)),
               h('div', { class: 'ap-xs ' + (a.reachable === false ? 'ap-warn' : 'ap-ok') }, a.reachable === false ? '局域网内暂时连不上' : '局域网内可访问')]
-              : a.file_id ? h('div', { class: 'ap-xs' }, fileName(a.file_id)) : null)))))
+              : a.file_id ? h('div', { class: 'ap-xs' }, artFile(a.file_id)) : null)))))
 
     const live = d.files
     const files = h('div', { class: 'ap-card' },
@@ -130,6 +148,7 @@ export async function renderDetail(app, id) {
             h('div', { class: 'ap-muted ap-xs' }, h('span', { class: 'ap-dir ' + (f.direction === 'agent_to_client' ? 'ap-out' : 'ap-in2') }, f.direction === 'agent_to_client' ? '代理 → 对方' : '对方 → 代理'),
               '　' + fmtBytes(f.bytes) + ' · ' + fmtTime(f.ts), f.note ? ' · ' + f.note : '')),
           f.deleted_at ? null : h('div', { class: 'ap-fcol ap-facts' },
+            h('a', { class: 'ap-lnk', href: app.api.fileUrl(id, f.id), download: f.name, 'data-act': 'download-file' }, '下载'),
             h('button', { class: 'ap-lnk', type: 'button', 'data-act': 'reveal', onclick: act(() => app.api.revealFile(id, f.id)) }, '在访达中显示'),
             h('button', { class: 'ap-lnk', type: 'button', 'data-act': 'delete-file', onclick: async () => {
               if (await confirmDialog({ title: '删除文件', text: '删除「' + f.name + '」的本体，记录保留。删除后无法恢复。', confirmText: '删除', danger: true })) await act(() => app.api.deleteFile(id, f.id), '已删除')()
@@ -139,6 +158,7 @@ export async function renderDetail(app, id) {
     const ops = h('div', { class: 'ap-card' }, h('div', { class: 'ap-ct' }, '操作'), h('div', { class: 'ap-acts' },
       btn('查看代理运行日志', { icon: 'file', act: 'open-log', onclick: () => openLog(app, id) }),
       a.takeover ? btn(pendingAsk() ? '取消求助并接管' : '接管对话', { icon: 'user', act: 'takeover', onclick: doTakeover }) : null,
+      a.cancel_takeover ? btn('取消接管', { icon: 'user', act: 'cancel-takeover-op', onclick: act(() => app.api.cancelTakeover(id), '已取消接管') }) : null,
       a.release && d.link.mode !== 'manual' ? btn('交还给代理', { icon: 'user', act: 'release', onclick: doRelease }) : null,
       a.retry_prepare ? btn(d.link.status === 'prepare_failed' ? '重试准备' : '重试起会话', { icon: 'loader', act: 'retry-prepare', onclick: act(() => app.api.retryPrepare(id), '已重试') }) : null,
       a.extend ? btn('延期 7 天', { icon: 'calendar', act: 'extend', onclick: async () => {

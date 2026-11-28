@@ -1,4 +1,5 @@
-import { json, readText, type Route } from '../router.js'
+import { json, type Route } from '../router.js'
+import { readJson } from './body.js'
 import type { AdminFacade } from '../../types/api.js'
 import { ValidationError } from '../../util/errors.js'
 
@@ -10,9 +11,7 @@ export function buildMergeRoutes(f: AdminFacade): Route[] {
     {
       method: 'POST', pattern: base + '/merge-back',
       handler: async (req) => {
-        const raw = await readText(req.body, 64 * 1024)
-        let digest: unknown
-        try { digest = (JSON.parse(raw || '{}') as { digest?: unknown }).digest } catch { throw new ValidationError(['请求体不是合法 JSON']) }
+        const digest = (await readJson(req, 64 * 1024)).digest
         if (typeof digest !== 'string' || digest === '') throw new ValidationError(['digest 必填：请先查看合回预览'])
         // 清单变了就不执行：管理员须重看。门面里的核对是第二道，这里先挡一次并带回新预览。
         const preview = await f.mergePreview(req.params.id)

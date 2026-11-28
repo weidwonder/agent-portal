@@ -9,6 +9,8 @@ import { clip } from './external.js'
 
 export interface TakeoverEngine {
   takeover(id: LinkId, o: { cancelAsk: boolean }): Promise<void>
+  /** 接管等待中（takeover_pending）取消接管，回到 auto；已经 manual 的用交还。 */
+  cancelTakeover(id: LinkId): Promise<void>
   releasePreview(id: LinkId): Promise<ReleasePreview>
   release(id: LinkId, note?: string): Promise<void>
 }
@@ -66,6 +68,18 @@ export function createTakeoverEngine(deps: EngineDeps, asks: Pick<AskEngine, 'ca
         await stores.events.append(id, { kind: 'takeover', text: idle ? 'manual' : 'takeover_pending' })
         deps.emit({ type: 'link_updated', link_id: id })
       })
+    },
+
+    async cancelTakeover(id) {
+      await withLink(id, async () => {
+        const l = await stores.links.get(id)
+        if (!l || l.status !== 'active') throw new EngineError(410, 'link not active')
+        if (l.mode !== 'takeover_pending') throw new EngineError(409, '链接不在接管等待中')
+        await stores.links.update(id, (x) => { x.mode = 'auto'; delete x.takeover })
+        await stores.events.append(id, { kind: 'takeover_cancelled', text: 'auto' })
+        deps.emit({ type: 'link_updated', link_id: id })
+      })
+      await deps.tick(id)
     },
 
     async releasePreview(id) {

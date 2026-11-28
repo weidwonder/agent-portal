@@ -87,6 +87,18 @@ export function badge(status, paused) {
   return h('span', { class: 'ap-badge ' + s.cls }, s.label)
 }
 
+/** 接管状态标：manual 显示「已接管」，等回合交付的显示「待接管」；auto 不显示。 */
+export function modeTag(mode) {
+  if (mode === 'manual') return h('span', { class: 'ap-badge ap-b-help ap-tag', 'data-tag': 'mode' }, '已接管')
+  if (mode === 'takeover_pending') return h('span', { class: 'ap-badge ap-b-wait ap-tag', 'data-tag': 'mode' }, '待接管')
+  return null
+}
+
+/** 并发上限下排队等名额。 */
+export function queueTag(queued) {
+  return queued ? h('span', { class: 'ap-badge ap-b-wait ap-tag', 'data-tag': 'queued' }, '排队中') : null
+}
+
 let toastTimer = null
 export function toast(text) {
   document.querySelector('.ap-toast')?.remove()

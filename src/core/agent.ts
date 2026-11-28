@@ -7,6 +7,7 @@ import { HttpError, TooLargeError, ValidationError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import { safeJoin, sanitizeFileName } from '../util/safepath.js'
 import type { Core } from './context.js'
+import { endLink } from './lifecycle.js'
 
 const MiB = 1024 * 1024
 const PROBE_TIMEOUT_MS = 3000
@@ -22,7 +23,7 @@ export function probePreview(port: number): Promise<boolean> {
 }
 
 /** 对方可访问的预览地址：public_base 的协议与主机，端口换成预览端口。 */
-export function previewUrl(publicBase: string, port: number, path?: string): string {
+function previewUrl(publicBase: string, port: number, path?: string): string {
   const u = new URL(publicBase)
   return u.protocol + '//' + u.hostname + ':' + port + '/' + (path ?? '').replace(/^\/+/, '')
 }
@@ -49,7 +50,11 @@ export function createAgentFacade(core: Core): AgentFacade {
   }
 
   return {
-    resolve: (key) => stores.links.findByKey(key),
+    async resolve(key) {
+      const link = await stores.links.findByKey(key)
+      if (link?.status === 'active' && Date.parse(link.expires_at) <= core.clock.now().getTime()) return (await endLink(core, link.id, 'expired')) ?? link
+      return link
+    },
 
     ask: (link, req) => core.asks.create(link, req),
     awaitAsk: (link, askId, waitMs, signal) => core.asks.await(link, askId, waitMs, signal),

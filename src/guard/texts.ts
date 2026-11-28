@@ -28,6 +28,11 @@ export function renderT04(s: { reason: string; admin_name: string; verb: string;
   return '稍等，因为' + s.reason + '，我在请' + s.admin_name + s.verb + s.matter + '。'
 }
 
+/** T13 回复超过 64 KB 时接在截取开头之后的说明：总字数与完整内容所在的附件。 */
+export function renderT13(s: { chars: number; file: string }): string {
+  return '（回复较长，这里只显示开头；完整内容共 ' + s.chars + ' 字，见附件 ' + s.file + '）'
+}
+
 /** 只给管理员看的告警与引导文字（events.log、管理台），不会出现在对方侧。 */
 export const A = {
   ipMismatch: (label: string, ip: string): string => '链接「' + label + '」收到来自 ' + ip + ' 的请求，已拒绝：该链接已锁定到另一台电脑',
@@ -138,14 +143,15 @@ const inside = (root: string, path: string): boolean => {
  * 启动与派发前的核验：两份文件存在、是普通文件（非链接）、权限恰为 0444、属主是当前进程用户，
  * 且真实路径不在任何可写根之内。任一不符抛错（拒绝启动 / 拒绝派发）。
  */
-export async function verifyGuardFiles(dataDir: string, writableRoots: string[]): Promise<GuardFiles> {
+export async function verifyGuardFiles(dataDir: string, writableRoots: string[], opts: { uid?: number } = {}): Promise<GuardFiles> {
   const p = guardPaths(dataDir)
+  const uid = opts.uid ?? (typeof process.getuid === 'function' ? process.getuid() : undefined)
   for (const file of [p.guardFile, p.globalFile]) {
     let st
     try { st = await lstat(file) } catch { throw new Error('守则文件缺失：' + file) }
     if (!st.isFile()) throw new Error('守则文件不是普通文件：' + file)
     if ((st.mode & 0o777) !== 0o444) throw new Error('守则文件权限不是 0444：' + file)
-    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) throw new Error('守则文件属主不是当前用户：' + file)
+    if (uid !== undefined && st.uid !== uid) throw new Error('守则文件属主不是当前用户：' + file)
     const real = await realpath(file)
     for (const root of writableRoots) {
       const realRoot = await realpath(resolve(root)).catch(() => resolve(root))

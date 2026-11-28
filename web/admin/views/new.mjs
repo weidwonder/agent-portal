@@ -2,6 +2,8 @@ import { ApiError } from '../api.mjs'
 import { append, btn, h, icon, modal, replace, showError, toast } from './util.mjs'
 
 const TTLS = [1, 7, 14, 30]
+// 四项用量上限：键与服务端 link.limits 一致；留空走配置里的默认值（占位文字显示默认值）。
+const LIMITS = [['daily_turns', '每日回合数'], ['disk_mb', '磁盘占用（MB）'], ['file_mb', '单个文件（MB）'], ['exchange_mb', '文件往来总量（MB）']]
 
 /**
  * 新建链接：可搜索的场景列表 → 场景卡片与参数表单 → 「给谁」、有效期、排除目录、运行方式、（配置打开时）自测。
@@ -23,6 +25,8 @@ export async function openNewLink(app, onCreated) {
   const who = h('input', { class: 'ap-in', id: 'new-who', maxlength: '40', placeholder: '例如：产品经理甲' })
   const ttl = h('select', { class: 'ap-in', id: 'new-ttl' }, TTLS.map((d) => h('option', { value: String(d), selected: d === 14 }, d + ' 天')))
   const excl = h('textarea', { class: 'ap-in ap-ta2', id: 'new-excl', placeholder: '每行一个目录，对方的工作区里不会有它们' })
+  const defaults = (app.me && app.me.link_limits) || {}
+  const limitInputs = LIMITS.map(([key, label]) => ({ key, label, input: h('input', { class: 'ap-in', type: 'number', min: '1', step: '1', 'data-limit': key, placeholder: defaults[key] === undefined ? '默认' : '默认 ' + defaults[key] }) }))
   let runner = 'dwc'
   const claudeOk = !!(app.me && app.me.claude_enabled)
   const radios = h('div', { class: 'ap-radios' },
@@ -96,6 +100,8 @@ export async function openNewLink(app, onCreated) {
       h('div', {}, h('label', { class: 'ap-lab' }, '给谁（备注名）*'), who),
       h('div', {}, h('label', { class: 'ap-lab' }, '有效期'), ttl)),
     h('label', { class: 'ap-lab' }, '追加排除目录（可选）'), excl,
+    h('label', { class: 'ap-lab' }, '用量上限（可选，留空用默认）'),
+    h('div', { class: 'ap-two' }, limitInputs.map((x) => h('div', {}, h('label', { class: 'ap-lab ap-xs' }, x.label), x.input))),
     h('label', { class: 'ap-lab' }, '运行方式'), radios, selfTestRow, errBox)
   append(m.body, [body])
   drawList(); drawCard()
@@ -117,6 +123,14 @@ export async function openNewLink(app, onCreated) {
       scenario: selected.name, params: { ...values }, label, ttl_days: Number(ttl.value), runner,
       exclude_paths: excl.value.split('\n').map((s) => s.trim()).filter(Boolean),
     }
+    const limits = {}
+    for (const x of limitInputs) {
+      const v = x.input.value.trim()
+      if (v === '') continue
+      if (!/^[1-9]\d*$/.test(v)) return errors([x.label + '必须是正整数'])
+      limits[x.key] = Number(v)
+    }
+    if (Object.keys(limits).length) req.limits = limits
     if (selfTest.checked) req.self_test = true
     create.disabled = true
     try {

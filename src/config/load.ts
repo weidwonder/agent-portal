@@ -101,5 +101,9 @@ export function reloadConfig(path: string, current: PortalConfig): { config: Por
   for (const f of STATIC_FIELDS) {
     if (JSON.stringify(next[f]) !== JSON.stringify(cur[f])) { ignored.push(f); next[f] = cur[f] }
   }
+  // 管理员口令哈希只在启动时读入登录守卫，重载不换：保留旧值并列入 ignored，改口令后需重启。
+  const nextAdmin = next.admin as { password_hash: string }
+  const curAdmin = cur.admin as { password_hash: string }
+  if (nextAdmin.password_hash !== curAdmin.password_hash) { ignored.push('admin.password_hash'); nextAdmin.password_hash = curAdmin.password_hash }
   return { config: next as unknown as PortalConfig, ignored }
 }

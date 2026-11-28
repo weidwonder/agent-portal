@@ -135,12 +135,13 @@ function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
+    // 超限后不再保存，但把请求读完再回 413：直接断开连接，客户端收不到状态码，只看到连接重置。
     req.on('data', (c) => {
       size += c.length
-      if (size > MAX_BODY) { reject(new Error('body too large')); req.destroy(); return }
+      if (size > MAX_BODY) { chunks.length = 0; return }
       chunks.push(c)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('end', () => (size > MAX_BODY ? reject(new Error('body too large')) : resolve(Buffer.concat(chunks).toString('utf8'))))
     req.on('error', reject)
   })
 }
@@ -222,7 +223,7 @@ export function createPreviewServer(opts) {
 
   async function postEvent(rel) {
     if (!agent) return
-    const body = JSON.stringify({ title: EVENT_TITLE, text: '原型 ' + rel + ' 有新的页面写回', dedupe_key: rel })
+    const body = JSON.stringify({ title: EVENT_TITLE, text: '原型 ' + rel + ' 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作', dedupe_key: rel })
     for (let attempt = 1; attempt <= EVENT_MAX_ATTEMPTS; attempt++) {
       try {
         const r = await doFetch(agent.api.replace(/\/+$/, '') + '/agent/events', {
