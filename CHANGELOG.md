@@ -4,5 +4,6 @@
 
 ## 未发布
 
+- 新增：S7 代理接口（监听 C）路由与鉴权，以及代理命令 `agent-cli/portal.mjs`（ask / say / send-file / register / event / whoami）。
 - 内部：S0 骨架——TypeScript 工程与 npm 脚本、公共类型（链接、消息、求助、运行器、场景、配置、三个门面、事件）、配置加载与校验、原子写 / JSONL / 链接互斥锁 / 标识 / 路径防护、各链接存储对象、假运行器与测试辅助（假时钟、临时目录、git 夹具、HTTP 客户端、桩门面、运行器契约）。
 - 内部：设计定稿、工程 spec、测试方案与并行实现的 coding plan 入库（尚无实现代码）。
