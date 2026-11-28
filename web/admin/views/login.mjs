@@ -4,7 +4,7 @@ import { btn, h } from './util.mjs'
 /** 登录页：口令登录；失败延迟与锁定由服务端给出，页面只显示结果。 */
 export function renderLogin(app) {
   const pw = h('input', { class: 'ap-in', type: 'password', id: 'login-pw', placeholder: '管理口令', autocomplete: 'current-password' })
-  const msg = h('div', { class: 'ap-nhint ap-bad', hidden: true, style: 'position:static;width:auto;border:0;box-shadow:none;padding:0' })
+  const msg = h('div', { class: 'ap-nhint ap-bad', id: 'login-msg', hidden: true, style: 'position:static;width:auto;border:0;box-shadow:none;padding:0' })
   const go = btn('登录', { cls: 'ap-primary', act: 'login' })
   go.type = 'submit'
   const form = h('form', { class: 'ap-card ap-login', onsubmit: async (ev) => {

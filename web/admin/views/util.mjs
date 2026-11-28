@@ -36,6 +36,23 @@ export function icon(name, cls = 'icon') {
   return svg
 }
 
+/** 锁图标：与原型同一套两个 SVG（空心 lk-off、实心 lk-on），由 .ap-lock / .is-locked 切换显示。 */
+export function lockIcons() {
+  const svg = (cls, bodyCls, d) => {
+    const s = document.createElementNS(SVG_NS, 'svg')
+    s.setAttribute('class', 'ap-lk ' + cls)
+    s.setAttribute('viewBox', '0 0 24 24')
+    const rect = document.createElementNS(SVG_NS, 'rect')
+    for (const [k, v] of Object.entries({ x: '5', y: '11', width: '14', height: '9', rx: '2', class: bodyCls })) rect.setAttribute(k, v)
+    const path = document.createElementNS(SVG_NS, 'path')
+    path.setAttribute('d', d)
+    path.setAttribute('class', 'lk-o')
+    s.append(rect, path)
+    return s
+  }
+  return [svg('ap-lk-off', 'lk-o', 'M8 11V8a4 4 0 0 1 7.5-1.5'), svg('ap-lk-on', 'lk-s', 'M8 11V8a4 4 0 0 1 8 0v3')]
+}
+
 export function btn(label, { icon: ic, cls = '', onclick, title, disabled, act } = {}) {
   return h('button', { class: 'ap-btn ' + cls, onclick, title, disabled, 'data-act': act, type: 'button' }, ic ? icon(ic) : null, label)
 }
@@ -45,6 +62,19 @@ export function fmtTime(iso) {
   if (!iso) return ''
   const d = new Date(iso)
   return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+}
+
+/** 今天 / 昨天 / 更早的 MM-DD HH:MM（原型里文件、产物与历史的时间写法）。 */
+export function fmtDayTime(iso, now = Date.now()) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const n = new Date(now)
+  const day = (x) => x.getFullYear() * 10000 + (x.getMonth() + 1) * 100 + x.getDate()
+  const yesterday = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1)
+  const hm = pad(d.getHours()) + ':' + pad(d.getMinutes())
+  if (day(d) === day(n)) return '今天 ' + hm
+  if (day(d) === day(yesterday)) return '昨天 ' + hm
+  return fmtTime(iso)
 }
 
 export function relTime(iso, now = Date.now()) {
@@ -89,14 +119,14 @@ export function badge(status, paused) {
 
 /** 接管状态标：manual 显示「已接管」，等回合交付的显示「待接管」；auto 不显示。 */
 export function modeTag(mode) {
-  if (mode === 'manual') return h('span', { class: 'ap-badge ap-b-help ap-tag', 'data-tag': 'mode' }, '已接管')
-  if (mode === 'takeover_pending') return h('span', { class: 'ap-badge ap-b-wait ap-tag', 'data-tag': 'mode' }, '待接管')
+  if (mode === 'manual') return h('span', { class: 'ap-badge ap-b-help ap-mtag', 'data-tag': 'mode' }, '已接管')
+  if (mode === 'takeover_pending') return h('span', { class: 'ap-badge ap-b-wait ap-mtag', 'data-tag': 'mode' }, '待接管')
   return null
 }
 
 /** 并发上限下排队等名额。 */
 export function queueTag(queued) {
-  return queued ? h('span', { class: 'ap-badge ap-b-wait ap-tag', 'data-tag': 'queued' }, '排队中') : null
+  return queued ? h('span', { class: 'ap-badge ap-b-wait ap-mtag', 'data-tag': 'queued' }, '排队中') : null
 }
 
 let toastTimer = null

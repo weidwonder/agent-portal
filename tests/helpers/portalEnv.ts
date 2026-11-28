@@ -92,6 +92,7 @@ export async function makeEnv(o: EnvOptions = {}): Promise<Env> {
     runner: { default: 'dwc', dwc: { command: ['dwc', 'sub'], quota_command: ['dwc', 'quota'], seats: ['s1'] }, claude: { enabled: false, command: 'claude' } },
     projects: { Proj: { path: project } },
     skills_dir: skills,
+    notify: { system: false }, // 测试默认不弹真实系统通知；要测的用例显式打开并注入 notifyExec
     ...(o.config ?? {}),
   }
   const cfgPath = join(tmp.dir, 'config.json')

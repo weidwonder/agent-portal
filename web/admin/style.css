@@ -422,8 +422,7 @@
 .ap-nhint[hidden]{display:none}
 .ap-lock{border:0;background:transparent;cursor:pointer;padding:0 0 0 6px;vertical-align:middle;color:var(--muted-foreground)}
 .ap-lock .ap-lk{width:15px;height:15px}.ap-lock .ap-lk-on{display:none}.ap-lock.is-locked .ap-lk-on{display:inline}.ap-lock.is-locked .ap-lk-off{display:none}.ap-lock.is-locked{color:var(--foreground)}
-.ap-lock:not(.is-locked){opacity:.45}.ap-lock.is-locked svg{fill:currentColor}
-.ap-tag{margin-left:6px}
+.ap-mtag{margin-left:6px}
 .lk-o{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}.lk-s{fill:currentColor;stroke:currentColor;stroke-width:2}
 .ap-fname{border:0;background:transparent;padding:0;font:inherit;font-weight:600;color:var(--foreground);text-decoration:underline;text-underline-offset:2px;cursor:pointer;text-align:left;word-break:break-all}
 .ap-fname:hover{color:var(--success)}
@@ -431,6 +430,11 @@
 .ap-lnk{border:0;background:transparent;padding:0;font-family:inherit;font-size:12px;color:var(--muted-foreground);text-decoration:underline;cursor:pointer}.ap-lnk:hover{color:var(--foreground)}
 .ap-thumb[data-act]{cursor:pointer}.ap-thumb[data-act]:hover{background:var(--muted)}
 /* ---- 管理台自有补充（原型是分屏展示，这里是整页应用） ---- */
+/* 类选择器上的 display（.ap-alert{display:flex} 等）会盖掉 hidden 属性；全局压回去，新增元素不必各写一条 [hidden] 规则。 */
+[hidden]{display:none !important}
+img.ap-thsvg{object-fit:cover}
+/* 窄窗口下标题栏允许换行（原型是固定宽度的展示稿）；宽度够时与原型一样是单行 52px。 */
+.app-bar{flex-wrap:wrap;height:auto;min-height:52px;row-gap:6px;padding-top:6px;padding-bottom:6px}
 body{min-height:100vh}
 .device{display:flex;flex-direction:column;min-height:100vh;max-width:1320px;margin:0 auto}
 .ap-modal{position:fixed}
@@ -440,5 +444,6 @@ body{min-height:100vh}
 .ap-selftest{position:sticky;top:0;z-index:800;padding:8px 16px;background:var(--destructive);color:var(--destructive-foreground);font-weight:600;text-align:center}
 .ap-selftest[hidden],.ap-nav[hidden]{display:none}
 .ap-ptabs{margin-bottom:8px}
-.ap-logbody{max-height:50vh;overflow:auto;line-height:1.7}
+.ap-drawer{display:flex;flex-direction:column}.ap-drawer .ap-ptabs{margin-bottom:0}
+.ap-drawer .ap-logbody{flex:1 1 auto;min-height:0;overflow:auto;line-height:1.7;white-space:pre-wrap;word-break:break-all}
 .app-bar .ap-nav{margin-right:auto}

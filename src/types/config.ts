@@ -26,6 +26,8 @@ export interface PortalConfig {
     ask_cli_wait_seconds: number; ask_reminder_minutes: number; ask_escalate_minutes: number; takeover_idle_minutes: number
   }
   retention: { workspace_days: number; ended_list_days: number; done_after_hours: number }
+  /** 提醒管理员的方式：system 为 true 时，在宿主（macOS）上弹系统通知；默认开启。 */
+  notify: { system: boolean }
 }
 
 /** 运行期可改项（settings.json）；缺字段取配置里的值。 */

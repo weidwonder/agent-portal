@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { isHuman, renderEntry, type EntryTexts } from '../../src/http/client/entry.js'
@@ -52,4 +54,26 @@ test('renderEntry：html 转义地址里的引号与尖括号', () => {
   const html = renderEntry(sampleLink({ token: 'T' }), 'html', texts, { public_base: 'https://p.example.com/a"b<c' } as PortalConfig)
   assert.ok(html.includes('a&quot;b&lt;c'))
   assert.ok(!html.includes('a"b'))
+})
+
+test('renderEntry html：右栏是 AI 读到的 Markdown 原文（转义），与 format=md 的输出一致，没有未展开的占位', () => {
+  const tpl = { ...texts, humanPage: '<pre>{{md_text}}</pre>' }
+  const link = sampleLink({ token: 'TOK123' })
+  const cfg2 = { public_base: 'https://p.example.com' } as PortalConfig
+  const md = renderEntry(link, 'md', tpl, cfg2)
+  const html = renderEntry(link, 'html', tpl, cfg2)
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\x22/g, '&quot;')
+  assert.equal(html, '<pre>' + esc(md) + '</pre>')
+  assert.ok(!html.includes('{{'))
+  assert.ok(!html.includes(link.agent_key))
+})
+
+test('真实的人提示页模板：左右两栏（人要做的 / AI 读到的），右栏装 Markdown，沿用原型主题，没有另一套蓝色', () => {
+  const tpl = readFileSync(join(import.meta.dirname, '../../core-text/client-human.html.tpl'), 'utf8')
+  assert.match(tpl, /class="two"/)
+  assert.match(tpl, /<pre class="doc">\{\{md_text\}\}<\/pre>/)
+  assert.match(tpl, /class="bar"><span class="mono">\{\{url\}\}/)
+  for (const k of ['--background: #f5f6f8', '--primary: #222', '--border: #e1e4e8']) assert.ok(tpl.includes(k), k)
+  assert.doesNotMatch(tpl, /#2563eb|#1d4ed8/)
+  assert.ok(tpl.includes('id="copy"') && tpl.includes('id="prompt"'))
 })

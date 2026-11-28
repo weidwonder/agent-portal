@@ -22,13 +22,28 @@ export function createNotifier(env) {
   const emitHint = (text) => { for (const f of hintListeners) f(text) }
 
   const DENIED_HINT = '浏览器挡住了通知：点地址栏左侧的锁形图标，把「通知」改为允许后刷新本页。页内提醒（标题闪烁与顶部横幅）不受影响。'
+  const DEFAULT_HINT = '浏览器还没有授权通知：点一下页面或「发一条测试通知」，在浏览器弹出的询问里选「允许」。在此之前只有页内提醒（标题闪烁与顶部横幅）。'
   const UNSUPPORTED_HINT = '这个浏览器不支持系统通知，只会有页内提醒（标题闪烁与顶部横幅）。'
 
   /** 授权状态提示：已授权返回空串。 */
   function hintFor(p) {
     if (p === 'denied') return DENIED_HINT
+    if (p === 'default') return DEFAULT_HINT
     if (p === 'unsupported') return UNSUPPORTED_HINT
     return ''
+  }
+
+  /**
+   * 浏览器还没授权（default）且通知开关开着时申请授权，返回最终状态。
+   * 通知开关默认是开的，不申请就永远弹不出来；申请必须在用户操作（点击）里调用，浏览器才肯弹询问。
+   */
+  async function ensurePermission() {
+    let p = permission()
+    if (!state.notify || p !== 'default' || !env.Notification?.requestPermission) return p
+    try { p = (await env.Notification.requestPermission()) ?? permission() } catch { p = permission() }
+    if (p === 'default') p = permission()
+    emitHint(hintFor(p))
+    return p
   }
 
   function beep() {
@@ -71,6 +86,7 @@ export function createNotifier(env) {
     get notifyOn() { return state.notify },
     get soundOn() { return state.sound },
     permission,
+    ensurePermission,
     onHint(fn) { hintListeners.add(fn); return () => hintListeners.delete(fn) },
 
     /** 打开开关时先申请授权；被拒时给出怎么在浏览器里打开的提示。 */

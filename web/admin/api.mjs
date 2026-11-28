@@ -75,6 +75,7 @@ export function createApi({ fetchImpl = (...a) => globalThis.fetch(...a), base =
     settings: () => req('GET', '/settings'),
     updateSettings: (s) => req('PUT', '/settings', s),
     notifyTest: () => req('POST', '/notify-test'),
+    notifySystemTest: () => req('POST', '/notify-system-test'),
     streamUrl: base + '/stream',
   }
 }

@@ -1,7 +1,9 @@
-import { badge, btn, confirmDialog, h, icon, modeTag, queueTag, relTime, replace, showError, toast } from './util.mjs'
+import { badge, btn, confirmDialog, fmtDayTime, h, icon, lockIcons, modeTag, queueTag, relTime, replace, showError, toast } from './util.mjs'
 import { openNewLink } from './new.mjs'
 
-const FILTERS = [['all', '全部'], ['help', '等管理员回答'], ['work', '代理在干活'], ['talk', '对话中'], ['wait', '等待对方打开'], ['done', '已完成'], ['expired', '已过期'], ['revoked', '已收回']]
+// 与原型一致：已过期与已收回合为一枚芯片。
+const FILTERS = [['all', '全部'], ['help', '等管理员回答'], ['work', '代理在干活'], ['talk', '对话中'], ['wait', '等待对方打开'], ['done', '已完成'], ['end', '已过期 / 已收回']]
+const matches = (r, k) => (k === 'all' ? true : k === 'end' ? r.display_status === 'expired' || r.display_status === 'revoked' : r.display_status === k)
 // 与原型一致的列宽；表头与数据行同在一张表里，列宽天然逐列相同。
 const COLS = [['给谁', 13], ['对方 IP', 12], ['场景', 11], ['项目与分支', 22], ['状态', 12], ['最后活动', 11], ['有效期', 9], ['', 10]]
 
@@ -25,7 +27,7 @@ export async function renderList(app) {
   const empty = h('div', { class: 'ap-muted ap-xs', hidden: true }, '没有符合的链接。')
   const queuedNote = h('div', { class: 'ap-muted ap-xs', id: 'ap-queued', hidden: true })
 
-  const count = (k) => (k === 'all' ? rows.length : rows.filter((r) => r.display_status === k).length)
+  const count = (k) => rows.filter((r) => matches(r, k)).length
 
   function drawBanner() {
     const n = app.pending.length
@@ -33,8 +35,8 @@ export async function renderList(app) {
     if (n === 0) return
     const who = [...new Set(app.pending.map((a) => a.link_label))].slice(0, 3).join('、')
     replace(banner, icon('alert-triangle'),
-      h('div', {}, h('b', {}, n + ' 条求助等你回答'), h('span', { class: 'ap-muted' }, '　' + who + ' 的代理在等你拿主意，对方此刻看到的是「稍等」。')),
-      btn('去回答', { cls: 'ap-primary ap-sm', act: 'go-inbox' }))
+      h('div', {}, h('b', {}, h('span', { class: 'ap-helpcount' }, String(n)), ' 条求助等你回答'), h('span', { class: 'ap-muted' }, '　' + who + ' 的代理在等你拿主意，对方此刻看到的是「稍等」。')),
+      btn('去回答', { cls: 'ap-sm', act: 'go-inbox' }))
   }
 
   function draw() {
@@ -42,7 +44,7 @@ export async function renderList(app) {
       class: 'ap-chip' + (k === filter ? ' is-on' : ''), 'data-filter': k, type: 'button',
       onclick: () => { filter = k; draw() },
     }, label + ' ' + count(k))))
-    const shown = filter === 'all' ? rows : rows.filter((r) => r.display_status === filter)
+    const shown = rows.filter((r) => matches(r, filter))
     replace(tbody, shown.map(rowEl))
     empty.hidden = shown.length > 0
     const q = rows.filter((r) => r.queued).length
@@ -63,17 +65,20 @@ export async function renderList(app) {
       if (!ok) return
       try { await app.api.setIpLock(r.id, next); toast(next ? '已锁定' : '已解除锁定'); await reload() } catch (e) { showError(e) }
     }
+    const ended = r.display_status === 'expired' || r.display_status === 'revoked'
+    const p = r.params || {}
+    const where = p.project || p.branch ? [p.project, p.branch].filter(Boolean) : Object.values(p)
     return h('tr', { class: 'ap-clickrow', 'data-link': r.id, 'data-st': r.display_status, onclick: () => app.go('#/links/' + encodeURIComponent(r.id)) },
-      h('td', {}, h('span', { class: 'ap-avatar' }, [...(r.label || '?')][0]), r.label, r.self_test ? h('span', { class: 'ap-badge ap-b-help', style: 'margin-left:6px' }, '自测') : null),
-      h('td', { class: 'ap-mono', 'data-col': 'ip', ...(r.client && r.client.host_name ? { title: r.client.host_name } : {}) },
-        hasIp ? r.client.ip : '—',
-        hasIp ? h('button', { class: 'ap-lock' + (locked ? ' is-locked' : ''), type: 'button', 'data-act': 'row-lock', title: locked ? '已锁定到这台电脑，点击解除' : '点击锁定到这台电脑', onclick: toggleLock }, icon('lock', 'icon ap-lk')) : null),
+      h('td', {}, h('span', { class: 'ap-avatar' }, [...(r.label || '?')][0]), r.label, r.self_test ? h('span', { class: 'ap-badge ap-b-help ap-mtag' }, '自测') : null),
+      h('td', { 'data-col': 'ip' },
+        hasIp ? h('span', { class: 'ap-ip', ...(r.client.host_name ? { title: '电脑名：' + r.client.host_name } : {}) }, r.client.ip) : h('span', { class: 'ap-muted' }, '—'),
+        hasIp ? h('button', { class: 'ap-lock' + (locked ? ' is-locked' : ''), type: 'button', 'data-act': 'row-lock', 'aria-label': '锁定 IP', title: locked ? '已锁定到这台电脑，点击解除' : '点一下锁定：只允许这个 IP 访问此链接', onclick: toggleLock }, lockIcons()) : null),
       h('td', {}, r.scenario),
-      h('td', { class: 'ap-mono', title: projectAndBranch(r) }, projectAndBranch(r)),
+      h('td', { title: projectAndBranch(r) }, where.flatMap((x, i) => (i ? [' · ', h('span', { class: 'ap-mono' }, x)] : [h('span', { class: 'ap-mono' }, x)]))),
       h('td', {}, badge(r.display_status, r.paused), modeTag(r.mode), queueTag(r.queued)),
-      h('td', { class: 'ap-muted' }, relTime(r.last_activity)),
-      h('td', {}, r.display_status === 'expired' || r.display_status === 'revoked' ? '已结束' : r.expires_in_days + ' 天'),
-      h('td', { class: 'ap-right' }, icon('chevron-right')))
+      h('td', { class: 'ap-muted' }, r.last_activity ? relTime(r.last_activity) : fmtDayTime(r.created_at) + ' 创建'),
+      h('td', { class: ended ? 'ap-muted' : '' }, ended ? (r.display_status === 'expired' ? '已过期' : '已收回') : '剩 ' + r.expires_in_days + ' 天'),
+      h('td', { class: 'ap-right' }, btn('查看', { cls: 'ap-sm', act: 'open-link', onclick: (ev) => { ev.stopPropagation(); app.go('#/links/' + encodeURIComponent(r.id)) } })))
   }
 
   const newBtn = btn('新建链接', { icon: 'plus', cls: 'ap-primary', act: 'open-new', onclick: () => openNewLink(app, async () => { rows = await app.api.listLinks(); draw() }) })

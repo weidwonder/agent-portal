@@ -19,6 +19,8 @@ import { linkBase } from '../http/client/entry.js'
 const DAY = 86_400_000
 const TTLS = [1, 7, 14, 30]
 const LABEL_MAX = 40
+const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+const REQUEST_ID_TTL_MS = 10 * 60_000
 const LIMIT_KEYS: (keyof LinkLimits)[] = ['daily_turns', 'disk_mb', 'file_mb', 'exchange_mb']
 
 /** 管理台看到的链接：不含代理密钥。 */
@@ -71,7 +73,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     return {
       id: l.id, label: l.label,
       client: { ...(l.client.ip ? { ip: l.client.ip } : {}), ...(l.client.host_name ? { host_name: l.client.host_name } : {}) },
-      ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, display_status: display,
+      ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, display_status: display, created_at: l.created_at,
       ...(times.length ? { last_activity: times.sort().at(-1)! } : {}),
       expires_in_days: Math.max(0, Math.ceil((Date.parse(l.expires_at) - nowMs()) / DAY)),
       self_test: l.self_test, mode: l.mode, ...(l.paused ? { paused: l.paused } : {}),
@@ -88,6 +90,53 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     }
   }
 
+  /** 管理台每次创建带一个 request_id：同一个 id 的并发或重发只建一条链接，返回同一份结果。 */
+  const created = new Map<string, { at: number; result: ReturnType<AdminFacade['createLink']> }>()
+
+  async function createLinkOnce(req: CreateLinkRequest): ReturnType<AdminFacade['createLink']> {
+    const cfg = core.cfg()
+    const pool = core.portPool()
+    // 自测链接不分配局域网放行（派发时 allow_inbound 为空），端口池未装不影响它。
+    if (!pool.ready && !req.self_test) throw new HttpError(409, A.firewallSteps(cfg, pool.missing))
+    const errors: string[] = []
+    const m = core.scenarios().get(req.scenario)
+    if (!m) errors.push('unknown scenario: ' + String(req.scenario))
+    if (!TTLS.includes(req.ttl_days)) errors.push('ttl_days must be one of ' + TTLS.join('/'))
+    const label = typeof req.label === 'string' ? req.label.trim() : ''
+    if (!label) errors.push('label is required')
+    else if (Array.from(label).length > LABEL_MAX) errors.push('label exceeds ' + LABEL_MAX + ' characters')
+    if (!core.runners().kinds().includes(req.runner)) errors.push('runner not available: ' + String(req.runner))
+    if (req.self_test && !cfg.allow_unconfined) errors.push('self_test requires allow_unconfined')
+    for (const [k, v] of Object.entries(req.limits ?? {})) {
+      if (!LIMIT_KEYS.includes(k as keyof LinkLimits) || !Number.isInteger(v) || (v as number) < 1) errors.push('invalid limit: ' + k)
+    }
+    const exclude = (req.exclude_paths ?? []).map((p) => (typeof p === 'string' ? p.trim() : '')).filter(Boolean)
+    if (exclude.some((p) => p.includes('..') || p.startsWith('/'))) errors.push('exclude_paths must be relative paths inside the project')
+    if (m) { errors.push(...validateParams(m, req.params ?? {}, cfg)); await checkTemplates(m, req, errors) }
+    if (errors.length > 0 || !m) throw new ValidationError(errors)
+
+    const created = core.clock.now()
+    const { turn_minutes: _turnMinutes, ...scenarioLimits } = m.limits ?? {} // 回合时限不是链接用量上限，由回合调度按场景读取
+    const base: LinkRecord = {
+      id: core.ids.linkId(), token: core.ids.token(), agent_key: core.ids.agentKey(),
+      scenario: m.name, params: { ...(req.params ?? {}) }, exclude_paths: exclude, removed_paths: [],
+      limits: { ...cfg.link_limits, ...scenarioLimits, ...(req.limits ?? {}) } as LinkLimits,
+      envelope_tag: core.ids.envelopeTag(), label, ttl_days: req.ttl_days,
+      created_at: created.toISOString(), expires_at: new Date(created.getTime() + req.ttl_days * DAY).toISOString(),
+      status: 'preparing', mode: 'auto', runner: req.runner, self_test: !!req.self_test, preview_port: 0,
+      agent: { turns: 0, resumes: 0, running_ms: 0, start_failures: 0, runner_failed: false },
+      client: { ips_seen: [] }, ip_lock: { locked: false }, version: 1,
+    }
+    const stored = await stores.links.create(base)
+    const link = await withLink(stored.id, () => prepare(stored, m))
+    await stores.events.append(link.id, { kind: 'created', text: link.status })
+    core.emit({ type: 'link_updated', link_id: link.id })
+    if (link.self_test) await refreshSelfTestBanner(core)
+    const url = linkBase(link, cfg)
+    return { link: forAdmin(link), url, words: link.self_test ? '' : A.clientWords(url) }
+
+  }
+
   return {
     async scenarios() {
       return [...core.scenarios().values()].map((m): ScenarioCard => ({ name: m.name, title: m.title, summary: m.summary, card: m.card, params: m.params }))
@@ -99,47 +148,19 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       return scenarioOptions(m, param, ctx, core.cfg())
     },
 
-    async createLink(req) {
-      const cfg = core.cfg()
-      const pool = core.portPool()
-      // 自测链接不分配局域网放行（派发时 allow_inbound 为空），端口池未装不影响它。
-      if (!pool.ready && !req.self_test) throw new HttpError(409, A.firewallSteps(cfg, pool.missing))
-      const errors: string[] = []
-      const m = core.scenarios().get(req.scenario)
-      if (!m) errors.push('unknown scenario: ' + String(req.scenario))
-      if (!TTLS.includes(req.ttl_days)) errors.push('ttl_days must be one of ' + TTLS.join('/'))
-      const label = typeof req.label === 'string' ? req.label.trim() : ''
-      if (!label) errors.push('label is required')
-      else if (Array.from(label).length > LABEL_MAX) errors.push('label exceeds ' + LABEL_MAX + ' characters')
-      if (!core.runners().kinds().includes(req.runner)) errors.push('runner not available: ' + String(req.runner))
-      if (req.self_test && !cfg.allow_unconfined) errors.push('self_test requires allow_unconfined')
-      for (const [k, v] of Object.entries(req.limits ?? {})) {
-        if (!LIMIT_KEYS.includes(k as keyof LinkLimits) || !Number.isInteger(v) || (v as number) < 1) errors.push('invalid limit: ' + k)
-      }
-      const exclude = (req.exclude_paths ?? []).map((p) => (typeof p === 'string' ? p.trim() : '')).filter(Boolean)
-      if (exclude.some((p) => p.includes('..') || p.startsWith('/'))) errors.push('exclude_paths must be relative paths inside the project')
-      if (m) { errors.push(...validateParams(m, req.params ?? {}, cfg)); await checkTemplates(m, req, errors) }
-      if (errors.length > 0 || !m) throw new ValidationError(errors)
-
-      const created = core.clock.now()
-      const { turn_minutes: _turnMinutes, ...scenarioLimits } = m.limits ?? {} // 回合时限不是链接用量上限，由回合调度按场景读取
-      const base: LinkRecord = {
-        id: core.ids.linkId(), token: core.ids.token(), agent_key: core.ids.agentKey(),
-        scenario: m.name, params: { ...(req.params ?? {}) }, exclude_paths: exclude, removed_paths: [],
-        limits: { ...cfg.link_limits, ...scenarioLimits, ...(req.limits ?? {}) } as LinkLimits,
-        envelope_tag: core.ids.envelopeTag(), label, ttl_days: req.ttl_days,
-        created_at: created.toISOString(), expires_at: new Date(created.getTime() + req.ttl_days * DAY).toISOString(),
-        status: 'preparing', mode: 'auto', runner: req.runner, self_test: !!req.self_test, preview_port: 0,
-        agent: { turns: 0, resumes: 0, running_ms: 0, start_failures: 0, runner_failed: false },
-        client: { ips_seen: [] }, ip_lock: { locked: false }, version: 1,
-      }
-      const stored = await stores.links.create(base)
-      const link = await withLink(stored.id, () => prepare(stored, m))
-      await stores.events.append(link.id, { kind: 'created', text: link.status })
-      core.emit({ type: 'link_updated', link_id: link.id })
-      if (link.self_test) await refreshSelfTestBanner(core)
-      const url = linkBase(link, cfg)
-      return { link: forAdmin(link), url, words: link.self_test ? '' : A.clientWords(url) }
+    createLink(req) {
+      const rid = req.request_id
+      if (rid === undefined) return createLinkOnce(req)
+      if (typeof rid !== 'string' || !REQUEST_ID_RE.test(rid)) return Promise.reject(new ValidationError(['request_id 必须是 8–64 位的字母、数字、- 或 _']))
+      const now = nowMs()
+      for (const [k, v] of created) if (now - v.at > REQUEST_ID_TTL_MS) created.delete(k)
+      const hit = created.get(rid)
+      if (hit) return hit.result
+      const result = createLinkOnce(req)
+      created.set(rid, { at: now, result })
+      // 失败不占用 request_id：改正后用同一个 id 重试要能成功。
+      result.catch(() => { if (created.get(rid)?.result === result) created.delete(rid) })
+      return result
     },
 
     async listLinks(filter) {
@@ -239,7 +260,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       const out: AskView[] = []
       for (const l of await stores.links.list()) {
         for (const a of await stores.asks.list(l.id)) {
-          if ((status === 'pending') === (a.status === 'pending')) out.push({ ...a, link_id: l.id, link_label: l.label })
+          if ((status === 'pending') === (a.status === 'pending')) out.push({ ...a, link_id: l.id, link_label: l.label, link_params: l.params })
         }
       }
       return out.sort((a, b) => b.ts.localeCompare(a.ts))

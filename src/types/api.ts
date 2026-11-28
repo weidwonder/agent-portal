@@ -54,6 +54,8 @@ export interface ScenarioCard {
 export interface CreateLinkRequest {
   scenario: string; params: Record<string, string>; label: string; ttl_days: 1 | 7 | 14 | 30
   runner: RunnerKind; exclude_paths?: string[]; limits?: Partial<LinkLimits>; self_test?: boolean
+  /** 管理台每次创建生成的去重编号：同一个编号并发或重发只建一条链接。 */
+  request_id?: string
 }
 /** 管理台一览行（eng-spec §3.3 GET /links）。 */
 export interface LinkRow {
@@ -62,6 +64,7 @@ export interface LinkRow {
   ip_lock: LinkRecord['ip_lock']
   scenario: string; params: Record<string, string>
   display_status: DisplayStatus
+  created_at: IsoTime
   last_activity?: IsoTime
   expires_in_days: number
   self_test: boolean; mode: Mode; paused?: LinkRecord['paused']
@@ -86,7 +89,7 @@ export interface LinkDetail {
 }
 export interface ReleasePreview { summary: string; count: number }
 /** 求助列表项：求助记录加所属链接的识别信息；系统求助标 origin。 */
-export interface AskView extends AskRecord { link_id: LinkId; link_label: string }
+export interface AskView extends AskRecord { link_id: LinkId; link_label: string; link_params: Record<string, string> }
 export interface MergePreview {
   files: { path: string; status: 'added' | 'modified' | 'deleted'; is_doc: boolean; /** 符号链接条目的目标文字（此时 is_doc 恒为 false）。 */ link_to?: string }[]
   commits_hint: number; target_branch: string; digest: string; merge_hint?: string
