@@ -440,7 +440,14 @@ body{min-height:100vh}
 .ap-modal{position:fixed}
 .ap-drawer{position:fixed}
 .ap-toast{position:fixed}
-.ap-login{max-width:380px;margin:80px auto 0}
+/* 登录页：状态层（纵向 flex）里的卡片居中并限宽；不用 auto 外边距，它会让 flex 子项收缩成内容宽。 */
+.ap-loginpage{align-items:center;padding-top:72px}
+.ap-login{width:100%;max-width:380px;padding:20px;display:flex;flex-direction:column;gap:8px}
+.ap-login-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.ap-login-title{font-size:15px;font-weight:600}
+/* 表单内的结果提示（登录失败、改口令成败）：行内文字，不是通知浮层 .ap-nhint */
+.ap-formmsg{font-size:12.5px;line-height:1.5;color:var(--foreground)}
+.ap-formmsg.is-bad{color:var(--destructive)}.ap-formmsg.is-ok{color:var(--success)}
 .ap-selftest{position:sticky;top:0;z-index:800;padding:8px 16px;background:var(--destructive);color:var(--destructive-foreground);font-weight:600;text-align:center}
 .ap-selftest[hidden],.ap-nav[hidden]{display:none}
 .ap-ptabs{margin-bottom:8px}

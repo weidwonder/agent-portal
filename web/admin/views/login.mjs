@@ -1,12 +1,12 @@
 import { ApiError } from '../api.mjs'
-import { btn, h } from './util.mjs'
+import { btn, h, icon } from './util.mjs'
 
-/** 登录页：口令登录；失败延迟与锁定由服务端给出，页面只显示结果。 */
+/** 登录页：居中卡片里一个口令框；失败延迟与锁定由服务端给出，页面只显示结果。 */
 export function renderLogin(app) {
   const pw = h('input', { class: 'ap-in', type: 'password', id: 'login-pw', placeholder: '管理口令', autocomplete: 'current-password' })
-  const msg = h('div', { class: 'ap-nhint ap-bad', id: 'login-msg', hidden: true, style: 'position:static;width:auto;border:0;box-shadow:none;padding:0' })
-  const go = btn('登录', { cls: 'ap-primary', act: 'login' })
-  go.type = 'submit'
+  const msg = h('div', { class: 'ap-formmsg is-bad', id: 'login-msg', role: 'alert', hidden: true })
+  const go = btn('登录', { cls: 'ap-primary ap-block', act: 'login' })
+  go.setAttribute('type', 'submit')
   const form = h('form', { class: 'ap-card ap-login', onsubmit: async (ev) => {
     ev.preventDefault()
     go.disabled = true
@@ -25,8 +25,7 @@ export function renderLogin(app) {
       go.textContent = '登录'
     }
   } },
-  h('div', { class: 'ap-ct' }, '登录管理台'),
-  h('label', { class: 'ap-lab' }, '管理口令'), pw, msg,
-  h('div', { class: 'ap-nextrow' }, go))
-  return { el: h('div', { class: 'status is-default' }, form) }
+  h('div', { class: 'ap-login-head' }, icon('lock'), h('span', { class: 'ap-login-title' }, '登录管理台')),
+  h('label', { class: 'ap-lab', for: 'login-pw' }, '管理口令'), pw, msg, go)
+  return { el: h('div', { class: 'status is-default ap-loginpage' }, form) }
 }

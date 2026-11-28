@@ -926,3 +926,53 @@ describe('详情对话里的文件缩略图（原型 .ap-thumb）', () => {
     assert.equal(t2.q('[data-file-ref=f_1]').hasAttribute('data-act'), false)
   })
 })
+
+describe('管理台界面修复（登录页对齐原型、排除目录输入框高度）', () => {
+  const css = (): string => readFileSync(join(WEB, 'style.css'), 'utf8')
+  const proto = (): string => readFileSync(join(import.meta.dirname, '../../docs/prototype/agent-portal-原型.html'), 'utf8')
+  const defined = (sheet: string, cls: string): number => (sheet.match(new RegExp('\\.' + cls + '(?![\\w-])[^{}]*\\{', 'g')) ?? []).length
+  const classesUnder = (el: FElement): string[] => [...el.className.split(/\s+/), ...el.children.flatMap(classesUnder)].filter(Boolean)
+
+  it('登录页：居中卡片 + 标题 + 口令框 + 错误提示位 + 主按钮；用到的类样式表里都有定义，沿用类与原型一致', async () => {
+    const t = await boot({ authed: false })
+    const page = t.q('.ap-loginpage')
+    assert.ok(page.classList.contains('status') && page.classList.contains('is-default'), '登录页根节点要挂在 .screen 下显示的状态层上')
+    const form = t.q('form.ap-card.ap-login')
+    assert.equal(form.parentNode, page)
+    assert.equal(form.querySelector('.ap-login-title')!.textContent, '登录管理台')
+    const pw = t.q('#login-pw')
+    assert.equal(pw.getAttribute('type'), 'password')
+    assert.ok(pw.classList.contains('ap-in'))
+    assert.equal(t.q('label.ap-lab').getAttribute('for'), 'login-pw')
+    const msg = t.q('#login-msg')
+    assert.equal(msg.hidden, true, '没有错误时提示位是隐藏的')
+    assert.ok(msg.classList.contains('ap-formmsg'))
+    assert.equal(msg.getAttribute('style'), null, '提示位不再用行内样式去压 .ap-nhint 的浮层定位')
+    assert.ok(!msg.classList.contains('ap-nhint'))
+    const go = t.q('[data-act=login]')
+    for (const c of ['ap-btn', 'ap-primary', 'ap-block']) assert.ok(go.classList.contains(c), c)
+    assert.equal(go.getAttribute('type'), 'submit')
+    // 登录页不出现退出、导航与通知控件
+    assert.equal(t.q('[data-act=logout]').visible, false)
+    assert.equal(t.q('.ap-nav').visible, false)
+    // 每个类在样式表里都有规则；来自原型的类原型里也有
+    const used = new Set(classesUnder(page))
+    const own = new Set(['ap-loginpage', 'ap-login', 'ap-login-head', 'ap-login-title', 'ap-formmsg', 'is-bad'])
+    for (const c of used) {
+      if (c === 'status' || c === 'is-default') continue
+      assert.ok(defined(css(), c) >= 1, '样式表缺 .' + c)
+      if (!own.has(c)) assert.ok(defined(proto(), c) >= 1, '原型里没有 .' + c)
+    }
+    for (const c of own) assert.ok(defined(css(), c) >= 1, c)
+    // 自有类各只在「管理台自有补充」里定义一次主规则，不与原型类重名
+    for (const c of ['ap-loginpage', 'ap-login-head', 'ap-login-title', 'ap-formmsg']) assert.equal(defined(proto(), c), 0, c + ' 与原型类重名')
+    assert.equal((css().match(/(?<![\w-])\.ap-login\s*\{/g) ?? []).length, 1, '.ap-login 主规则只能有一条')
+  })
+
+  it('登录页样式：卡片限宽、在状态层里水平居中（auto 外边距会让 flex 子项收缩成内容宽）', () => {
+    const sheet = css()
+    assert.match(sheet, /\.ap-loginpage\s*\{[^}]*align-items:\s*center/)
+    assert.match(sheet, /\.ap-login\s*\{[^}]*width:\s*100%[^}]*max-width:\s*380px/)
+    assert.doesNotMatch(sheet, /\.ap-login\s*\{[^}]*margin:\s*80px auto/)
+  })
+})
