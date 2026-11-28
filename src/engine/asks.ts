@@ -28,7 +28,8 @@ export const SYSTEM_KEEP = '保持暂停'
 
 /** 告警的唯一实现：追加全局 events.log，属于某个链接的再追加该链接的 events.jsonl，最后发 alert 事件。 */
 export async function raiseAlert(deps: Pick<EngineDeps, 'stores' | 'emit'>, code: AlertCode, linkId: LinkId | undefined, text: string): Promise<void> {
-  await deps.stores.events.log('[' + code + '] ' + (linkId ? linkId + ' ' : '') + text)
+  const label = linkId ? (await deps.stores.links.get(linkId))?.label : undefined
+  await deps.stores.events.log({ type: code, ...(linkId ? { link_id: linkId } : {}), ...(label ? { label } : {}), text })
   if (linkId) await deps.stores.events.append(linkId, { kind: 'alert:' + code, text })
   deps.emit({ type: 'alert', code, link_id: linkId, text })
 }
@@ -202,7 +203,7 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
           await stores.messages.append(cur.id, { role: 'agent', kind: 'hold', text, file_ids: [], client_visible: true, takeover: cur.mode === 'manual', ask_id: rec.id })
         }
         await stores.events.append(cur.id, { kind: 'ask_created', text: norm.reason, data: { ask_id: rec.id } })
-        await stores.events.log('求助 ' + cur.label + '（' + cur.id + '）：' + norm.reason)
+        await stores.events.log({ type: 'help', link_id: cur.id, label: cur.label, text: norm.reason })
         deps.emit({ type: 'help_new', link_id: cur.id, ask_id: rec.id })
         if (holdNeeded) deps.emit({ type: 'message', link_id: cur.id })
         return { ask_id: rec.id, hold_sent: holdNeeded }
@@ -298,7 +299,7 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
       }
       await stores.asks.add(link.id, rec)
       await stores.events.append(link.id, { kind: 'ask_created', text: rec.reason, data: { ask_id: rec.id, origin: 'system' } })
-      await stores.events.log('系统求助 ' + link.label + '（' + link.id + '）：' + rec.background)
+      await stores.events.log({ type: 'help', link_id: link.id, label: link.label, text: rec.background })
       deps.emit({ type: 'help_new', link_id: link.id, ask_id: rec.id })
       return rec
     },

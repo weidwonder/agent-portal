@@ -17,6 +17,8 @@ test('AC-014 求助：对方恰收一条按模板生成的等待语，管理台�
     assert.equal(msgs[0].client_visible, true); assert.equal(msgs[0].role, 'agent'); assert.equal(msgs[0].ask_id, r.ask_id)
     assert.ok(e.events.some((x) => x.type === 'help_new' && x.ask_id === r.ask_id))
     assert.match(await readFile(e.stores.paths.eventsLog, 'utf8'), /数据库连不上/)
+    const cols = (await readFile(e.stores.paths.eventsLog, 'utf8')).trim().split('\n')[0].split(' | ')
+    assert.deepEqual(cols.slice(1, 4), ['help', e.link.id, e.link.label], 'events.log 行：时间 | 类型 | 链接 | 给谁 | 一句话')
     const second = await eng.create(e.link, sampleRequest())
     assert.equal(second.hold_sent, false)
     assert.equal((await e.stores.messages.readAll(e.link.id)).filter((m) => m.kind === 'hold').length, 1)
