@@ -21,7 +21,7 @@ async function setup() {
   const base = sampleLink({ status: 'preparing', label: '小王', params: { project: 'P1', branch: 'main' }, exclude_paths: ['docs/secret-notes'] })
   const info = await mgr.prepare(base, gitScenario)
   const { preview_port, removed_paths, ...workspace } = info
-  const link = { ...base, status: 'active' as const, preview_port, removed_paths, workspace }
+  const link = { ...base, status: 'revoked' as const, preview_port, removed_paths, workspace }
   return { tmp, src, mgr, link, repo: info.repo! }
 }
 

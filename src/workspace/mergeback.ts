@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir, readlink, rm, rmdir, symlink } from 'node:fs/promises'
+import { chmod, lstat, mkdir, open, readdir, readlink, realpath, rm, rmdir, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { MergePreview } from '../types/api.js'
 import type { PortalConfig } from '../types/config.js'
@@ -28,14 +28,24 @@ export class NothingToMergeError extends ValidationError {
   constructor() { super(['没有可合回的改动']) }
 }
 
-const MERGEABLE: LinkRecord['status'][] = ['active', 'expired', 'revoked']
+/** 只有已结束的链接可合回：会话已停，代理不会再改工作区。 */
+const MERGEABLE: LinkRecord['status'][] = ['expired', 'revoked']
+const MiB = 1024 * 1024
 const COPY_CHUNK = 1024 * 1024
+const MERGE_TMP = 'merge-tmp'
+
+/** 启动时清掉上次进程崩溃留下的合回临时目录（目录里有源仓库基线的完整检出）。 */
+export async function sweepMergeTmp(dataDir: string): Promise<void> {
+  await rm(join(dataDir, MERGE_TMP), { recursive: true, force: true })
+}
 
 const sha256 = (data: string): string => createHash('sha256').update(data).digest('hex')
 
 function target(link: LinkRecord, cfg: PortalConfig): { repo: string; source: string; baseCommit: string } {
   const repo = link.workspace?.repo
+  if (link.status === 'active') throw new ValidationError(['请先收回链接，等会话停止后再合回'])
   if (!repo || !MERGEABLE.includes(link.status)) throw new Error('cannot merge: link has no usable clone (status ' + link.status + ')')
+  if (link.stop_pending) throw new ValidationError(['会话还没有停下，请稍后再合回'])
   const project = link.workspace?.project
   if (project === undefined || !Object.hasOwn(cfg.projects, project)) throw new Error('cannot merge: source project is not configured')
   const baseCommit = link.workspace?.base_commit
@@ -46,15 +56,38 @@ function target(link: LinkRecord, cfg: PortalConfig): { repo: string; source: st
 /** 路径上任一段是 .git（大小写不敏感、去尾部空格与点）：不进快照。 */
 const isGitSegment = (name: string): boolean => name.replace(/[ .]+$/, '').toLowerCase() === '.git'
 
+/** 工作区文件总量超过上限（对应 HTTP 422，文字直接展示）。 */
+class MergeTooLargeError extends ValidationError {
+  constructor(mb: number) { super(['工作区文件总量超过 ' + mb + ' MB，无法合回；请先删掉不需要的大文件']) }
+}
+
+/** 测试用的插入点：在遍历的两个检查点之后、真正读取之前执行，用来模拟代理在两步之间换目录。 */
+export interface CopyHooks {
+  afterLstat?(rel: string): Promise<void>
+  beforeReaddir?(rel: string): Promise<void>
+}
+
 /**
  * 把代理工作区里的普通文件与符号链接（链接只复制「目标文字」，从不跟随）复制进 dest，返回跳过的路径。
  * 不碰 repo/.git 与任何层级的 .git 目录；特殊文件（管道、套接字、设备）、读取时已不是普通文件的条目、
- * 与 hidden 路径冲突的条目都跳过。读文件用 O_NOFOLLOW 打开并核对 dev/ino 与 lstat 一致，
- * 代理在遍历期间把目录或文件换成指向宿主文件的链接也读不出宿主内容。
+ * 与 hidden 路径冲突的条目都跳过；总字节数超过 maxBytes 抛 MergeTooLargeError。
+ * 合回只在会话已停时执行（见 target），下面是第二层防线：代理的进程若仍在运行，也读不出工作区之外的内容——
+ * 每个目录读取前与每个文件打开前后，都核对其真实路径仍等于「工作区真实根 + 相对路径」；
+ * 文件用 O_NOFOLLOW 打开并核对 dev/ino 与 lstat 一致。任一不符就跳过该条目。
  */
-async function copyWorkspaceFiles(repo: string, dest: string, hidden: (rel: string) => boolean): Promise<string[]> {
+export async function copyWorkspaceFiles(
+  repo: string, dest: string, hidden: (rel: string) => boolean, maxBytes = Infinity, hooks: CopyHooks = {},
+): Promise<string[]> {
   const skipped: string[] = []
+  const realRepo = await realpath(repo)
+  let total = 0
+  const dirOk = async (rel: string): Promise<boolean> => {
+    const real = await realpath(rel === '' ? repo : join(repo, rel)).catch(() => null)
+    return real === (rel === '' ? realRepo : join(realRepo, rel))
+  }
   const walk = async (rel: string): Promise<void> => {
+    await hooks.beforeReaddir?.(rel)
+    if (!(await dirOk(rel))) { if (rel !== '') skipped.push(rel + '/'); return }
     const entries = await readdir(rel === '' ? repo : join(repo, rel), { withFileTypes: true })
     for (const ent of entries) {
       if (isGitSegment(ent.name)) continue
@@ -65,26 +98,34 @@ async function copyWorkspaceFiles(repo: string, dest: string, hidden: (rel: stri
       if (st.isDirectory()) { await walk(relPath); continue }
       if (hidden(relPath)) continue
       try {
+        await hooks.afterLstat?.(relPath)
+        if (!(await dirOk(rel))) throw new Error('directory moved')
         await mkdir(dirname(join(dest, relPath)), { recursive: true })
         if (st.isSymbolicLink()) {
           const to = await readlink(full)
           if (to.includes('\0')) throw new Error('bad link')
           await symlink(to, join(dest, relPath))
         } else if (st.isFile()) {
-          await copyRegular(full, join(dest, relPath), st.dev, st.ino, st.mode & 0o111 ? 0o755 : 0o644)
+          total += st.size
+          if (total > maxBytes) throw new MergeTooLargeError(Math.floor(maxBytes / MiB))
+          await copyRegular(full, join(dest, relPath), st.dev, st.ino, st.mode & 0o111 ? 0o755 : 0o644, () => dirOk(rel))
         } else skipped.push(relPath)
-      } catch { skipped.push(relPath) }
+      } catch (err) {
+        if (err instanceof MergeTooLargeError) throw err
+        skipped.push(relPath)
+      }
     }
   }
   await walk('')
   return skipped.sort()
 }
 
-async function copyRegular(from: string, to: string, dev: number, ino: number, mode: number): Promise<void> {
+async function copyRegular(from: string, to: string, dev: number, ino: number, mode: number, parentStillInside: () => Promise<boolean>): Promise<void> {
   const src = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const st = await src.stat()
     if (!st.isFile() || st.dev !== dev || st.ino !== ino) throw new Error('changed during copy')
+    if (!(await parentStillInside())) throw new Error('directory moved')
     const out = await open(to, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode)
     try {
       const buf = Buffer.allocUnsafe(COPY_CHUNK)
@@ -97,7 +138,7 @@ async function copyRegular(from: string, to: string, dev: number, ino: number, m
   } finally { await src.close() }
 }
 
-interface Change { path: string; status: 'added' | 'modified' | 'deleted'; mode: string; blob: string }
+interface Change { path: string; status: 'added' | 'modified' | 'deleted'; mode: string; blob: string; linkTo?: string }
 
 /** 解析 diff --cached --raw -z（无重命名）：每条是「:旧模式 新模式 旧id 新id 状态」与路径两段。 */
 function parseRaw(out: string): Change[] {
@@ -144,10 +185,11 @@ async function buildCandidate(deps: MergeDeps, link: LinkRecord): Promise<Candid
   const patterns = [...cfg.sensitive_patterns, ...link.exclude_paths]
   const removed = link.removed_paths
   const hidden = (p: string): boolean => matchesSensitive(p, patterns) || removed.some((r) => p === r || p.startsWith(r + '/'))
-  const parent = join(deps.dataDir, 'merge-tmp')
-  await mkdir(parent, { recursive: true })
+  const parent = join(deps.dataDir, MERGE_TMP)
+  await mkdir(parent, { recursive: true, mode: 0o700 })
+  await chmod(parent, 0o700)
   const dir = join(parent, link.id + '-' + randomBytes(4).toString('hex'))
-  await mkdir(dir)
+  await mkdir(dir, { mode: 0o700 })
   try {
     await runGit(dir, ['init', '-q', '--template=', '-b', 'main'])
     await runGit(dir, ['fetch', '-q', '--no-tags', '--', source, baseCommit])
@@ -159,10 +201,13 @@ async function buildCandidate(deps: MergeDeps, link: LinkRecord): Promise<Candid
       // 清空后的父目录也删掉，代理把目录换成文件或链接时才放得进去（rmdir 遇非空目录即停）。
       for (let d = dirname(p); d !== '.'; d = dirname(d)) { try { await rmdir(join(dir, d)) } catch { break } }
     }
-    const skipped = await copyWorkspaceFiles(repo, dir, hidden)
+    const skipped = await copyWorkspaceFiles(repo, dir, hidden, cfg.link_limits.disk_mb * MiB)
     await runGit(dir, ['add', '-A'])
     const raw = await runGit(dir, ['diff', '--cached', '--raw', '-z', '--no-renames', '--no-abbrev', baseCommit])
     const changes = parseRaw(raw)
+    for (const c of changes) {
+      if (c.mode === '120000' && c.status !== 'deleted') c.linkTo = (await runGit(dir, ['cat-file', 'blob', c.blob])).slice(0, 300)
+    }
     const digest = sha256(changes.map((c) => c.status + ':' + c.mode + ':' + c.blob + ':' + c.path).join('\n'))
     return { dir, changes, skipped, digest, source }
   } catch (e) {
@@ -176,6 +221,8 @@ function previewOf(deps: MergeDeps, link: LinkRecord, c: Candidate, branch: stri
   const files = c.changes.map((ch) => {
     const base = ch.path.slice(ch.path.lastIndexOf('/') + 1)
     const dot = base.lastIndexOf('.')
+    // 符号链接按「非文档」标出并带上目标文字：合并后跟随它会读到链接指向的文件。
+    if (ch.linkTo !== undefined) return { path: ch.path, status: ch.status, is_doc: false, link_to: ch.linkTo }
     return { path: ch.path, status: ch.status, is_doc: dot > 0 && docExt.has(base.slice(dot + 1).toLowerCase()) }
   })
   return {

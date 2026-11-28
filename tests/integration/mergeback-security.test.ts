@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { access, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { copyWorkspaceFiles, sweepMergeTmp } from '../../src/workspace/mergeback.js'
 import { createWorkspaceManager } from '../../src/workspace/manager.js'
 import { createPortAllocator } from '../../src/workspace/ports.js'
 import { git, makeSensitiveRepo } from '../helpers/gitFixture.js'
@@ -21,7 +22,7 @@ async function setup() {
   const base = sampleLink({ status: 'preparing', label: 'x', params: { project: 'P1', branch: 'main' }, exclude_paths: [] })
   const info = await mgr.prepare(base, gitScenario)
   const { preview_port, removed_paths, ...workspace } = info
-  const link = { ...base, status: 'active' as const, preview_port, removed_paths, workspace }
+  const link = { ...base, status: 'revoked' as const, preview_port, removed_paths, workspace }
   return { tmp, src, data, mgr, link, repo: info.repo! }
 }
 
@@ -143,5 +144,57 @@ test('合回后临时仓库已删除', async () => {
     await writeFile(join(repo, 'n.md'), 'n')
     await mgr.mergeBack(link, (await mgr.mergePreview(link)).digest)
     assert.deepEqual(await readdir(join(data, 'merge-tmp')), [])
+  } finally { await tmp.cleanup() }
+})
+
+test('N1 进行中的链接不能预览或合回；会话没停下（stop_pending）也不行', async () => {
+  const { tmp, mgr, link } = await setup()
+  try {
+    await assert.rejects(mgr.mergePreview({ ...link, status: 'active' }), (e: Error) => e.name === 'ValidationError' && /收回/.test((e as unknown as { errors: string[] }).errors[0]))
+    await assert.rejects(mgr.mergeBack({ ...link, status: 'active' }, 'x'), /收回/)
+    await assert.rejects(mgr.mergePreview({ ...link, stop_pending: true }), /还没有停下/)
+  } finally { await tmp.cleanup() }
+})
+
+test('N1 遍历中目录被换成指向工作区外的符号链接：不读取外部内容（读文件前、读目录前两个检查点）', async () => {
+  const tmp = await makeTmp('cw')
+  try {
+    const repo = join(tmp.dir, 'repo'); const outside = join(tmp.dir, 'outside'); const dest = join(tmp.dir, 'dest')
+    await mkdir(join(repo, 'd'), { recursive: true }); await mkdir(outside); await mkdir(dest)
+    await writeFile(join(repo, 'd/ok.txt'), 'inside'); await writeFile(join(outside, 'ok.txt'), 'OUTSIDE-SECRET'); await writeFile(join(outside, 'leak.txt'), 'OUTSIDE-SECRET')
+    const swap = async (): Promise<void> => { await rename(join(repo, 'd'), join(tmp.dir, 'd-away')); await symlink(outside, join(repo, 'd')) }
+    const skipped = await copyWorkspaceFiles(repo, dest, () => false, Infinity, { afterLstat: async (rel) => { if (rel === 'd/ok.txt') await swap() } })
+    assert.deepEqual(skipped, ['d/ok.txt'])
+    assert.equal(await exists(join(dest, 'd/ok.txt')), false)
+    // 读目录前换：整个目录跳过
+    await rm(join(repo, 'd')); await rename(join(tmp.dir, 'd-away'), join(repo, 'd'))
+    const dest2 = join(tmp.dir, 'dest2'); await mkdir(dest2)
+    const skipped2 = await copyWorkspaceFiles(repo, dest2, () => false, Infinity, { beforeReaddir: async (rel) => { if (rel === 'd') await swap() } })
+    assert.deepEqual(skipped2, ['d/'])
+    assert.deepEqual(await readdir(dest2), [])
+  } finally { await tmp.cleanup() }
+})
+
+test('N2 符号链接在清单里标为链接并带目标文字，不算文档', async () => {
+  const { tmp, mgr, link, repo } = await setup()
+  try {
+    await symlink('/etc/hosts', join(repo, 'notes.md'))
+    const p = await mgr.mergePreview(link)
+    assert.deepEqual(p.files, [{ path: 'notes.md', status: 'added', is_doc: false, link_to: '/etc/hosts' }])
+  } finally { await tmp.cleanup() }
+})
+
+test('N3 临时目录 0700、启动清扫、总量上限', async () => {
+  const { tmp, data, mgr, link, repo } = await setup()
+  try {
+    await writeFile(join(repo, 'n.md'), 'n')
+    await mgr.mergePreview(link)
+    assert.equal((await stat(join(data, 'merge-tmp'))).mode & 0o777, 0o700)
+    await mkdir(join(data, 'merge-tmp', 'lk_dead-1234'), { recursive: true })
+    await sweepMergeTmp(data)
+    assert.equal(await exists(join(data, 'merge-tmp')), false)
+    const dest = join(tmp.dir, 'dest'); await mkdir(dest)
+    await writeFile(join(repo, 'big.bin'), Buffer.alloc(3 * 1024 * 1024))
+    await assert.rejects(copyWorkspaceFiles(repo, dest, () => false, 2 * 1024 * 1024), /工作区文件总量超过 2 MB/)
   } finally { await tmp.cleanup() }
 })

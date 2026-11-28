@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile, rename } from 'node:fs/promises'
+import { join } from 'node:path'
 import { http, makeEnv, newLink, PASSWORD } from '../helpers/portalEnv.js'
 
 test('F12 管理口响应带防嵌入与内容安全头；登录 cookie 带 7 天 Max-Age', async () => {
@@ -46,5 +48,22 @@ test('F15 同一链接并发上传超过上限时多余的被拒（429）', asyn
     const codes = results.map((r) => r.status)
     assert.ok(codes.includes(200), codes.join())
     assert.ok(codes.every((c) => c === 200 || c === 429), codes.join())
+  } finally { await e.close() }
+})
+
+test('N8 合回失败：管理员只看到概括原因，原始报错进链接事件日志；进行中的链接要求先收回', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    const early = await e.api('GET', '/links/' + l.id + '/merge-preview')
+    assert.equal(early.status, 422); assert.match(early.text, /请先收回链接/)
+    assert.equal((await e.api('POST', '/links/' + l.id + '/revoke')).status, 200)
+    await rename(e.project, e.project + '-moved')
+    const r = await e.api('GET', '/links/' + l.id + '/merge-preview')
+    assert.equal(r.status, 422)
+    assert.match(r.text, /合回失败/)
+    assert.ok(!r.text.includes(e.project), r.text)
+    const log = await readFile(join(e.cfg.data_dir, 'links', l.id, 'events.jsonl'), 'utf8')
+    assert.match(log, /merge_failed/)
   } finally { await e.close() }
 })

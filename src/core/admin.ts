@@ -79,6 +79,15 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     }
   }
 
+  /** 合回失败对管理员只给概括原因；git 与文件系统的原始报错（可能含路径、工作区内容）只进该链接的事件日志。 */
+  async function mergeGuarded<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    try { return await fn() } catch (e) {
+      if (e instanceof HttpError || e instanceof ValidationError) throw e
+      await stores.events.append(id, { kind: 'merge_failed', text: (e instanceof Error ? e.message : String(e)).slice(0, 2000) })
+      throw new ValidationError(['合回失败：工作区里有无法处理的内容，或源仓库拒绝接收；详情已记入该链接的事件日志'])
+    }
+  }
+
   return {
     async scenarios() {
       return [...core.scenarios().values()].map((m): ScenarioCard => ({ name: m.name, title: m.title, summary: m.summary, card: m.card, params: m.params }))
@@ -159,7 +168,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
         cancel_takeover: l.status === 'active' && l.mode === 'takeover_pending',
         release: l.status === 'active' && l.mode === 'manual',
         ip_lock: !!l.client.ip || l.ip_lock.locked,
-        merge_back: !!l.workspace?.repo && live,
+        merge_back: !!l.workspace?.repo && (l.status === 'expired' || l.status === 'revoked') && !l.stop_pending,
       }
       const detail: LinkDetail = {
         link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, artifacts, files, asks, actions,
@@ -251,9 +260,9 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       core.emit({ type: 'link_updated', link_id: id })
     },
 
-    async mergePreview(id) { return withLink(id, async () => core.workspace.mergePreview(await need(id))) },
+    mergePreview: (id) => withLink(id, () => mergeGuarded(id, async () => core.workspace.mergePreview(await need(id)))),
     async mergeBack(id, digest) {
-      const out = await withLink(id, async () => core.workspace.mergeBack(await need(id), digest))
+      const out = await withLink(id, () => mergeGuarded(id, async () => core.workspace.mergeBack(await need(id), digest)))
       await stores.events.append(id, { kind: 'merge_back', text: out.branch })
       return out
     },

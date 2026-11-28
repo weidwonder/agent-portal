@@ -33,6 +33,7 @@ import { systemClock, type Clock } from '../util/clock.js'
 import { createIds, type Ids } from '../util/ids.js'
 import { createPortAllocator } from '../workspace/ports.js'
 import { createWorkspaceManager } from '../workspace/manager.js'
+import { sweepMergeTmp } from '../workspace/mergeback.js'
 import { reloadConfig } from '../config/load.js'
 import { createAdminFacade } from './admin.js'
 import { createAgentFacade } from './agent.js'
@@ -296,6 +297,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
     },
     async start() {
       await preflight()
+      await sweepMergeTmp(cfg().data_dir)
       await ensureGuardFiles(cfg().data_dir, coreTextDir)
       await refreshPortPool()
       await failInterruptedPreparations()

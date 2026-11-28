@@ -821,17 +821,18 @@ on any failure: rm -rf root; ports.release(link_id); status=prepare_failed; prep
 
 ```text
 buildCandidate(link):                                             # 预览与合回共用
-  require workspace.repo exists and status in (active, expired, revoked) and not cleaned
-  tmp = data/merge-tmp/<link_id>-<随机>                           # 门户自己的目录；不在代理克隆里跑任何 git、不读写它的 .git
+  require workspace.repo exists and status in (expired, revoked) and not stop_pending    # 会话已停；进行中的链接先收回，否则 422 提示
+  tmp = data/merge-tmp/<link_id>-<随机>（0700；进程启动时清空整个 merge-tmp）   # 门户自己的目录；不在代理克隆里跑任何 git、不读写它的 .git
   git init tmp; git fetch <source> <base_commit>; git checkout --detach <base_commit>
   删掉 tmp 里「不隐藏」的已跟踪文件                                # 隐藏 = 匹配敏感模式 / removed_paths / 追加排除目录；它们保持基线内容
   把克隆工作树里「不隐藏」的普通文件复制进 tmp                     # 不进任何层级的 .git；符号链接只复制目标文字、不跟随；
-                                                                   # 管道、套接字等特殊文件跳过并列入 skipped；读取用 O_NOFOLLOW 并核对 dev/ino
+                                                                   # 管道、套接字等特殊文件跳过并列入 skipped；读取用 O_NOFOLLOW 并核对 dev/ino，
+                                                                   # 读目录前与读文件前后核对真实路径仍在工作区内；总字节超过 link_limits.disk_mb 则 422
   git add -A in tmp
   changes = git diff --cached --raw --no-renames <base_commit>    # 清单与 digest 的唯一来源
   digest = sha256(sorted(status:mode:blob_id:path))
 mergePreview(link):
-  c = buildCandidate(link); return {files(is_doc: ext in doc_extensions), commits_hint, target_branch, digest, merge_hint, skipped}; rm tmp
+  c = buildCandidate(link); return {files(is_doc: ext in doc_extensions；符号链接条目 is_doc=false 并带 link_to=目标文字，确认层标「链接」), commits_hint, target_branch, digest, merge_hint, skipped}; rm tmp
 mergeBack(link, digest):
   c = buildCandidate(link); if c.digest != digest: 409            # 清单变过要求重看
   if no changes: 报「没有可合回的改动」
@@ -839,6 +840,7 @@ mergeBack(link, digest):
   target = 'portal/<link_id>'; while source has refs/heads/<target>: target = target + '-' + k
   in SOURCE repo: git fetch --no-tags tmp HEAD:refs/heads/<target>   # 不加 +；fetch.fsckObjects=true
   rm tmp; return target
+  失败：非校验类错误对管理员只回「合回失败：…」概括文字，原始报错写入该链接 events.jsonl（kind=merge_failed）
 ```
 
   该操作不改源仓库任何已有分支、HEAD 与工作树；所有 git 调用带固定参数（关 fsmonitor 与钩子、不读全局属性与忽略文件、收对象做 fsck）且只在门户自建目录里运行。确认层展示的清单就是实际提交的内容，代理在克隆里自己提交、暂存、改 `.git` 都不影响结果。

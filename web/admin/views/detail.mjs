@@ -239,7 +239,7 @@ async function openMerge(app, id, onDone) {
       h('table', { class: 'ap-table', id: 'merge-files' }, h('colgroup', {}, [h('col', { style: 'width:70%' }), h('col', { style: 'width:15%' }), h('col', { style: 'width:15%' })]),
         h('thead', {}, h('tr', {}, ['文件', '变化', '类型'].map((t) => h('th', {}, t)))),
         h('tbody', {}, p.files.map((f) => h('tr', { class: f.is_doc ? '' : 'ap-nodoc', 'data-doc': String(f.is_doc), style: f.is_doc ? '' : 'color:var(--destructive);font-weight:600' },
-          h('td', { title: f.path }, f.path), h('td', {}, { added: '新增', modified: '修改', deleted: '删除' }[f.status]), h('td', {}, f.is_doc ? '文档' : '非文档'))))))
+          h('td', { title: f.path }, f.link_to !== undefined ? f.path + ' → ' + f.link_to : f.path), h('td', {}, { added: '新增', modified: '修改', deleted: '删除' }[f.status]), h('td', {}, f.link_to !== undefined ? '链接' : f.is_doc ? '文档' : '非文档'))))))
     append(m.foot, [btn('取消', { onclick: m.close }), btn('确认合回', { cls: 'ap-primary', act: 'confirm-merge', disabled: p.files.length === 0, onclick: async () => {
       try {
         const r = await app.api.mergeBack(id, p.digest)

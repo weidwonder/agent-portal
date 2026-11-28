@@ -162,7 +162,8 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     assert.ok(!after.some((m: { text: string }) => m.text === '同步已读'), '对同步的回复不转给对方')
     assert.equal((await disk()).mode, 'auto')
 
-    // ── 6 合回源仓库：代理在克隆里改动，管理员确认清单后拿到新分支
+    // ── 6 合回源仓库：合回要求会话已停，先收回；代理在克隆里改动，管理员确认清单后拿到新分支
+    assert.equal((await e.api('POST', '/links/' + id + '/revoke')).status, 200)
     await rm(join(root, 'repo', 'docs', 'a.md'))
     const mp = (await e.api('GET', '/links/' + id + '/merge-preview')).json
     const byPath = Object.fromEntries(mp.files.map((f: { path: string; status: string; is_doc: boolean }) => [f.path, f]))
@@ -178,8 +179,7 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     assert.equal((await git(e.project, 'rev-parse', 'HEAD')).trim(), headBefore)
     assert.equal((await git(e.project, 'status', '--porcelain')).trim(), '')
 
-    // ── 7 收回、撤销、延期、到期、清理
-    assert.equal((await e.api('POST', '/links/' + id + '/revoke')).status, 200)
+    // ── 7 收回后的状态、撤销、延期、到期、清理
     const gone = await http(e.client, 'GET', '/l/' + token + '/messages')
     assert.equal(gone.status, 410)
     assert.equal((await e.fake.poll(e.fake.received[0].spec ? { kind: 'fake', name: (await disk()).agent.session_name } : { kind: 'fake', name: '' })).state, 'gone', '收回后会话已停')
