@@ -1,0 +1,7 @@
+.tmp/
+data/
+config.json
+.secrets/
+__pycache__/
+.venv/
+node_modules/
