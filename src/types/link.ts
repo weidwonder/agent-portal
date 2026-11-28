@@ -34,7 +34,7 @@ export interface LinkRecord {
   /** ip：第一次业务请求的来源；ips_seen 最近 20 个不同来源。 */
   client: { first_seen?: IsoTime; last_seen?: IsoTime; ip?: string; host_name?: string; user_agent?: string; ips_seen: string[] }
   ip_lock: { locked: boolean; ip?: string; at?: IsoTime }
-  takeover?: { since: IsoTime; from_seq: number }
+  takeover?: { since: IsoTime; from_seq: number; last_admin_at?: IsoTime; idle_reminded_at?: IsoTime }
   prepare_error?: string
   version: number // 每次更新 +1
 }
