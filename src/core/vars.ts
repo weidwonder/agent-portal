@@ -15,7 +15,7 @@ function previewBase(publicBase: string, port: number): string {
 
 /** templateVars 产出的固定变量名（不含 params.<key>）；场景加载时据此校验托管服务命令。 */
 export const TEMPLATE_VAR_NAMES = [
-  'link_id', 'workspace', 'repo', 'inbox', 'preview_dir', 'preview_port', 'allow_cidrs', 'agent_config', 'node_path',
+  'link_id', 'workspace', 'repo', 'inbox', 'preview_dir', 'preview_port', 'allow_cidrs', 'node_path',
   'preview_url', 'agent_cli', 'scenario_dir', 'skills_dir', 'ask_wait', 'envelope_tag',
 ] as const
 
@@ -31,7 +31,6 @@ export function templateVars(core: Core, link: LinkRecord, m: ScenarioManifest):
     preview_dir: link.workspace?.preview ?? join(root, 'preview'),
     preview_port: String(link.preview_port),
     allow_cidrs: [...cfg.inbound.cidrs, ...(link.self_test ? LOOPBACK_CIDRS : [])].join(' '),
-    agent_config: join(root, '.portal', 'agent.json'),
     node_path: core.nodePath,
     preview_url: previewBase(cfg.public_base, link.preview_port),
     agent_cli: core.nodePath + ' ' + join(core.repoRoot, 'agent-cli', 'portal.mjs'),

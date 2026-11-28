@@ -411,7 +411,7 @@ export interface ScenarioManifest {
 }
 ```
 
-- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口）、`{agent_config}`（工作区 `.portal/agent.json` 的路径）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{params.<key>}`。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
+- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{params.<key>}`。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
 - **核心不识别场景名**：核心源码（`src/`、`agent-cli/`、`web/`）里出现场景名字符串视为缺陷，测试用扫描断言（AC-042）。
 - **项目与分支选项**：`project` 参数的选项取自配置 `projects` 的键；`branch` 参数的选项取自该项目 `git for-each-ref refs/heads`，管理台选定项目后再取。
 
@@ -925,7 +925,7 @@ pause(link, reason):
 场景在 `scenario.json` 声明 `hosted_service`（`command` 为参数数组模板）时，门户在宿主侧起停该服务，不挂在代理会话的进程树下（运行器在回合结束时回收会话派生的全部进程，代理自己起的预览服务会随之消失）。未声明的场景不受影响。
 
 - **启动**：代理 `register --kind preview` 时确保服务在跑（没跑就起并等端口就绪，已在跑沿用）；门户启动时对仍有效且已登记预览的链接拉起；延期或撤销收回让链接重新生效时，已登记过预览的重新拉起。
-- **进程**：只以参数数组 spawn，不经 shell；工作目录是链接工作区；环境变量仅 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ`，门户的密钥与配置口令不带入；stdout 与 stderr 追加到工作区 `.preview-server.log`，超过 1 MiB 轮转为 `.log.1`。
+- **进程**：只以参数数组 spawn，不经 shell；工作目录是链接工作区；环境变量仅 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ` 加 `PORTAL_AGENT_API`、`PORTAL_AGENT_KEY`（代理接口地址与该链接的代理密钥，取自门户自己的配置与链接记录，不读工作区的 `.portal/agent.json`，因为受限代理可改写该目录；密钥不出现在命令行参数与日志里），门户的其他密钥与配置口令不带入；stdout 与 stderr 追加到工作区 `.preview-server.log`，超过 1 MiB 轮转为 `.log.1`。
 - **意外退出**：按 1、2、5、15、30 秒退避重启；进程连续存活 60 秒后计数清零；连续 5 次仍退出则停止自动重启，写 `events.log`（`hosted_service_gave_up`）并发 `hosted_service_failed` 告警通知管理员；代理再次 `register` 会重新拉起。
 - **停止**：链接收回、到期、清理时先 SIGTERM，5 秒未退出再 SIGKILL，并确认端口已释放（仍可连通则发 `stop_failed` 告警）；门户退出时停掉全部托管服务。
 
@@ -1200,7 +1200,7 @@ PowerShell 里把 %COMPUTERNAME% 换成 $env:COMPUTERNAME，其余不变。
 - `scenario.json`：`title: PRD 与原型对话`、`summary: 产品经理和代理对话，写出 PRD 与可点击原型`、卡片文案取自原型（说明、产物：PRD 文档、可点击原型、批注与处理记录；注意事项：求助收件箱、对方只能通过链接里的指引对话、有效期内可隔天续用）、参数 `project`（项目，选项取自配置）与 `branch`（分支，依赖 project）、工作区 `git-clone`、`runner.model: sonnet`、`access.ro: ["{scenario_dir}/tools"]`、`merge_hint`：「代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认」。
 - `instruction.md`：代理的工作——在 `{repo}` 用技能 `/dw-prd` 澄清需求、成稿、出 HTML 原型；技能的绝对路径取自 `{skills_dir}`（读 `SKILL.md` 按路径执行，不依赖座位的技能挂载）；**覆盖技能里与本场景冲突的两句**：预览不用 `preview.mjs serve`（它只听回环），代理也不自己起预览服务——把原型写到 `{preview_dir}` 后 `register` 登记，由门户按场景 `hosted_service` 托管并在 `{preview_url}` 提供；评审门期间**不停预览**（对方需要持续看到当前版本）。PRD 在落盘确认门之前只放预览副本目录 `{preview_dir}`，不写进 `docs/`；定稿后写入 `docs/spec/`。每个回合开始先确认预览可访问，不可访问则重新 `register`，仍不可访问用 `ask` 请管理员处理；先用技能检查有无未回复的批注并处理；PRD 定稿后 `send-file` 发给对方；**不使用 git，不提交**；联网调研与否（允许读公开资料，不上传项目内容）；边界一节逐条重述守则的项目相关含义；是否建议管理员合回在回复里告诉对方「成果会由管理员确认后合入」，不承诺时间。
 - `client.md`：「用户是产品经理，说业务话；原型链接给用户请他在浏览器里打开并直接在页面上写批注」。
-- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用 `.portal/agent.json` 里的接口地址与密钥调用 `POST /agent/events`（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤由门户以 `--foreground` 前台托管运行（`hosted_service`），收到终止信号时干净退出；链接结束后也会自己退出（定期问门户，401/410 即退）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
+- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用接口地址与密钥调用 `POST /agent/events`（托管运行时取环境变量 `PORTAL_AGENT_API` 与 `PORTAL_AGENT_KEY`，且不再读任何 agent.json；手工运行时才按 `--agent-config`、`PORTAL_AGENT_CONFIG`、向上查找 `.portal/agent.json` 的顺序找）（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤由门户以 `--foreground` 前台托管运行（`hosted_service`），收到终止信号时干净退出；链接结束后也会自己退出（定期问门户，401/410 即退）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
 
 ## 附录 E：全局说明（`core-text/global-instructions.md` 的源）
 

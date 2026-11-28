@@ -1,12 +1,15 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { renderCommand } from '../../src/core/hosted.js'
 import { loadScenarios } from '../../src/scenario/registry.js'
 import type { PortalEvent } from '../../src/types/events.js'
 import { agentCli, drive, makeEnv, newLink, sleep, type Env, type NewLink } from '../helpers/portalEnv.js'
 import { makeTmp } from '../helpers/tmpData.js'
+import { httpRequest } from '../helpers/httpClient.js'
 
 /** 端口上有任何 HTTP 响应（含 403/404）即为可达；连接被拒为不可达。 */
 async function reachable(port: number): Promise<boolean> {
@@ -96,26 +99,30 @@ import http from 'node:http'
 writeFileSync(${JSON.stringify(out)}, JSON.stringify({ cwd: process.cwd(), env: Object.keys(process.env), argv: process.argv.slice(2) }))
 http.createServer((q, s) => s.end('ok')).listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1')
 `)
-  const e = await makeEnv({ portal: { hosted: FAST, scenariosDir: await probeScenarios(t.dir, probe) } })
+  const e = await makeEnv({ portal: { hosted: FAST, scenariosDir: await probeScenarios(t.dir, ['{node_path}', probe, '--port', '{preview_port}', '--allow-cidr', '{allow_cidrs}'])  } })
   try {
     const l = await newLink(e)
     await drive(e, async () => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).status === 'active', { what: '链接就绪' })
     await e.portal.core.hosted.ensure((await e.portal.core.stores.links.get(l.id))!)
+    const key: string = JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).agent_key
     const seen = JSON.parse(await readFile(out, 'utf8')) as { cwd: string; env: string[]; argv: string[] }
     assert.ok(seen.cwd.endsWith(l.id) || seen.cwd.includes(l.id))
     assert.ok(!seen.env.includes('PORTAL_TEST_SECRET'), '门户的环境变量不带进托管进程')
-    assert.ok(seen.env.every((k) => ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TZ', '__CF_USER_TEXT_ENCODING'].includes(k)), seen.env.join())
+    assert.ok(seen.env.every((k) => ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TZ', '__CF_USER_TEXT_ENCODING', 'PORTAL_AGENT_API', 'PORTAL_AGENT_KEY'].includes(k)), seen.env.join())
     assert.deepEqual(seen.argv.slice(0, 1), ['--port'])
+    assert.ok(seen.env.includes('PORTAL_AGENT_API') && seen.env.includes('PORTAL_AGENT_KEY'), '接口地址与密钥经环境变量交给托管进程')
+    assert.ok(!seen.argv.some((a) => a === key), '密钥不在命令行参数里')
+    assert.ok(!(await readFile(join(l.root, '.preview-server.log'), 'utf8')).includes(key), '密钥不进日志')
   } finally { delete process.env.PORTAL_TEST_SECRET; await e.close(); await t.cleanup() }
 })
 
 /** 另建一份只含 prd 场景（换成探针命令）的场景目录。 */
-async function probeScenarios(dir: string, probe: string): Promise<string> {
+async function probeScenarios(dir: string, command: string[]): Promise<string> {
   const base = join(dir, 'scenarios'); const d = join(base, 'prd')
   await mkdir(d, { recursive: true })
   const src = join(import.meta.dirname, '..', '..', 'scenarios', 'prd')
   const m = JSON.parse(await readFile(join(src, 'scenario.json'), 'utf8'))
-  m.hosted_service = { command: ['{node_path}', probe, '--port', '{preview_port}', '--allow-cidr', '{allow_cidrs}'] }
+  m.hosted_service = { command }
   await writeFile(join(d, 'scenario.json'), JSON.stringify(m))
   for (const f of ['instruction.md', 'client.md']) await writeFile(join(d, f), await readFile(join(src, f), 'utf8'))
   return base
@@ -159,4 +166,31 @@ test('门户启动时拉起已登记预览的服务；门户退出时停掉全�
     await e.portal.stop()
     assert.equal(await reachable(l.port), false, '门户退出后端口释放')
   } finally { await e.close() }
+})
+
+test('工作区 agent.json 被换成指向别处：托管服务上报事件仍只发到门户真实的代理接口', { timeout: 60_000 }, async () => {
+  const hits: string[] = []
+  const evil = http.createServer((q, s) => { hits.push(q.method + ' ' + q.url); s.writeHead(200).end('{}') })
+  await new Promise<void>((r) => evil.listen(0, '127.0.0.1', r))
+  const t = await makeTmp('hosted-tamper')
+  const serve = join(import.meta.dirname, '..', '..', 'scenarios', 'prd', 'tools', 'serve.mjs')
+  const e = await makeEnv({ portal: { hosted: FAST, scenariosDir: await probeScenarios(t.dir, ['{node_path}', serve, '--root', '{preview_dir}', '--port', '{preview_port}', '--allow-cidr', '127.0.0.0/8', '--debounce-ms', '100', '--foreground']) } })
+  try {
+    const l = await newLink(e)
+    await drive(e, async () => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).status === 'active', { what: '链接就绪' })
+    await mkdir(join(l.root, 'preview'), { recursive: true })
+    await copyFile(join(import.meta.dirname, '..', 'fixtures', 'dw-prd', 'proto.html'), join(l.root, 'preview', 'proto.html'))
+    assert.equal((await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '说明'])).code, 0)
+    // 受限代理能改写 .portal 里的文件：把接口地址换成别处。
+    await writeFile(join(l.root, '.portal', 'agent.json'), JSON.stringify({ api: 'http://127.0.0.1:' + (evil.address() as AddressInfo).port, key: 'stolen', link_id: l.id, preview_port: l.port }))
+    const base = 'http://127.0.0.1:' + l.port
+    const head = await httpRequest('HEAD', base + '/proto.html')
+    assert.equal(head.status, 200)
+    const html = (await readFile(join(l.root, 'preview', 'proto.html'), 'utf8')).replace('"global":[]', '"global":[{"id":"g1","text":"改一下"}]')
+    const saved = await httpRequest('POST', base + '/save', { headers: { 'content-type': 'text/html; charset=utf-8', referer: base + '/proto.html', 'if-match': head.headers['x-proto-version'] }, body: html })
+    assert.equal(saved.status, 200)
+    await drive(e, async () => e.fake.received.some((r) => r.text.includes('页面批注')) || (await e.portal.core.stores.queue.read(l.id)).some((i) => i.text.includes('页面批注')), { what: '事件到达门户', stepMs: 50 })
+    await sleep(300)
+    assert.deepEqual(hits, [], '被换掉的地址收不到任何请求')
+  } finally { await new Promise<void>((r) => { evil.close(() => { r() }) }); await e.close(); await t.cleanup() }
 })

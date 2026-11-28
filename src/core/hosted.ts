@@ -79,7 +79,8 @@ function appender(path: string, maxBytes: number): (chunk: Buffer | string) => v
 /**
  * 场景声明的托管服务（scenario.json 的 hosted_service）由门户在宿主侧起停，不挂在代理会话的进程树下：
  * 运行器在回合结束时会回收会话派生的全部进程，由代理自己起的预览服务会随之消失。
- * 进程只以参数数组启动、不经 shell，工作目录是链接工作区，环境变量只有 MINIMAL_ENV_KEYS。
+ * 进程只以参数数组启动、不经 shell，工作目录是链接工作区，环境变量只有 MINIMAL_ENV_KEYS 加门户交给服务的接口地址与密钥（PORTAL_AGENT_API、PORTAL_AGENT_KEY，取自门户自己的配置与链接记录；
+ * 不用工作区的 .portal/agent.json，因为那个目录对受限代理可写）。
  * 生命周期：登记预览时起；意外退出按退避重启；链接收回、到期或门户退出时停。
  */
 export function createHostedServices(getCore: () => Core, o: HostedOptions = {}): HostedServices {
@@ -102,9 +103,10 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
   const eventLog = (linkId: string, kind: string, text: string): Promise<void> =>
     getCore().stores.events.append(linkId, { kind, text }).then(() => undefined, () => undefined)
 
-  function spawnChild(st: State, argv: string[], cwd: string): void {
+  function spawnChild(st: State, argv: string[], cwd: string, extraEnv: Record<string, string>): void {
     const env: Record<string, string> = {}
     for (const k of MINIMAL_ENV_KEYS) { const v = process.env[k]; if (v !== undefined) env[k] = v }
+    Object.assign(env, extraEnv)
     const write = appender(st.logPath, logMax)
     write('[' + new Date().toISOString() + '] 托管服务启动：' + argv.join(' ') + '\n')
     const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], shell: false })
@@ -120,14 +122,14 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
         st.child = null
         write('[' + new Date().toISOString() + '] 托管服务退出：' + (err ? err.message : 'code=' + String(code) + ' signal=' + String(sig)) + '\n')
         resolve()
-        if (!st.stopping) void onUnexpectedExit(st, argv, cwd)
+        if (!st.stopping) void onUnexpectedExit(st, argv, cwd, extraEnv)
       }
       child.on('error', (e) => { finish(null, null, e) })
       child.on('exit', (code, sig) => { finish(code, sig) })
     })
   }
 
-  async function onUnexpectedExit(st: State, argv: string[], cwd: string): Promise<void> {
+  async function onUnexpectedExit(st: State, argv: string[], cwd: string, extraEnv: Record<string, string>): Promise<void> {
     const core = getCore()
     if (Date.now() - st.startedAt >= stableMs) st.restarts = 0
     st.restarts += 1
@@ -147,7 +149,7 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
         if (st.stopping || states.get(st.linkId) !== st) return
         const link = await core.stores.links.get(st.linkId)
         if (!link || link.status !== 'active') { states.delete(st.linkId); return }
-        spawnChild(st, argv, cwd)
+        spawnChild(st, argv, cwd, extraEnv)
       })().catch(() => undefined)
     }, wait)
     st.timer.unref()
@@ -184,7 +186,8 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
       stopping: false, failed: false, restarts: 0, startedAt: Date.now(), timer: null,
     }
     states.set(cur.id, st)
-    spawnChild(st, argv, cwd)
+    // 接口地址与密钥取自门户自己的配置与链接记录，经环境变量交给服务；不走命令行（ps 可见）、不读工作区文件。
+    spawnChild(st, argv, cwd, { PORTAL_AGENT_API: core.cfg().agent_api_base, PORTAL_AGENT_KEY: cur.agent_key })
     await eventLog(cur.id, 'hosted_service_started', '预览服务已由门户托管启动（端口 ' + cur.preview_port + '）')
     await waitReady(st)
   }

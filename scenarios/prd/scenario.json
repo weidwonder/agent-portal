@@ -47,7 +47,6 @@
       "{node_path}", "{scenario_dir}/tools/serve.mjs",
       "--root", "{preview_dir}", "--port", "{preview_port}",
       "--allow-cidr", "{allow_cidrs}",
-      "--agent-config", "{agent_config}",
       "--foreground"
     ]
   },
