@@ -54,7 +54,7 @@ export function startApp(env = {}) {
   const titleEl = h('span', { class: 'app-title' })
   const defaultTitle = () => [icon('inbox'), ' agent-portal 管理台']
   replace(titleEl, defaultTitle())
-  // 标题栏右侧一排通知控件（原型）：所有主页面都有，详情页的标题栏只有返回键、标题与状态。
+  // 标题栏右侧一排通知控件（原型）：只在求助收件箱显示。
   const controls = notifyControls(app)
   const bar = h('div', { class: 'app-bar' }, titleEl, nav, controls, extra, logout)
   const view = h('div', { class: 'screen', id: 'view' })
@@ -170,7 +170,7 @@ export function startApp(env = {}) {
       replace(view, v.el)
       return
     }
-    nav.hidden = false; logout.hidden = false; controls.hidden = false; replace(titleEl, defaultTitle())
+    nav.hidden = false; logout.hidden = false; controls.hidden = true; replace(titleEl, defaultTitle())
     const hash = getHash() || '#/links'
     const m = /^#\/(links|inbox|settings)(?:\/(.+))?$/.exec(hash)
     const name = m ? m[1] : 'links'
@@ -189,7 +189,7 @@ export function startApp(env = {}) {
     if (seq !== routeSeq) return // 期间又切了页面
     app.current = v
     replace(view, v.el)
-    nav.hidden = !!v.bare; controls.hidden = !!v.bare
+    nav.hidden = !!v.bare; controls.hidden = name !== 'inbox' // 原型里这排控件只在求助收件箱的标题栏；提醒本身（通知、提示音、标题闪烁、横幅）与页面无关
     if (v.barTitle) replace(titleEl, v.barTitle)
     replace(extra, v.headerExtra)
     if (name === 'inbox') { topBanner.hidden = true; app.notifier.stopFlash() }

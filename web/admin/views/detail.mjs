@@ -2,6 +2,7 @@ import { ApiError } from '../api.mjs'
 import { append, badge, btn, confirmDialog, fmtBytes, fmtDayTime, fmtDuration, fmtTime, h, icon, lockIcons, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
 
 // 本机默认软件只打开这些类型；其余走下载。服务端另有白名单兜底（eng-spec §3.3）。
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i
 const OPENABLE = /\.(png|jpe?g|gif|webp|pdf|txt|md)$/i
 
 const ROLE = { client: ['ap-m-user'], agent: ['ap-m-agent', '代理'], admin: ['ap-m-admin', '管理员插话'], system: ['ap-m-sys', '系统'] }
@@ -37,7 +38,16 @@ export async function renderDetail(app, id) {
     return h('div', { class: 'ap-msg ' + cls, 'data-role': m.role, 'data-seq': String(m.seq) },
       h('div', { class: 'ap-mhead' }, h('b', {}, who), h('span', { class: 'ap-muted' }, fmtTime(m.ts)),
         m.takeover ? h('span', { class: 'ap-dir ap-in2' }, '接管期间') : null, m.kind === 'hold' ? h('span', { class: 'ap-dir ap-in2' }, '等待语') : null),
-      h('div', { class: 'ap-mbody' }, m.text, m.file_ids.map((fid) => h('span', { class: 'ap-thumb', 'data-file-ref': fid }, icon('file'), fileLabel(fid)))))
+      h('div', { class: 'ap-mbody' }, m.text, m.file_ids.map(thumb)))
+  }
+
+  /** 对话里的文件引用：图片显示缩略图，其余是文件图标；能用本机软件打开的点一下就打开（原型的 .ap-thumb）。 */
+  function thumb(fid) {
+    const f = d.files.find((x) => x.id === fid)
+    const live = f && !f.deleted_at
+    const openable = live && OPENABLE.test(f.name)
+    const pic = live && IMAGE.test(f.name) ? h('img', { class: 'ap-thsvg', src: app.api.fileUrl(id, fid), alt: '', loading: 'lazy' }) : icon('file')
+    return h('span', { class: 'ap-thumb', 'data-file-ref': fid, ...(openable ? { 'data-act': 'open-file' } : {}), ...(openable ? { onclick: act(() => app.api.openFile(id, fid)) } : {}) }, pic, h('span', {}, fileLabel(fid)))
   }
 
   function drawChat() {

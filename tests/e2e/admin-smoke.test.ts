@@ -720,15 +720,17 @@ describe('管理台界面缺陷回归（问题 3：通知）', () => {
 })
 
 describe('管理台对照原型（问题 5：结构与类名）', () => {
-  it('标题栏：标题、导航、右侧一排通知控件（开关、测试、提示音、试听）、页面主操作；详情页是返回键 + 标题 + 状态', async () => {
+  it('标题栏：标题、导航、求助收件箱的右侧一排通知控件（开关、测试、提示音、试听）、页面主操作；详情页是返回键 + 标题 + 状态', async () => {
     const t = await boot()
     const bar = t.q('.app-bar')
     const kids = bar.children.map((c) => c.className.split(' ')[0] || c.tagName)
     assert.deepEqual(kids.slice(0, 3), ['app-title', 'ap-nav', 'ap-ctrlwrap'])
     const ctrls = t.q('.app-bar .ap-ctrls')
     assert.deepEqual(ctrls.children.map((c) => c.textContent.trim()), ['浏览器通知', '发一条测试通知', '提示音', '试听'])
-    assert.equal(t.q('.app-bar .ap-ctrlwrap').visible, true, '一览页也有通知控件')
+    assert.equal(t.q('.app-bar .ap-ctrlwrap').visible, false, '控件只在求助收件箱显示，一览页没有')
     assert.ok(t.q('.app-bar [data-act=open-new]'), '新建链接在标题栏')
+    await t.go('#/settings')
+    assert.equal(t.q('.app-bar .ap-ctrlwrap').visible, false, '设置页没有')
     await t.go('#/inbox')
     assert.equal(t.q('.app-bar .ap-ctrlwrap').visible, true)
     assert.equal(t.all('.app-bar .ap-ctrlwrap').length, 1, '控件只有一份')
@@ -870,5 +872,57 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     const css = readFileSync(join(import.meta.dirname, '../../web/chat/style.css'), 'utf8')
     for (const k of ['--primary: #222', '--background: #f5f6f8', '--border: #e1e4e8', '--radius: 8px']) assert.ok(css.includes(k), k)
     assert.doesNotMatch(css, /#175cd3|#dbeafe|#bfdbfe/)
+  })
+})
+
+describe('通知控件只在求助收件箱显示，提醒在任何页面都照常触发', () => {
+  for (const [name, hash] of [['一览', '#/links'], ['设置', '#/settings'], ['详情', '#/links/lk_00000001'], ['收件箱', '#/inbox']] as const) {
+    it(name + '页：新求助到达仍有浏览器通知、三声提示音、标题闪烁与顶部横幅', async () => {
+      const t = await boot()
+      await t.go(hash)
+      t.w.pending = [ask('ask_1')]
+      t.w.es!.emit({ type: 'help_new', link_id: 'lk_00000001', ask_id: 'ask_1' })
+      await flush()
+      assert.deepEqual(t.b.log.notes, [{ title: '代理有事等你回答', body: '产品经理乙：审批级数没写' }])
+      assert.equal(t.b.log.starts, 3)
+      if (hash !== '#/inbox') {
+        assert.match(doc.title, /^【新求助】/)
+        assert.equal(t.q('#top-banner').visible, true)
+        assert.equal(t.q('.app-bar .ap-ctrlwrap').visible, false)
+      }
+    })
+  }
+
+  it('其他页面上的告警同样提醒；提示音与通知开关的设置（存在本地）在没有控件的页面也生效', async () => {
+    const t = await boot()
+    await t.go('#/inbox')
+    t.q('#sw-sound').click()
+    await t.go('#/links')
+    t.w.es!.emit({ type: 'alert', code: 'new_ip', text: '新来源' })
+    await flush()
+    assert.equal(t.b.log.notes.length, 1)
+    assert.equal(t.b.log.starts, 0, '提示音开关关着')
+    assert.match(t.q('#top-banner').textContent, /新来源/)
+  })
+})
+
+describe('详情对话里的文件缩略图（原型 .ap-thumb）', () => {
+  it('图片显示缩略图并可点开，非图片是图标，已删除的没有缩略图也不可点', async () => {
+    const t = await boot()
+    t.w.detail.messages.push(msg(7, 'client', '看这些', { file_ids: ['f_1', 'f_2'] }))
+    await t.go('#/links/lk_00000001')
+    const img = t.q('[data-file-ref=f_1] img.ap-thsvg')
+    assert.match(img.getAttribute('src')!, /\/links\/lk_00000001\/files\/f_1$/)
+    assert.equal(t.all('[data-file-ref=f_2] img').length, 0)
+    t.q('[data-file-ref=f_1]').click()
+    await flush()
+    assert.ok(t.w.calls.some((c) => c.path === '/links/lk_00000001/files/f_1/open'))
+    doc.body.replaceChildren()
+    const t2 = await boot()
+    t2.w.detail.files[0].deleted_at = '2026-11-26T05:00:00.000Z'
+    t2.w.detail.messages.push(msg(7, 'client', '看', { file_ids: ['f_1'] }))
+    await t2.go('#/links/lk_00000001')
+    assert.equal(t2.all('[data-file-ref=f_1] img').length, 0)
+    assert.equal(t2.q('[data-file-ref=f_1]').hasAttribute('data-act'), false)
   })
 })
