@@ -91,6 +91,11 @@ export function createTakeoverEngine(deps: EngineDeps, asks: Pick<AskEngine, 'ca
             file_ids: [...new Set(msgs.flatMap((m) => m.file_ids))], deliver_reply: false, status: 'pending',
           })
         }
+        // 接管等待期间到达、被回合收尾标 folded（batch_id=takeover）的条目：交还后重新回到待发，随同步条目一起发给代理（批内按时间排序）。
+        const queue = await stores.queue.read(id)
+        let refolded = false
+        for (const it of queue) if (it.status === 'folded' && it.batch_id === 'takeover') { it.status = 'pending'; delete it.batch_id; refolded = true }
+        if (refolded) await stores.queue.save(id, queue)
         await stores.messages.append(id, { role: 'system', kind: 'sync', text: '管理员交还，已同步 ' + msgs.length + ' 条往来', file_ids: [], client_visible: false, takeover: false })
         await stores.links.update(id, (x) => { x.mode = 'auto'; delete x.takeover })
         await stores.events.append(id, { kind: 'release', text: '交还 ' + msgs.length + ' 条' })

@@ -84,3 +84,17 @@ test('交还时接管期间没有往来：不入队空同步', async () => {
     assert.equal((await e.stores.links.get(e.link.id))?.mode, 'auto')
   } finally { await e.tmp.cleanup() }
 })
+
+test('交还：接管等待期间被折叠的条目（batch_id=takeover）回到待发', async () => {
+  const e = await makeEnv({ mode: 'manual', takeover: { since: '2026-01-01T00:00:00.000Z', from_seq: 0 } })
+  try {
+    await e.stores.queue.add(e.link.id, { id: 'q_fold', ts: '2026-01-01T00:00:01.000Z', kind: 'chat', text: '接管前夕的话', file_ids: [], deliver_reply: true, status: 'folded', batch_id: 'takeover' })
+    await e.stores.queue.add(e.link.id, { id: 'q_done', ts: '2026-01-01T00:00:01.000Z', kind: 'chat', text: '早已处理', file_ids: [], deliver_reply: true, status: 'folded', batch_id: 'ask_x' })
+    await createTakeoverEngine(e.deps, createAskEngine(e.deps)).release(e.link.id, '备注')
+    const q = await e.stores.queue.read(e.link.id)
+    assert.equal(q.find((i) => i.id === 'q_fold')!.status, 'pending')
+    assert.equal(q.find((i) => i.id === 'q_fold')!.batch_id, undefined)
+    assert.equal(q.find((i) => i.id === 'q_done')!.status, 'folded', '随求助答复交付的条目不动')
+    assert.deepEqual(e.ticks, [e.link.id])
+  } finally { await e.tmp.cleanup() }
+})

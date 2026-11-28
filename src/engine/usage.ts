@@ -12,7 +12,7 @@ const MiB = 1024 * 1024
 export interface UsageGuard {
   /**
    * 回合结束时调用：累计当日回合数，检查回合数与磁盘占用，超限则暂停。
-   * MUST 在链接锁之外调用——暂停时要创建系统求助，求助引擎自己会取链接锁。
+   * MUST 在链接锁之外调用：暂停时自己取链接锁，并在锁内创建系统求助（链接锁不可重入）。
    */
   afterTurn(link: LinkRecord): Promise<void>
   /** 上传与 send-file 开始前按声明长度判定：单文件、往来总量与收件文件数。返回非 ok 时已暂停该链接，调用方回 413。 */
@@ -23,7 +23,7 @@ export interface UsageDeps {
   stores: Stores
   clock: Clock
   config: { limits: { inbox_files: number } }
-  /** 创建 origin='system' 的求助（题目固定，不对对方发等待语）。 */
+  /** 创建 origin='system' 的求助（题目固定，不对对方发等待语）。调用时已持有该链接的锁，实现不得再取锁。 */
   createSystemAsk(link: LinkRecord, action: NonNullable<AskRecord['system_action']>): Promise<AskRecord>
   alert: Alerter
 }
@@ -46,25 +46,23 @@ async function dirSize(dir: string): Promise<number> {
 export function createUsageGuard(d: UsageDeps): UsageGuard {
   const { stores } = d
 
-  /** 先在锁内占位 paused，其他调度立刻看到暂停；再在锁外建系统求助并回填 ask_id。已暂停返回 false。 */
+  /**
+   * 暂停链接：在同一把链接锁内建系统求助、写 paused 与用量状态，已暂停返回 false。
+   * 系统求助的创建不加锁（createSystemAsk 由已持锁的调用方调用），所以这里必须持锁，
+   * 否则会与同链接的求助创建、答复交错写 asks.json。afterTurn、checkUpload 因此 MUST NOT 在已持该链接锁时调用。
+   */
   async function pause(link: LinkRecord, reason: UsageLimit): Promise<boolean> {
     const at = d.clock.now().toISOString()
-    const claimed = await withLink(link.id, async () => {
+    const done = await withLink(link.id, async () => {
       const cur = await stores.links.get(link.id)
       if (!cur || cur.paused) return false
-      await stores.links.update(link.id, (l) => { l.paused = { reason, at, ask_id: '' } })
+      const ask = await d.createSystemAsk(cur, { kind: 'usage_pause', link_id: link.id, limit: reason })
+      await stores.links.update(link.id, (l) => { l.paused = { reason, at, ask_id: ask.id } })
+      const u = await stores.usage.get(link.id)
+      await stores.usage.save(link.id, { ...u, paused_reason: reason })
       return true
     })
-    if (!claimed) return false
-    try {
-      const ask = await d.createSystemAsk(link, { kind: 'usage_pause', link_id: link.id, limit: reason })
-      await withLink(link.id, () => stores.links.update(link.id, (l) => { if (l.paused) l.paused.ask_id = ask.id }))
-    } catch (e) {
-      await withLink(link.id, () => stores.links.update(link.id, (l) => { delete l.paused }))
-      throw e
-    }
-    const u = await stores.usage.get(link.id)
-    await stores.usage.save(link.id, { ...u, paused_reason: reason })
+    if (!done) return false
     await d.alert('usage_paused', link.id, '链接已暂停：' + REASON_TEXT[reason])
     return true
   }
