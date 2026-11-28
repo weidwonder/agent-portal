@@ -143,14 +143,15 @@ const inside = (root: string, path: string): boolean => {
  * 启动与派发前的核验：两份文件存在、是普通文件（非链接）、权限恰为 0444、属主是当前进程用户，
  * 且真实路径不在任何可写根之内。任一不符抛错（拒绝启动 / 拒绝派发）。
  */
-export async function verifyGuardFiles(dataDir: string, writableRoots: string[]): Promise<GuardFiles> {
+export async function verifyGuardFiles(dataDir: string, writableRoots: string[], opts: { uid?: number } = {}): Promise<GuardFiles> {
   const p = guardPaths(dataDir)
+  const uid = opts.uid ?? (typeof process.getuid === 'function' ? process.getuid() : undefined)
   for (const file of [p.guardFile, p.globalFile]) {
     let st
     try { st = await lstat(file) } catch { throw new Error('守则文件缺失：' + file) }
     if (!st.isFile()) throw new Error('守则文件不是普通文件：' + file)
     if ((st.mode & 0o777) !== 0o444) throw new Error('守则文件权限不是 0444：' + file)
-    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) throw new Error('守则文件属主不是当前用户：' + file)
+    if (uid !== undefined && st.uid !== uid) throw new Error('守则文件属主不是当前用户：' + file)
     const real = await realpath(file)
     for (const root of writableRoots) {
       const realRoot = await realpath(resolve(root)).catch(() => resolve(root))

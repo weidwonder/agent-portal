@@ -25,7 +25,7 @@ test('正常取文件；空路径与目录落到 index.html', async () => {
   } finally { await tmp.cleanup() }
 })
 
-test('§4.9 越界一律 null：.. 、编码的 .. 、绝对路径、反斜杠、NUL、坏编码、符号链接逃逸', async () => {
+test('§4.9 越界一律 null：.. 、编码的 .. 、绝对路径、反斜杠、NUL、坏编码、符号链接逃逸（整体结果，不区分由哪一层拦下）', async () => {
   const { tmp, root } = await setup()
   try {
     for (const p of ['../secret.txt', '%2e%2e/secret.txt', 'sub/../../secret.txt', '/etc/passwd', '..\\secret.txt',

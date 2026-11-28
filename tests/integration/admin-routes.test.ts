@@ -161,6 +161,9 @@ test('AC-032 接口侧：merge-preview 透传；merge-back 须带 digest，清�
     f.mergeBack = async (_i, d) => { merged.push(d); return { branch: 'portal/x' } }
     assert.equal((await e.req('GET', p + '/merge-preview', { cookie: c })).json<{ digest: string }>().digest, 'd1')
     assert.equal((await e.req('POST', p + '/merge-back', { cookie: c, body: J({}) })).status, 422)
+    // 同一管理接口内，坏 JSON 请求体的状态码一致（400），merge-back 与普通路由相同
+    assert.equal((await e.req('POST', p + '/merge-back', { cookie: c, body: '{oops' })).status, 400)
+    assert.equal((await e.req('POST', p + '/say', { cookie: c, body: '{oops' })).status, 400)
     digest = 'd2'
     const stale = await e.req('POST', p + '/merge-back', { cookie: c, body: J({ digest: 'd1' }) })
     assert.equal(stale.status, 409); assert.equal(stale.json<{ preview: { digest: string } }>().preview.digest, 'd2')

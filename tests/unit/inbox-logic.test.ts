@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { AskQuestion } from '../../src/types/ask.js'
 import {
-  advance, buildAnswers, canSend, initState, isAnswered, nextUnanswered, pickSingle, setNote, setOther, setText,
+  advance, buildAnswers, canSend, goTo, initState, isAnswered, nextUnanswered, pickSingle, setNote, setOther, setText,
   toggleMulti, toggleOther, unansweredCount,
 } from '../../web/admin/inbox-logic.mjs'
 
@@ -22,7 +22,7 @@ describe('inbox-logic（AC-017）', () => {
 
   it('单选自动前进会跳过已答题', () => {
     let s = initState(qs)
-    s = setText(s, 1 - 1 + 2, '先答最后一题')
+    s = setText(s, 2, '先答最后一题')
     s = pickSingle(s, 0, 'B')
     assert.equal(s.current, 1)
     s = toggleMulti(s, 1, 'A')
@@ -41,6 +41,29 @@ describe('inbox-logic（AC-017）', () => {
     s = setText(s, 2, '写点东西')
     assert.equal(s.current, 2)
     assert.equal(advance(s).current, 2, '最后一题上「下一题」原地不动')
+  })
+
+  it('单选再点另一个选项是替换，不是追加', () => {
+    let s = pickSingle(initState(qs), 0, 'A')
+    s = pickSingle({ ...s, current: 0 }, 0, 'B')
+    assert.deepEqual(s.answers[0].selected, ['B'])
+    s = toggleMulti(s, 1, 'A'); s = setText(s, 2, 'x')
+    assert.deepEqual(buildAnswers(s)[0].selected, ['B'], '提交的单选答案只有一个选项')
+  })
+
+  it('goTo 夹取在题号范围内', () => {
+    const s = initState(qs)
+    assert.equal(goTo(s, 99).current, 2)
+    assert.equal(goTo(s, -3).current, 0)
+    assert.equal(goTo(s, 1).current, 1)
+  })
+
+  it('nextUnanswered：只剩当前题没答时回到当前题', () => {
+    let s = initState(qs)
+    s = pickSingle(s, 0, 'A'); s = toggleMulti(s, 1, 'A'); s = setText(s, 2, 'x')
+    s = setText({ ...s, current: 2 }, 2, '   ') // 第 3 题改回空白
+    assert.equal(s.current, 2)
+    assert.equal(nextUnanswered(s), 2, '环绕一圈后只有它自己未答')
   })
 
   it('多选可以取消已选项', () => {

@@ -9,6 +9,7 @@ import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { FakeClock } from '../helpers/fakeClock.js'
 import { makeTmp } from '../helpers/tmpData.js'
+import { makeGitRepo } from '../helpers/gitFixture.js'
 import { httpRequest } from '../helpers/httpClient.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -82,16 +83,18 @@ describe('prd 预览服务', () => {
     httpRequest('POST', base + url, { headers: { 'content-type': 'text/html; charset=utf-8', referer: base + '/proto.html', ...headers }, body })
 
   test('dw-prd 页面批注层的请求序列：HEAD 取版本、If-Match 写回、旧版本 409、sendBeacon 的 ?v=', async () => {
-    const seq = JSON.parse(await readFile(path.join(FIXTURES, 'sequence.json'), 'utf8')) as { steps: { name: string }[] }
-    assert.equal(seq.steps.length, 4)
+    const seq = JSON.parse(await readFile(path.join(FIXTURES, 'sequence.json'), 'utf8')) as { steps: { method: string; url: string; expect: { status: number } }[] }
+    const performed: [string, string, number][] = []
     await start()
     const head = await httpRequest('HEAD', base + '/proto.html')
+    performed.push(['HEAD', '/proto.html', head.status])
     assert.equal(head.status, 200)
     const v0 = head.headers['x-proto-version']
     assert.match(v0, /^[0-9a-f]{16}$/)
 
     const html1 = withNote(await page(), 'first')
     const r1 = await save(html1, { 'if-match': v0 })
+    performed.push(['POST', '/save', r1.status])
     assert.equal(r1.status, 200)
     const v1 = r1.json<{ ok: boolean; version: string }>().version
     assert.equal(r1.json<{ ok: boolean }>().ok, true)
@@ -99,6 +102,7 @@ describe('prd 预览服务', () => {
     assert.equal((await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version'], v1)
 
     const stale = await save(withNote(html1, 'second'), { 'if-match': v0 })
+    performed.push(['POST', '/save', stale.status])
     assert.equal(stale.status, 409)
     const sj = stale.json<{ ok: boolean; error: string; version: string; html: string }>()
     assert.equal(sj.error, 'stale')
@@ -108,13 +112,40 @@ describe('prd 预览服务', () => {
 
     const html2 = withNote(html1, 'beacon')
     const beacon = await save(html2, {}, '/save?v=' + v1)
+    performed.push(['POST', '/save?v=', beacon.status])
     assert.equal(beacon.status, 200)
     assert.equal(await page(), html2)
+    // 夹具 sequence.json 描述的请求序列与本用例实际发出的逐步一致（方法、路径、期望状态）
+    assert.deepEqual(performed, seq.steps.map((s): [string, string, number] => [s.method, s.url.replace(/=<.*>$/, '='), s.expect.status]))
 
     const noVersion = await save(html2, {})
     assert.equal(noVersion.status, 409)
     const notDoc = await save('hello', { 'if-match': beacon.json<{ version: string }>().version })
     assert.equal(notDoc.status, 400)
+    const noAnno = await save('<!doctype html><p>没有批注层的页面</p>', { 'if-match': beacon.json<{ version: string }>().version })
+    assert.equal(noAnno.status, 400, '是 HTML 但不含批注层标记也拒绝')
+    assert.equal(await page(), html2)
+  })
+
+  test('写回体超过 32 MiB 返回 413 且不落盘', async () => {
+    await start()
+    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
+    const before = await page()
+    const big = '<!doctype html>ANNOTATIONS' + 'x'.repeat(33 * 1024 * 1024)
+    const r = await save(big, { 'if-match': v })
+    assert.equal(r.status, 413)
+    assert.equal(await page(), before)
+  })
+
+  test('Referer 指向别的主机时不能借它选写回目标：退回目录默认页（没有则 404）', async () => {
+    await start()
+    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
+    const before = await page()
+    const evil = await save(withNote(baseHtml, 'x'), { 'if-match': v, referer: 'http://evil.example/proto.html' })
+    assert.equal(evil.status, 404)
+    assert.equal(await page(), before)
+    const ok = await save(withNote(baseHtml, 'x'), { 'if-match': v })
+    assert.equal(ok.status, 200, '同主机的 Referer 正常')
   })
 
   test('来源网段外 403：写请求被拒且不落盘；网段判定覆盖 IPv4、映射地址与 IPv6', async () => {
@@ -135,6 +166,8 @@ describe('prd 预览服务', () => {
     assert.equal(mod.ipInCidrs('fd12::1', cidrs), true)
     assert.equal(mod.ipInCidrs('fe80::1', cidrs), false)
     assert.equal(mod.ipInCidrs('not-an-ip', cidrs), false)
+    assert.equal(mod.ipInCidrs('10.0.0.1', [mod.parseCidr('::/0')]), false, 'IPv4 地址不落入 IPv6 网段')
+    assert.equal(mod.ipInCidrs('::1', [mod.parseCidr('0.0.0.0/0')]), false, 'IPv6 地址不落入 IPv4 网段')
     assert.equal(mod.parseCidr('10.0.0.0/33'), null)
     assert.equal(mod.parseCidr('bad/8'), null)
   })
@@ -239,6 +272,20 @@ describe('prd 预览服务', () => {
     assert.equal(events.length, 3)
   })
 
+  test('上报被 429 限流时也稍后重试', async () => {
+    await start()
+    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
+    stubStatus = 429
+    assert.equal((await save(withNote(baseHtml, 'a'), { 'if-match': v })).status, 200)
+    await clock.advance(20_000)
+    await eventsReach(events, 1)
+    assert.equal(events.length, 1)
+    stubStatus = 202
+    await clock.advance(20_000)
+    await eventsReach(events, 2)
+    assert.equal(events.length, 2, '429 之后重试了')
+  })
+
   test('多个原型页各自去重、各自写回：save 以 Referer 指向的页面为目标', async () => {
     await mkdir(path.join(root, 'sub'))
     await copyFile(path.join(FIXTURES, 'proto.html'), path.join(root, 'sub', 'b.html'))
@@ -317,18 +364,21 @@ describe('prd 场景目录', () => {
     assert.ok(!(await read('client.md')).includes('{envelope_tag}'), '信封暗号不进给对方的文本')
   })
 
-  test('经 S1 的 validateParams 与 renderTemplate 通过（S1 未合入时跳过）', async (t) => {
-    const renderPath = path.resolve(here, '../../src/scenario/render.ts')
-    let r: { renderTemplate(text: string, vars: Record<string, string>): string; validateParams(m: unknown, p: Record<string, string>, cfg: unknown): string[] }
-    try { r = (await import(pathToFileURL(renderPath).href)) as typeof r } catch { t.skip('src/scenario/render.ts 尚未合入'); return }
+  test('经 S1 的 validateParams 与 renderTemplate 通过', async () => {
+    const r = await import('../../src/scenario/render.js') as unknown as { renderTemplate(text: string, vars: Record<string, string>): string; validateParams(m: unknown, p: Record<string, string>, cfg: unknown): string[] }
     const vars: Record<string, string> = Object.fromEntries(KNOWN.map((k) => [k, '<' + k + '>']))
     vars['params.project'] = 'demo'
     vars['params.branch'] = 'main'
     for (const f of ['instruction.md', 'client.md', 'scenario.json']) assert.doesNotThrow(() => r.renderTemplate(readFileSync(path.join(dir, f), 'utf8'), vars), f)
     const m = JSON.parse(await read('scenario.json')) as unknown
-    const repo = path.resolve(here, '../..')
-    const errors = r.validateParams(m, { project: 'self', branch: 'main' }, { projects: { self: { path: repo } } })
-    assert.ok(errors.every((e) => e.includes('branch not found')) || errors.length === 0, errors.join(';'))
-    assert.deepEqual(r.validateParams(m, { project: 'nope', branch: 'x' }, { projects: {} }).length > 0, true)
+    const t = await makeTmp('serve-tool-repo')
+    try {
+      const repo = await makeGitRepo(path.join(t.dir, 'proj'), { 'README.md': '# demo\n' })
+      const cfg = { projects: { self: { path: repo } } }
+      assert.deepEqual(r.validateParams(m, { project: 'self', branch: 'main' }, cfg), [], '存在的项目与分支通过')
+      const badBranch = r.validateParams(m, { project: 'self', branch: 'no-such-branch' }, cfg)
+      assert.equal(badBranch.length, 1); assert.match(badBranch[0], /branch not found/)
+      assert.ok(r.validateParams(m, { project: 'nope', branch: 'main' }, { projects: {} }).length > 0, '项目不在白名单被拒')
+    } finally { await t.cleanup() }
   })
 })

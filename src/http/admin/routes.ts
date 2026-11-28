@@ -1,9 +1,10 @@
 import { createReadStream } from 'node:fs'
-import { json, readText, type Handler, type Route, type RouteRequest, type RouteResponse, type RouteTable } from '../router.js'
+import { json, type Handler, type Route, type RouteRequest, type RouteResponse, type RouteTable } from '../router.js'
 import { serveStatic, contentTypeFor } from '../static.js'
 import { sseResponse } from './sse.js'
 import { buildFileRoutes, type Opener } from './files.js'
 import { buildMergeRoutes } from './merge.js'
+import { BadRequest, readJson } from './body.js'
 import type { LoginGuard } from './login.js'
 import type { AdminFacade, CreateLinkRequest } from '../../types/api.js'
 import type { AskAnswer } from '../../types/ask.js'
@@ -12,7 +13,6 @@ import type { Clock } from '../../util/clock.js'
 import { TooLargeError, ValidationError } from '../../util/errors.js'
 
 export const COOKIE_NAME = 'portal_admin'
-const BODY_LIMIT = 1024 * 1024
 
 /** 管理接口用到、但 AdminFacade 之外的依赖；由装配层（S12）提供。 */
 export interface AdminDeps {
@@ -37,8 +37,6 @@ export interface AdminDeps {
   allowedHosts?: string[]
 }
 
-class BadRequest extends Error {}
-
 const WRITE = new Set(['POST', 'PUT', 'DELETE', 'PATCH'])
 const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]']
 
@@ -59,15 +57,6 @@ function cookieOf(header: string | undefined): string | undefined {
     if (i > 0 && part.slice(0, i).trim() === COOKIE_NAME) return part.slice(i + 1).trim()
   }
   return undefined
-}
-
-async function readJson(req: RouteRequest): Promise<Record<string, unknown>> {
-  const raw = await readText(req.body, BODY_LIMIT)
-  if (raw.trim() === '') return {}
-  let v: unknown
-  try { v = JSON.parse(raw) } catch { throw new BadRequest('请求体不是合法 JSON') }
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new BadRequest('请求体必须是 JSON 对象')
-  return v as Record<string, unknown>
 }
 
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''

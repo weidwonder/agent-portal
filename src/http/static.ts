@@ -16,6 +16,7 @@ export function contentTypeFor(path: string): string {
  * 把 URL 路径（root 之后的部分，未解码）映射到 root 下的文件；空路径与以 / 结尾的路径落到 index.html。
  * 解码后含 ..、绝对路径、反斜杠、NUL，或真实路径（含符号链接）出了 root，一律返回 null——
  * 调用方对「不存在」与「越界」不作区分，都回 404。
+ * 前几道字符串检查是纵深防御；行为上起决定作用的是最后的真实路径比对（符号链接逃逸也靠它挡住）。
  */
 export function serveStatic(root: string, urlPath: string): { path: string } | null {
   let rel: string

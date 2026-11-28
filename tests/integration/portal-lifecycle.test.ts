@@ -234,7 +234,7 @@ test('AC-030 自测链接：需配置允许；不返回给对方的话；只接�
   const events: PortalEvent[] = []
   e.portal.core.subscribe((x) => events.push(x))
   try {
-    assert.deepEqual((await e.api('GET', '/me')).json, { ok: true, admin_name: '小王', allow_unconfined: true, claude_enabled: false })
+    assert.deepEqual((await e.api('GET', '/me')).json, { ok: true, admin_name: '小王', allow_unconfined: true, claude_enabled: false, link_limits: e.cfg.link_limits })
     const l = await newLink(e, { self_test: true, label: '自测' })
     assert.equal(l.link.self_test, true)
     const created = (await e.api('GET', '/links/' + l.id)).json

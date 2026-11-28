@@ -135,12 +135,13 @@ function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
+    // 超限后不再保存，但把请求读完再回 413：直接断开连接，客户端收不到状态码，只看到连接重置。
     req.on('data', (c) => {
       size += c.length
-      if (size > MAX_BODY) { reject(new Error('body too large')); req.destroy(); return }
+      if (size > MAX_BODY) { chunks.length = 0; return }
       chunks.push(c)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('end', () => (size > MAX_BODY ? reject(new Error('body too large')) : resolve(Buffer.concat(chunks).toString('utf8'))))
     req.on('error', reject)
   })
 }

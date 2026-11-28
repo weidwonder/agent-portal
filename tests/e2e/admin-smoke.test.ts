@@ -281,7 +281,7 @@ describe('管理台冒烟', () => {
     await t.go('#/inbox')
     t.q('[data-other="0"]').click()
     t.q('[data-other-in="0"]').type('四级')
-    assert.ok(!t.q('.ap-qtab[data-qtab=0]').classList.contains('is-done') === false)
+    assert.ok(t.q('.ap-qtab[data-qtab=0]').classList.contains('is-done'), '「其他」写了字，这一题标为已答')
     t.w.es!.emit({ type: 'help_answered', link_id: 'x', ask_id: 'other' })
     await flush()
     assert.equal(t.q('[data-other-in="0"]').value, '四级')
