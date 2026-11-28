@@ -187,6 +187,31 @@ test('FR-018 预览复测每 60 秒：定时器间隔略短于 60 秒也不跳�
   } finally { await e.close() }
 })
 
+test('AC-010 装配级重启恢复：同一数据目录起第二个门户实例，在跑的回合收尾交付、待答求助仍可答复', async () => {
+  const e = await makeEnv()
+  let second: Awaited<ReturnType<typeof import('../../src/core/portal.js').createPortal>> | null = null
+  try {
+    const l = await newLink(e)
+    e.fake.reply('重启后交付的回复', { afterMs: 30_000 })
+    await say(e, l, '开始')
+    await drive(e, () => e.fake.received.length === 1, { what: '起会话并进入回合' })
+    const link = (await e.portal.core.stores.links.get(l.id))!
+    const { ask_id } = await e.portal.core.asks.create(link, sampleRequest())
+    // 「重启」：停掉第一个实例，用同一份配置与数据目录起第二个（假运行器的会话还在）
+    await e.servers.close(); await e.portal.stop()
+    const { createPortal } = await import('../../src/core/portal.js')
+    second = await createPortal({ config: e.cfg, clock: e.clock, fakeRunner: e.fake, exec: async () => ({ stdout: 'usage', stderr: '', exitCode: 0 }) })
+    await second.start()
+    assert.equal((await second.core.stores.asks.get(l.id, ask_id))?.status, 'pending', '求助仍在待答')
+    await second.admin.answerAsk(ask_id, [{ index: 0, selected: ['是'] }])
+    assert.equal((await second.core.stores.asks.get(l.id, ask_id))?.status, 'answered')
+    await drive(e, async () => (await second!.core.stores.messages.readAll(l.id)).some((m) => m.text === '重启后交付的回复'), { stepMs: 5_000, what: '回合收尾交付' })
+    assert.equal((await second.core.stores.messages.readAll(l.id)).filter((m) => m.text === '重启后交付的回复').length, 1, '只交付一次')
+    assert.equal((await disk(e, l.id)).agent.session_name, 'fake-1', '没有另起会话')
+    assert.equal(e.fake.received.filter((r) => r.kind === 'start').length, 1)
+  } finally { await second?.stop(); await e.close() }
+})
+
 test('FR-028 启动自检：数据目录不可写或 dwc 命令跑不起来时拒绝启动并说明原因', async () => {
   const bad = await makeEnv({ portal: { exec: async () => { throw new Error('spawn dwc ENOENT') } } }).then(
     async (e) => { await e.close(); return null }, (err: Error) => err)
