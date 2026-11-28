@@ -9,7 +9,7 @@ export interface RunnerStartSpec {
   seat: string; model?: string; effort?: string // seat 必填：dwc 没有默认席位
   unconfined?: boolean // 仅自测链接且配置允许
 }
-export interface RunnerRef { kind: RunnerKind; name: string; log_path?: string }
+export interface RunnerRef { kind: RunnerKind; name: string; log_path?: string; inbox_dir?: string /* dwc 运行器：超长消息落盘的工作区收件目录 */ }
 export interface TurnSnapshot {
   state: 'running' | 'idle' | 'failed' | 'gone'
   round: number // 会话已完成的回合数，单调不减
