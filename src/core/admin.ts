@@ -73,7 +73,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     return {
       id: l.id, label: l.label,
       client: { ...(l.client.ip ? { ip: l.client.ip } : {}), ...(l.client.host_name ? { host_name: l.client.host_name } : {}) },
-      ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, display_status: display,
+      ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, display_status: display, created_at: l.created_at,
       ...(times.length ? { last_activity: times.sort().at(-1)! } : {}),
       expires_in_days: Math.max(0, Math.ceil((Date.parse(l.expires_at) - nowMs()) / DAY)),
       self_test: l.self_test, mode: l.mode, ...(l.paused ? { paused: l.paused } : {}),
@@ -260,7 +260,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       const out: AskView[] = []
       for (const l of await stores.links.list()) {
         for (const a of await stores.asks.list(l.id)) {
-          if ((status === 'pending') === (a.status === 'pending')) out.push({ ...a, link_id: l.id, link_label: l.label })
+          if ((status === 'pending') === (a.status === 'pending')) out.push({ ...a, link_id: l.id, link_label: l.label, link_params: l.params })
         }
       }
       return out.sort((a, b) => b.ts.localeCompare(a.ts))

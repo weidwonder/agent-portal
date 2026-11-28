@@ -5,6 +5,7 @@ import { renderDetail } from './views/detail.mjs'
 import { renderInbox } from './views/inbox.mjs'
 import { renderList } from './views/list.mjs'
 import { renderLogin } from './views/login.mjs'
+import { notifyControls } from './views/notify-controls.mjs'
 import { renderSettings } from './views/settings.mjs'
 import { btn, h, icon, replace, showError, toast } from './views/util.mjs'
 
@@ -50,7 +51,12 @@ export function startApp(env = {}) {
   const extra = h('div', { class: 'row', id: 'header-extra' })
   const logout = btn('退出', { cls: 'ap-sm', act: 'logout', onclick: async () => { try { await app.api.logout() } catch { /* 退出失败也回登录页 */ } app.me = null; stopStream(); route() } })
   logout.hidden = true // 登录后才显示
-  const bar = h('div', { class: 'app-bar' }, h('span', { class: 'app-title' }, icon('inbox'), ' agent-portal 管理台'), nav, extra, logout)
+  const titleEl = h('span', { class: 'app-title' })
+  const defaultTitle = () => [icon('inbox'), ' agent-portal 管理台']
+  replace(titleEl, defaultTitle())
+  // 标题栏右侧一排通知控件（原型）：所有主页面都有，详情页的标题栏只有返回键、标题与状态。
+  const controls = notifyControls(app)
+  const bar = h('div', { class: 'app-bar' }, titleEl, nav, controls, extra, logout)
   const view = h('div', { class: 'screen', id: 'view' })
   const shell = h('div', { class: 'device' }, bar, view)
   replace(root, selfBar, topBanner, shell)
@@ -159,12 +165,12 @@ export function startApp(env = {}) {
     app.current = null
     drawSelfTest()
     if (!app.me) {
-      nav.hidden = true; logout.hidden = true; replace(extra) // 登录页不显示导航与退出
+      nav.hidden = true; logout.hidden = true; controls.hidden = true; replace(titleEl, defaultTitle()); replace(extra) // 登录页不显示导航、通知控件与退出
       const v = renderLogin(app)
       replace(view, v.el)
       return
     }
-    nav.hidden = false; logout.hidden = false
+    nav.hidden = false; logout.hidden = false; controls.hidden = false; replace(titleEl, defaultTitle())
     const hash = getHash() || '#/links'
     const m = /^#\/(links|inbox|settings)(?:\/(.+))?$/.exec(hash)
     const name = m ? m[1] : 'links'
@@ -183,6 +189,8 @@ export function startApp(env = {}) {
     if (seq !== routeSeq) return // 期间又切了页面
     app.current = v
     replace(view, v.el)
+    nav.hidden = !!v.bare; controls.hidden = !!v.bare
+    if (v.barTitle) replace(titleEl, v.barTitle)
     replace(extra, v.headerExtra)
     if (name === 'inbox') { topBanner.hidden = true; app.notifier.stopFlash() }
   }

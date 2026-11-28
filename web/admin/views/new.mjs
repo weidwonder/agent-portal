@@ -30,7 +30,7 @@ export async function openNewLink(app, onCreated) {
   let runner = 'dwc'
   const claudeOk = !!(app.me && app.me.claude_enabled)
   const radios = h('div', { class: 'ap-radios' },
-    radioEl('dwc', '通过 dwc 运行', true),
+    radioEl('dwc', claudeOk ? '通过 dwc 运行' : '通过 dwc 运行（本机目前只能这样）', true),
     radioEl('claude', '直接运行 claude', claudeOk, claudeOk ? '' : '　本机不可用'))
   const selfTest = h('input', { type: 'checkbox', id: 'new-selftest' })
   const selfTestRow = app.me && app.me.allow_unconfined
@@ -93,7 +93,9 @@ export async function openNewLink(app, onCreated) {
       h('div', { class: 'ap-two' }, selected.params.map(paramField))))
   }
 
-  const body = h('div', { id: 'ap-newform', style: 'display:flex;flex-direction:column;gap:8px' },
+  // 表单区就是弹层的 .ap-dbody（本身是纵向 flex、间距 8px），不再套一层。
+  m.body.setAttribute('id', 'ap-newform')
+  append(m.body, [
     h('label', { class: 'ap-lab' }, '场景'),
     h('div', { class: 'ap-picker' }, h('div', { class: 'ap-plist' }, h('div', { class: 'ap-input-search' }, search), list), card),
     h('div', { class: 'ap-two' },
@@ -102,8 +104,7 @@ export async function openNewLink(app, onCreated) {
     h('label', { class: 'ap-lab' }, '追加排除目录（可选）'), excl,
     h('label', { class: 'ap-lab' }, '用量上限（可选，留空用默认）'),
     h('div', { class: 'ap-two' }, limitInputs.map((x) => h('div', {}, h('label', { class: 'ap-lab ap-xs' }, x.label), x.input))),
-    h('label', { class: 'ap-lab' }, '运行方式'), radios, selfTestRow, errBox)
-  append(m.body, [body])
+    h('label', { class: 'ap-lab' }, '运行方式'), radios, selfTestRow, errBox])
   drawList(); drawCard()
 
   const create = btn('创建链接', { cls: 'ap-primary', act: 'create-link', onclick: submit })
@@ -153,17 +154,19 @@ export async function openNewLink(app, onCreated) {
     } finally { setBusy(false) }
   }
 
+  const doneWhere = () => [values.project, values.branch].filter(Boolean).join(' · ')
+
   function showDone(res) {
     const words = h('textarea', { class: 'ap-in ap-ta', id: 'new-words', readOnly: true }, res.words || '')
     words.value = res.words || ''
     replace(m.body,
-      h('div', { class: 'ap-okline', id: 'new-done' }, icon('check-circle'), ' 链接已创建，工作区已准备好'),
+      h('div', { class: 'ap-okline', id: 'new-done' }, icon('check-circle'), ' 链接已创建，工作区已准备好' + (doneWhere() ? '（' + doneWhere() + '）' : '')),
       h('label', { class: 'ap-lab' }, '链接'), h('div', { class: 'ap-linkbox ap-mono', id: 'new-url' }, res.url),
       res.words ? [h('label', { class: 'ap-lab' }, '复制发给对方的话'), words,
         h('div', { class: 'ap-muted ap-xs' }, '这个链接是给对方的 AI 读的；对方自己用浏览器打开，只会看到一段提示和上面那句话。')]
         : h('div', { class: 'ap-muted ap-xs' }, '这是自测链接，只接受本机来访，没有要发给对方的话。'))
     replace(m.foot,
-      res.words ? btn('复制这句话', { icon: 'copy', act: 'copy-words', onclick: async () => { try { await navigator.clipboard.writeText(res.words); toast('已复制') } catch { words.select?.(); toast('请手动复制') } } }) : null,
+      res.words ? btn('复制这段话', { icon: 'copy', act: 'copy-words', onclick: async () => { try { await navigator.clipboard.writeText(res.words); toast('已复制') } catch { words.select?.(); toast('请手动复制') } } }) : null,
       btn('完成', { cls: 'ap-primary', act: 'close-new', onclick: m.close }))
   }
 }

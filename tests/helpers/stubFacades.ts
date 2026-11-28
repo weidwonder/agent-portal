@@ -101,7 +101,7 @@ export function stubAdminFacade(w: StubWorld = createStubWorld()): AdminFacade {
   }
   const row = (l: LinkRecord): LinkRow => ({
     id: l.id, label: l.label, client: { ip: l.client.ip, host_name: l.client.host_name }, ip_lock: l.ip_lock,
-    scenario: l.scenario, params: l.params, display_status: 'wait', last_activity: l.client.last_seen,
+    scenario: l.scenario, params: l.params, display_status: 'wait', created_at: l.created_at, last_activity: l.client.last_seen,
     expires_in_days: 7, self_test: l.self_test, mode: l.mode, paused: l.paused, queued: false,
   })
   return {
@@ -126,7 +126,7 @@ export function stubAdminFacade(w: StubWorld = createStubWorld()): AdminFacade {
     async cancelTakeover() { w.calls.push('admin.cancelTakeover') },
     async releasePreview() { return { summary: '', count: 0 } },
     async release() { w.calls.push('admin.release') },
-    async asks(status) { return w.asks.filter((a) => (status === 'pending') === (a.status === 'pending')).map((a) => ({ ...a, link_id: w.links[0]?.id ?? '', link_label: w.links[0]?.label ?? '' })) },
+    async asks(status) { return w.asks.filter((a) => (status === 'pending') === (a.status === 'pending')).map((a) => ({ ...a, link_id: w.links[0]?.id ?? '', link_label: w.links[0]?.label ?? '', link_params: w.links[0]?.params ?? {} })) },
     async answerAsk(askId, answers) {
       w.calls.push('admin.answerAsk')
       const a = w.asks.find((x) => x.id === askId)

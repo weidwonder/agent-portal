@@ -64,6 +64,7 @@ export interface LinkRow {
   ip_lock: LinkRecord['ip_lock']
   scenario: string; params: Record<string, string>
   display_status: DisplayStatus
+  created_at: IsoTime
   last_activity?: IsoTime
   expires_in_days: number
   self_test: boolean; mode: Mode; paused?: LinkRecord['paused']
@@ -88,7 +89,7 @@ export interface LinkDetail {
 }
 export interface ReleasePreview { summary: string; count: number }
 /** 求助列表项：求助记录加所属链接的识别信息；系统求助标 origin。 */
-export interface AskView extends AskRecord { link_id: LinkId; link_label: string }
+export interface AskView extends AskRecord { link_id: LinkId; link_label: string; link_params: Record<string, string> }
 export interface MergePreview {
   files: { path: string; status: 'added' | 'modified' | 'deleted'; is_doc: boolean; /** 符号链接条目的目标文字（此时 is_doc 恒为 false）。 */ link_to?: string }[]
   commits_hint: number; target_branch: string; digest: string; merge_hint?: string

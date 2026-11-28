@@ -1,10 +1,11 @@
 import { ApiError } from '../api.mjs'
-import { append, badge, btn, confirmDialog, fmtBytes, fmtDuration, fmtTime, h, icon, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
+import { append, badge, btn, confirmDialog, fmtBytes, fmtDayTime, fmtDuration, fmtTime, h, icon, lockIcons, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
 
 // 本机默认软件只打开这些类型；其余走下载。服务端另有白名单兜底（eng-spec §3.3）。
 const OPENABLE = /\.(png|jpe?g|gif|webp|pdf|txt|md)$/i
 
 const ROLE = { client: ['ap-m-user'], agent: ['ap-m-agent', '代理'], admin: ['ap-m-admin', '管理员插话'], system: ['ap-m-sys', '系统'] }
+const DAY = 86_400_000
 const USAGE = { daily_turns: '当日回合数', disk: '磁盘', file_size: '单文件大小', exchange_total: '往来总量' }
 
 /** 链接详情：对话（对方靠左，代理与管理员靠右）、代理与会话、产物、往来文件、操作。 */
@@ -109,18 +110,30 @@ export async function renderDetail(app, id) {
   function drawSide() {
     const l = d.link
     const lockBtn = h('button', { class: 'ap-lock' + (l.ip_lock.locked ? ' is-locked' : ''), type: 'button', 'data-act': 'ip-lock', disabled: !d.actions.ip_lock || !l.client.ip,
-      title: l.ip_lock.locked ? '已锁定到这台电脑，点击解锁' : '锁定到这台电脑', onclick: toggleIpLock }, icon('lock', 'icon ap-lk'))
+      'aria-label': '锁定 IP', title: l.ip_lock.locked ? '已锁定到这台电脑，点击解锁' : '点一下锁定：只允许这个 IP 访问此链接', onclick: toggleIpLock }, lockIcons())
+    const leftText = () => {
+      if (d.display_status === 'expired') return '已过期（' + fmtTime(l.expires_at).slice(0, 5) + ' 到期）'
+      if (d.display_status === 'revoked') return '已收回'
+      return '剩 ' + Math.max(0, Math.ceil((Date.parse(l.expires_at) - Date.now()) / DAY)) + ' 天（' + fmtTime(l.expires_at).slice(0, 5) + ' 到期）'
+    }
     const session = h('div', { class: 'ap-card' }, h('div', { class: 'ap-ct' }, '代理与会话'),
       h('dl', { class: 'ap-kv' },
         kv('代理状态', badge(d.display_status, l.paused), modeTag(l.mode), queueTag(d.queued), l.agent.runner_failed ? h('span', { class: 'ap-warn' }, '　代理没有起来') : null),
         kv('运行方式', l.runner),
         kv('对方电脑', h('span', { class: 'ap-ip', id: 'ap-ip' }, l.client.ip || '尚未来访'), l.client.host_name ? ' · ' + l.client.host_name : '', lockBtn),
-        kv('会话', d.session.name || '尚未开始'),
-        kv('回合与续用', d.session.turns + ' 回合，续用 ' + d.session.resumes + ' 次'),
-        kv('累计时长', fmtDuration(d.session.running_ms)),
-        kv('有效期', fmtTime(l.expires_at) + ' 到期')),
+        kv('会话', d.session.name ? '已续用 ' + d.session.resumes + ' 次，累计 ' + fmtDuration(d.session.running_ms) : '尚未开始'),
+        kv('链接有效期', leftText()),
+        l.workspace ? kv('工作区', h('span', { class: 'ap-mono ap-sm2' }, l.workspace.root)) : null),
       l.status === 'prepare_failed' ? h('div', { class: 'ap-nhint ap-bad', style: 'position:static;width:auto;margin-top:8px' }, '工作区准备失败：' + (l.prepare_error || '')) : null)
 
+    const artifactActions = (a) => {
+      if (a.kind === 'preview') return a.url ? h('a', { class: 'ap-btn ap-sm', href: a.url, target: '_blank', rel: 'noopener', 'data-act': 'open-preview' }, '打开') : null
+      const f = a.file_id && d.files.find((x) => x.id === a.file_id)
+      if (!f || f.deleted_at) return null
+      return h('div', { class: 'ap-facts ap-fcol' },
+        h('button', { class: 'ap-lnk', type: 'button', 'data-act': 'reveal-file', onclick: act(() => app.api.revealFile(id, f.id)) }, '在访达中显示'),
+        h('a', { class: 'ap-lnk', href: app.api.fileUrl(id, f.id), download: f.name }, '下载'))
+    }
     const artFile = (fid) => { const f = d.files.find((x) => x.id === fid); return f ? fileBtn(f) : fid }
     const arts = h('div', { class: 'ap-card' }, h('div', { class: 'ap-ct' }, '代理登记的产物'),
       h('div', { class: 'ap-muted ap-xs', id: 'ap-vis' }, '预览地址对网段内可见，不受 IP 锁约束，链接收回/到期即停止；地址不带令牌，只放可以给对方看的内容。'),
@@ -128,10 +141,11 @@ export async function renderDetail(app, id) {
         : h('div', { class: 'ap-prods' }, d.artifacts.map((a) => h('div', { class: 'ap-item ap-prod', 'data-art': a.id },
           icon(a.kind === 'preview' ? 'eye' : 'file'),
           h('div', {}, h('b', {}, a.title), h('div', { class: 'ap-muted ap-xs' }, a.note),
-            h('div', { class: 'ap-muted ap-xs', 'data-reg': a.id }, '登记于 ' + fmtTime(a.registered_at)),
+            h('div', { class: 'ap-muted ap-xs', 'data-reg': a.id }, '登记于 ' + fmtDayTime(a.registered_at) + (a.kind === 'preview' ? ' · 端口 ' + a.port + ' 由服务分配给这条链接' : '')),
             a.kind === 'preview' ? [h('div', { class: 'ap-muted ap-xs ap-mono' }, a.url || ('端口 ' + a.port)),
               h('div', { class: 'ap-xs ' + (a.reachable === false ? 'ap-warn' : 'ap-ok') }, a.reachable === false ? '局域网内暂时连不上' : '局域网内可访问')]
-              : a.file_id ? h('div', { class: 'ap-xs' }, artFile(a.file_id)) : null)))))
+              : a.file_id ? h('div', { class: 'ap-xs' }, artFile(a.file_id)) : null),
+          artifactActions(a)))))
 
     const live = d.files
     const files = h('div', { class: 'ap-card' },
@@ -143,16 +157,16 @@ export async function renderDetail(app, id) {
           } }))),
       h('div', { class: 'ap-muted ap-xs ap-gap' }, '双向传过的文件都在这里存档'),
       live.length === 0 ? h('div', { class: 'ap-noprod' }, '还没有往来文件')
-        : h('div', { class: 'ap-fl' }, live.map((f) => h('div', { class: 'ap-item ap-fitem', 'data-file': f.id }, icon('file'),
+        : h('div', { class: 'ap-files' }, h('div', { class: 'ap-fl' }, live.map((f) => h('div', { class: 'ap-item ap-fitem', 'data-file': f.id }, icon('file'),
           h('div', {}, fileBtn(f),
             h('div', { class: 'ap-muted ap-xs' }, h('span', { class: 'ap-dir ' + (f.direction === 'agent_to_client' ? 'ap-out' : 'ap-in2') }, f.direction === 'agent_to_client' ? '代理 → 对方' : '对方 → 代理'),
-              '　' + fmtBytes(f.bytes) + ' · ' + fmtTime(f.ts), f.note ? ' · ' + f.note : '')),
-          f.deleted_at ? null : h('div', { class: 'ap-fcol ap-facts' },
-            h('a', { class: 'ap-lnk', href: app.api.fileUrl(id, f.id), download: f.name, 'data-act': 'download-file' }, '下载'),
-            h('button', { class: 'ap-lnk', type: 'button', 'data-act': 'reveal', onclick: act(() => app.api.revealFile(id, f.id)) }, '在访达中显示'),
-            h('button', { class: 'ap-lnk', type: 'button', 'data-act': 'delete-file', onclick: async () => {
-              if (await confirmDialog({ title: '删除文件', text: '删除「' + f.name + '」的本体，记录保留。删除后无法恢复。', confirmText: '删除', danger: true })) await act(() => app.api.deleteFile(id, f.id), '已删除')()
-            } }, '删除'))))))
+              '　' + fmtBytes(f.bytes) + ' · ' + fmtDayTime(f.ts), f.note ? ' · ' + f.note : ''),
+            f.deleted_at ? null : h('div', { class: 'ap-facts' },
+              h('button', { class: 'ap-lnk', type: 'button', 'data-act': 'reveal', onclick: act(() => app.api.revealFile(id, f.id)) }, '在访达中显示'),
+              h('a', { class: 'ap-lnk', href: app.api.fileUrl(id, f.id), download: f.name, 'data-act': 'download-file' }, '下载'),
+              h('button', { class: 'ap-lnk', type: 'button', 'data-act': 'delete-file', onclick: async () => {
+                if (await confirmDialog({ title: '删除文件', text: '删除「' + f.name + '」的本体，记录保留。删除后无法恢复。', confirmText: '删除', danger: true })) await act(() => app.api.deleteFile(id, f.id), '已删除')()
+              } }, '删除'))))))))
 
     const a = d.actions
     const ops = h('div', { class: 'ap-card' }, h('div', { class: 'ap-ct' }, '操作'), h('div', { class: 'ap-acts' },
@@ -176,7 +190,13 @@ export async function renderDetail(app, id) {
 
   function kv(k, ...v) { return h('div', {}, h('dt', {}, k), h('dd', {}, v)) }
 
-  function draw() { drawChat(); drawBanners(); drawSide() }
+  /** 标题栏右侧：状态徽章（原型里详情页的标题栏是返回键 + 标题 + 状态）。 */
+  const barBadge = h('span', { id: 'ap-detail-badge' })
+  function drawBar() {
+    replace(barBadge, d.link.self_test ? h('span', { class: 'ap-badge ap-b-help ap-mtag' }, '自测') : null, badge(d.display_status, d.link.paused), modeTag(d.link.mode), queueTag(d.queued))
+  }
+
+  function draw() { drawChat(); drawBanners(); drawSide(); drawBar() }
 
   let reloading = null
   async function reload() {
@@ -187,9 +207,11 @@ export async function renderDetail(app, id) {
 
   draw()
   return {
+    bare: true,
+    barTitle: [btn('返回', { icon: 'arrow-left', cls: 'ap-sm', act: 'back', onclick: () => app.go('#/links') }),
+      h('span', { id: 'detail-title' }, '　' + d.link.label + (d.link.params && d.link.params.branch ? ' · ' + d.link.params.branch : ''))],
+    headerExtra: barBadge,
     el: h('div', { class: 'status is-default' },
-      h('div', { class: 'row' }, btn('返回一览', { icon: 'arrow-left', cls: 'ap-sm', act: 'back', onclick: () => app.go('#/links') }),
-        h('b', { id: 'detail-title' }, d.link.label), d.link.self_test ? h('span', { class: 'ap-badge ap-b-help' }, '自测') : null),
       h('div', { class: 'ap-split' },
         h('div', { class: 'ap-chatcol' }, banner, pausedBar, chat, h('div', { class: 'ap-composer' }, say, sayBtn)),
         side)),
@@ -198,11 +220,17 @@ export async function renderDetail(app, id) {
   }
 }
 
+/** 代理运行日志：右侧抽屉（原型）；另有访问记录一页。 */
 async function openLog(app, id) {
-  const m = modal({ title: '代理运行日志' })
-  const view = h('pre', { class: 'ap-doc ap-logbody ap-mono', id: 'log-view' }, '读取中…')
+  const view = h('div', { class: 'ap-logbody ap-mono', id: 'log-view' }, '读取中…')
   let tab = 'log'
   const tabs = h('div', { class: 'ap-ptabs' })
+  const close = () => drawer.remove()
+  const drawer = h('div', { class: 'ap-drawer', id: 'ap-log', role: 'dialog', 'aria-label': '代理运行日志' },
+    h('div', { class: 'ap-dhead' }, h('b', {}, '代理运行日志'), h('button', { class: 'ap-x', 'aria-label': '关闭', type: 'button', 'data-act': 'close-log', onclick: close }, icon('x'))),
+    tabs, view)
+  document.querySelector('.ap-drawer')?.remove()
+  document.body.append(drawer)
   async function load() {
     replace(tabs, [['log', '运行日志'], ['requests', '访问记录']].map(([k, t]) => h('button', { class: 'ap-ptab' + (tab === k ? ' is-on' : ''), type: 'button', 'data-tab': k,
       onclick: () => { tab = k; load() } }, t)))
@@ -219,8 +247,6 @@ async function openLog(app, id) {
       }
     } catch (e) { view.textContent = e.message }
   }
-  append(m.body, [tabs, view])
-  append(m.foot, [btn('关闭', { onclick: m.close })])
   await load()
 }
 

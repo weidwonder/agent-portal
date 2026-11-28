@@ -46,14 +46,14 @@ const ask = (id: string, over: Partial<AskView> = {}): AskView => ({
     { header: '通知对象', question: '通知谁？', kind: 'multi', options: [{ label: '申请人', description: '' }, { label: '主管', description: '' }] },
     { header: '补充', question: '还有别的规则吗？', kind: 'free' },
   ],
-  link_id: 'lk_00000001', link_label: '产品经理乙', ...over,
+  link_id: 'lk_00000001', link_label: '产品经理乙', link_params: { project: 'Ace', branch: 'feature/contract-approval' }, ...over,
 })
 
 function makeWorld(): World {
   const link = sampleLink({ label: '产品经理甲', client: { ip: '192.168.50.31', host_name: '甲的电脑', ips_seen: [] }, params: { project: 'Ace', branch: 'feat/x' } })
   const row = (id: string, label: string, st: LinkRow['display_status'], over: Partial<LinkRow> = {}): LinkRow => ({
     id, label, client: { ip: '10.0.0.' + id.length }, ip_lock: { locked: false }, scenario: 'prd', params: { project: 'Ace', branch: 'feat/' + id },
-    display_status: st, expires_in_days: 7, self_test: false, mode: 'auto', queued: false, last_activity: new Date().toISOString(), ...over,
+    display_status: st, created_at: new Date().toISOString(), expires_in_days: 7, self_test: false, mode: 'auto', queued: false, last_activity: new Date().toISOString(), ...over,
   })
   return {
     authed: false, me: { admin_name: '管理员' }, calls: [], es: null, mergeConflictOnce: false,
@@ -181,7 +181,7 @@ describe('管理台冒烟', () => {
     t.q('#login-pw').value = 'bad'
     t.q('form').dispatch('submit')
     await flush()
-    assert.match(t.q('.ap-nhint').textContent, /口令不对/)
+    assert.match(t.q('#login-msg').textContent, /口令不对/)
     t.q('#login-pw').value = 'pw'
     t.q('form').dispatch('submit')
     await flush()
@@ -206,7 +206,7 @@ describe('管理台冒烟', () => {
     assert.equal(chips.all, '全部 4')
     assert.equal(chips.work, '代理在干活 2')
     assert.equal(chips.help, '等管理员回答 1')
-    assert.equal(chips.expired, '已过期 1')
+    assert.equal(chips.end, '已过期 / 已收回 1')
     assert.equal(chips.done, '已完成 0')
     t.q('.ap-chip[data-filter=work]').click()
     assert.equal(t.all('#ap-rows tr').length, 2)
@@ -370,7 +370,7 @@ describe('管理台冒烟', () => {
     w.rows[2].mode = 'takeover_pending'; w.rows[2].queued = true
     const t = await boot({ world: w })
     const first = t.all('#ap-rows tr')[0]
-    assert.equal(first.querySelector('[data-col=ip]')!.getAttribute('title'), '甲的电脑')
+    assert.equal(first.querySelector('[data-col=ip] .ap-ip')!.getAttribute('title'), '电脑名：甲的电脑')
     t.all('#ap-rows tr')[0].querySelector('[data-act=row-lock]')!.click()
     t.q('.ap-modal [data-act=confirm]').click()
     await flush()
@@ -716,5 +716,159 @@ describe('管理台界面缺陷回归（问题 3：通知）', () => {
     assert.equal(t.b.log.notes.length, 0)
     assert.equal(t.q('#notify-hint').visible, true)
     assert.match(t.q('#top-banner').textContent, /测试通知/)
+  })
+})
+
+describe('管理台对照原型（问题 5：结构与类名）', () => {
+  it('标题栏：标题、导航、右侧一排通知控件（开关、测试、提示音、试听）、页面主操作；详情页是返回键 + 标题 + 状态', async () => {
+    const t = await boot()
+    const bar = t.q('.app-bar')
+    const kids = bar.children.map((c) => c.className.split(' ')[0] || c.tagName)
+    assert.deepEqual(kids.slice(0, 3), ['app-title', 'ap-nav', 'ap-ctrlwrap'])
+    const ctrls = t.q('.app-bar .ap-ctrls')
+    assert.deepEqual(ctrls.children.map((c) => c.textContent.trim()), ['浏览器通知', '发一条测试通知', '提示音', '试听'])
+    assert.equal(t.q('.app-bar .ap-ctrlwrap').visible, true, '一览页也有通知控件')
+    assert.ok(t.q('.app-bar [data-act=open-new]'), '新建链接在标题栏')
+    await t.go('#/inbox')
+    assert.equal(t.q('.app-bar .ap-ctrlwrap').visible, true)
+    assert.equal(t.all('.app-bar .ap-ctrlwrap').length, 1, '控件只有一份')
+    await t.go('#/links/lk_00000001')
+    assert.equal(t.q('.ap-nav').visible, false, '详情页的标题栏没有导航')
+    assert.equal(t.q('.app-bar .ap-ctrlwrap').visible, false)
+    assert.match(t.q('.app-bar .app-title').textContent, /返回/)
+    assert.match(t.q('.app-bar .app-title').textContent, /产品经理甲 · feat\/x/)
+    assert.equal(t.all('.app-bar .app-title [data-act=back]').length, 1)
+    assert.match(t.q('.app-bar #ap-detail-badge').textContent, /代理在干活/)
+    assert.equal(t.all('.screen [data-act=back]').length, 0, '返回键只在标题栏')
+    t.q('.app-bar [data-act=back]').click()
+    await flush()
+    assert.equal(t.q('.ap-nav').visible, true)
+    assert.match(t.q('.app-bar .app-title').textContent, /agent-portal 管理台/)
+  })
+
+  it('一览：筛选芯片顺序与原型一致，已过期与已收回合为一枚；横幅按钮与计数的写法', async () => {
+    const w = makeWorld()
+    w.rows.push({ ...w.rows[0], id: 'e', label: '产品经理戊', display_status: 'revoked' })
+    const t = await boot({ world: w })
+    assert.deepEqual(t.all('.ap-chip').map((c) => c.getAttribute('data-filter')), ['all', 'help', 'work', 'talk', 'wait', 'done', 'end'])
+    assert.equal(t.q('.ap-chip[data-filter=end]').textContent, '已过期 / 已收回 2')
+    t.q('.ap-chip[data-filter=end]').click()
+    assert.equal(t.all('#ap-rows tr').length, 2)
+    t.w.pending = [ask('ask_1')]
+    t.w.es!.emit({ type: 'help_new', link_id: 'lk_00000001', ask_id: 'ask_1' })
+    await flush()
+    assert.equal(t.q('#help-banner b .ap-helpcount').textContent, '1')
+    const go = t.q('#help-banner .ap-btn')
+    assert.ok(go.classList.contains('ap-sm'))
+    assert.equal(go.classList.contains('ap-primary'), false, '原型里去回答是普通按钮')
+  })
+
+  it('一览：行的单元格结构——头像、IP 小字与锁（空心实心两个图标）、项目与分支分段等宽、剩余天数、查看按钮', async () => {
+    const w = makeWorld()
+    w.rows[0].client = { ip: '10.0.0.5', host_name: '甲的电脑' }
+    w.rows[0].expires_in_days = 12
+    w.rows[1].client = {}; delete w.rows[1].last_activity; w.rows[1].created_at = new Date(Date.now() - 86_400_000).toISOString()
+    w.rows[3].display_status = 'expired'
+    const t = await boot({ world: w })
+    const [r0, r1, , r3] = t.all('#ap-rows tr')
+    const c0 = r0.children
+    assert.equal(c0[0].querySelector('.ap-avatar')!.textContent, '产')
+    assert.equal(c0[1].querySelector('.ap-ip')!.textContent, '10.0.0.5')
+    assert.equal(c0[1].querySelectorAll('.ap-lock svg').length, 2)
+    assert.ok(c0[1].querySelector('.ap-lock .ap-lk-off') && c0[1].querySelector('.ap-lock .ap-lk-on'))
+    assert.equal(c0[1].classList.contains('ap-mono'), false, 'IP 的等宽样式在 .ap-ip 上，单元格本身不是')
+    assert.deepEqual(c0[3].querySelectorAll('.ap-mono').map((e) => e.textContent), ['Ace', 'feat/a'])
+    assert.equal(c0[3].textContent, 'Ace · feat/a')
+    assert.equal(c0[6].textContent, '剩 12 天')
+    const open = c0[7].querySelector('.ap-btn.ap-sm')!
+    assert.equal(open.textContent, '查看')
+    assert.equal(c0[7].classList.contains('ap-right'), true)
+    assert.equal(r1.children[1].querySelector('.ap-lock'), null, '还没上报 IP 的行不显示锁')
+    assert.equal(r1.children[1].textContent, '—')
+    assert.match(r1.children[5].textContent, /^昨天 \d{2}:\d{2} 创建$/)
+    assert.equal(r3.children[6].textContent, '已过期')
+    assert.equal(r3.children[6].classList.contains('ap-muted'), true)
+  })
+
+  it('详情：侧栏会话信息按原型分行；产物有打开与文件操作；往来文件的操作在文字列里；运行日志是右侧抽屉', async () => {
+    const t = await boot()
+    t.w.detail.link.workspace = { root: '/Users/x/agent-portal/work/k7', inbox: '/i', preview: '/p', project: 'Ace' }
+    t.w.detail.artifacts.push({ id: 'art_2', kind: 'file', title: '方案', note: '', registered_at: new Date().toISOString(), file_id: 'f_2' })
+    await t.go('#/links/lk_00000001')
+    assert.deepEqual(t.all('.ap-kv dt').map((e) => e.textContent), ['代理状态', '运行方式', '对方电脑', '会话', '链接有效期', '工作区'])
+    assert.match(t.q('.ap-kv').textContent, /已续用 1 次，累计 2 小时 0 分钟/)
+    assert.match(t.q('.ap-kv').textContent, /剩 \d+ 天（\d{2}-\d{2} 到期）/)
+    assert.equal(t.q('.ap-kv .ap-mono').textContent, '/Users/x/agent-portal/work/k7')
+    const prev = t.q('[data-art=art_1]')
+    assert.equal(prev.querySelector('[data-act=open-preview]')!.textContent, '打开')
+    const fileArt = t.q('[data-art=art_2]')
+    assert.deepEqual(fileArt.querySelectorAll('.ap-facts.ap-fcol .ap-lnk').map((e) => e.textContent), ['在访达中显示', '下载'])
+    const item = t.q('[data-file=f_2]')
+    assert.ok(item.querySelector('.ap-facts'))
+    assert.equal(item.children.filter((c) => c.classList.contains('ap-facts')).length, 0, '往来文件的操作行在文字列里，不是条目的第三列')
+    assert.ok(t.q('.ap-files .ap-fl'))
+    t.q('[data-act=open-log]').click()
+    await flush()
+    assert.equal(t.all('.ap-modal').length, 0)
+    assert.ok(t.q('.ap-drawer .ap-dhead .ap-x'))
+    assert.ok(t.q('.ap-drawer .ap-logbody.ap-mono'))
+    t.q('.ap-drawer .ap-x').click()
+    assert.equal(t.all('.ap-drawer').length, 0)
+  })
+
+  it('收件箱：卡片头带项目与分支；「其他」选项带说明、用圆点、输入框收在同一容器；补充说明占位文字与原型一致；自由回答题没有补充说明', async () => {
+    const t = await boot()
+    t.w.pending = [ask('ask_1')]
+    await t.go('#/inbox')
+    assert.equal(t.q('.ap-hh .ap-mono.ap-muted').textContent, 'Ace · feature/contract-approval')
+    const wrap = t.q('.ap-qb[data-pane=0] .ap-opt-wrap')
+    const other = wrap.querySelector('.ap-opt.ap-other')!
+    assert.ok(other.querySelector('.ap-ind.ap-ci'), '单选题的「其他」是圆点')
+    assert.match(other.textContent, /其他（自己写）选项里没有合适的，直接写答案/)
+    assert.equal(wrap.querySelector('.ap-otherin'), null, '没点「其他」前没有输入框')
+    other.click()
+    assert.ok(t.q('.ap-qb[data-pane=0] .ap-opt-wrap .ap-otherin'))
+    assert.equal(t.q('[data-note="0"]').getAttribute('placeholder'), '补充说明（可选，可以和选项同时填）')
+    assert.equal(t.all('[data-note="2"]').length, 0, '自由回答题只有文本框')
+    assert.equal(t.all('[data-free="2"]').length, 1)
+  })
+
+  it('收件箱：已处理的时间写今天 / 昨天', async () => {
+    const t = await boot()
+    t.w.history = [ask('h1', { status: 'answered', answers: [{ index: 0, selected: ['x'] }], answered_at: new Date(Date.now() - 86_400_000).toISOString() })]
+    await t.go('#/inbox')
+    assert.match(t.q('#ap-hist-body tr').children[3].textContent, /^昨天 \d{2}:\d{2}$/)
+  })
+
+  it('新建链接弹层：表单区就是 .ap-dbody（不再套一层）；运行方式文字；创建后复制按钮与完成行与原型一致', async () => {
+    const t = await boot()
+    t.q('[data-act=open-new]').click()
+    await flush()
+    const body = t.q('#ap-newform')
+    assert.ok(body.classList.contains('ap-dbody'))
+    assert.equal(t.all('.ap-dbody').length, 1)
+    assert.match(t.q('[data-runner=dwc]').textContent, /通过 dwc 运行（本机目前只能这样）/)
+    t.q('#new-who').value = '产品经理壬'
+    const proj = t.q('select[data-param=project]'); proj.value = 'Ace'; proj.dispatch('change')
+    await flush()
+    t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.match(t.q('#new-done').textContent, /链接已创建，工作区已准备好（Ace · main）/)
+    assert.equal(t.q('[data-act=copy-words]').textContent, '复制这段话')
+  })
+
+  it('样式表：锁图标没有与原型不符的额外规则；状态小标不再借用 .ap-tag（黑底白字）', () => {
+    const css = readFileSync(join(WEB, 'style.css'), 'utf8')
+    assert.doesNotMatch(css, /\.ap-lock\.is-locked svg\{fill/)
+    assert.doesNotMatch(css, /\.ap-lock:not\(\.is-locked\)\{opacity/)
+    const util = readFileSync(join(WEB, 'views/util.mjs'), 'utf8')
+    assert.doesNotMatch(util, /ap-badge[^']*ap-tag/)
+  })
+
+  it('对话页样式取原型的浅色主题（深色主按钮、#f5f6f8 底、8px 圆角），不再用另一套蓝色', () => {
+    const css = readFileSync(join(import.meta.dirname, '../../web/chat/style.css'), 'utf8')
+    for (const k of ['--primary: #222', '--background: #f5f6f8', '--border: #e1e4e8', '--radius: 8px']) assert.ok(css.includes(k), k)
+    assert.doesNotMatch(css, /#175cd3|#dbeafe|#bfdbfe/)
   })
 })
