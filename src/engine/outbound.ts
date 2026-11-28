@@ -41,6 +41,8 @@ export function secretKinds(link: LinkRecord, text: string, ctx: Pick<OutboundCo
 
 // 路径里的字符：ASCII 字母数字与常见文件名符号。中文名在第一个汉字处截断，截断后的尾部是文件名片段，不含目录。
 const PATH_CHAR = /[A-Za-z0-9._~@+%=#,-]/
+// 判断「斜杠是否接在更长路径后面」时，= # , 不算路径字符：p=/Users/x 与 a,/Users/x 里的路径要遮蔽。
+const BEFORE_PATH = /[A-Za-z0-9._~@+%-]/
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, (c) => '\\' + c)
 
@@ -54,7 +56,7 @@ function maskPaths(text: string, privatePaths: string[]): { text: string; masked
   let i = 0
   while (i < text.length) {
     let rootLen = 0
-    if (text[i] === '/' && !(i > 0 && (PATH_CHAR.test(text[i - 1]!) || text[i - 1] === '/'))) {
+    if (text[i] === '/' && !(i > 0 && (BEFORE_PATH.test(text[i - 1]!) || text[i - 1] === '/'))) {
       for (const r of roots) {
         const m = r.re.exec(text.slice(i))
         if (m && (i + m[0].length === text.length || !PATH_CHAR.test(text[i + m[0].length]!))) { rootLen = m[0].length; break }

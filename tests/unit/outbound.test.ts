@@ -104,3 +104,10 @@ test('F13 路径遮蔽：连写的斜杠仍按同一目录处理', () => {
   assert.equal(r.text, '见 …/secret.md 这里')
   assert.equal(r.masked, 1)
 })
+
+test('A#10 路径前一字符：= 与 , 之后的路径遮蔽，接在更长路径后面的不遮蔽', () => {
+  assert.equal(scanOutbound(link, 'p=/Users/w/projects/Ace/x.md 好', ctx).text, 'p=…/x.md 好')
+  assert.equal(scanOutbound(link, 'a,/Users/w/projects/Ace/x.md', ctx).text, 'a,…/x.md')
+  const kept = scanOutbound(link, '见 /foo/Users/w/projects/Ace/x.md', ctx)
+  assert.equal(kept.masked, 0)
+})

@@ -61,7 +61,7 @@ test('AC-059：10 分钟内 20 次失败锁定 10 分钟，正确口令也被拒
   assert.equal((await g.attempt('right', clock)).ok, true)
 })
 
-test('失败计数只看近 10 分钟；成功清零延迟但不清零锁定', async () => {
+test('失败计数只看近 10 分钟：过期的失败不再产生延迟', async () => {
   const clock = new FakeClock(); const g = createLoginGuard({ passwordHash: hash })
   await attempt(g, clock, 'wrong', 0)
   await attempt(g, clock, 'wrong', 1000)
@@ -78,4 +78,25 @@ test('会话：登录得 cookie，校验、退出', async () => {
   assert.equal(g.verify('nope'), false)
   g.logout(c)
   assert.equal(g.verify(c), false)
+})
+
+/** 推进假时钟直到 promise 落定（scrypt 是真实异步，睡眠定时器在它之后才登记）。 */
+async function drive<T>(clock: FakeClock, p: Promise<T>): Promise<T> {
+  let done = false
+  void p.then(() => { done = true }, () => { done = true })
+  for (let i = 0; i < 200 && !done; i++) { await clock.advance(1000); await new Promise((r) => setTimeout(r, 5)) }
+  return p
+}
+
+test('N5 串行化：并发的错误口令依次看到前序失败，延迟逐个递增（去掉串行链则都是 0）', async () => {
+  const clock = new FakeClock(); const g = createLoginGuard({ passwordHash: hash })
+  const out = await drive(clock, Promise.all([0, 1, 2, 3].map(() => g.attempt('wrong', clock))))
+  assert.deepEqual(out.map((r) => (r.ok ? -1 : r.delayMs)), [0, 1000, 2000, 4000])
+})
+
+test('成功登录清零延迟计数', async () => {
+  const clock = new FakeClock(); const g = createLoginGuard({ passwordHash: hash })
+  await drive(clock, g.attempt('wrong', clock)); await drive(clock, g.attempt('wrong', clock))
+  assert.equal((await drive(clock, g.attempt('right', clock))).ok, true)
+  assert.deepEqual(await drive(clock, g.attempt('wrong', clock)), { ok: false, status: 401, delayMs: 0 })
 })

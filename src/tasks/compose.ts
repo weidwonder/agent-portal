@@ -7,7 +7,9 @@ import type { ScenarioManifest } from '../types/scenario.js'
 /** composeBatch 的附加输入：条目附件的文件记录，用来写出相对路径与重复提示。缺记录的附件只写文件编号。 */
 export interface ComposeContext { files?: FileRecord[] }
 
-const ENVELOPE_HEAD = /^(\s*)[[［](?=对方|管理员|系统)/
+// 行首可有空白与零宽字符；括号含半角、全角与方头括号；括号后可有空白与零宽字符。
+const INVISIBLE = '\\s\\u00ad\\u200b-\\u200f\\u2060\\ufeff'
+const ENVELOPE_HEAD = new RegExp('^([' + INVISIBLE + ']*)[[［【](?=[' + INVISIBLE + ']*(?:对方|管理员|系统))')
 const pad = (n: number): string => String(n).padStart(2, '0')
 const hhmm = (iso: string): string => {
   const d = new Date(iso)
@@ -20,10 +22,12 @@ const hhmm = (iso: string): string => {
  * 对象：对方文字、外部事件文字、文件名。
  */
 export function neutralizeEnvelope(text: string, tag: string): string {
-  const lines = text.split(/\r?\n/).map((line) => line.replace(ENVELOPE_HEAD, '$1〔'))
+  const lines = text.split(/\r\n|[\r\n\u0085\u2028\u2029]/).map((line) => line.replace(ENVELOPE_HEAD, '$1〔'))
   const out = lines.join('\n')
   if (!tag) return out
-  return out.replace(new RegExp(tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '****')
+  // 暗号的字符之间允许夹零宽字符，插进去也抹得掉。
+  const pattern = Array.from(tag).map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\u00ad\\u200b-\\u200f\\u2060\\ufeff]*')
+  return out.replace(new RegExp(pattern, 'gi'), '****')
 }
 
 /** 已由外部事件与交还模块写成完整信封的条目（以「[系统·暗号」开头）原样放行，否则补一个系统信封头。 */

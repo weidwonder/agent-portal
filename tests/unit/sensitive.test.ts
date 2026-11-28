@@ -107,3 +107,9 @@ test('matchesSensitive：路径任一层命中即算；目录模式不匹配末�
   assert.equal(matchesSensitive('internal/keysx', ['internal/keys']), false)
   assert.equal(matchesSensitive('o/internal/keys/k', ['internal/keys']), false)
 })
+
+test('A#11 含 / 的模式里 * 不跨目录分隔', () => {
+  assert.equal(matchesSensitive('docs/x.md', ['docs/*.md']), true)
+  assert.equal(matchesSensitive('docs/sub/x.md', ['docs/*.md']), false)
+  assert.equal(matchesSensitive('a/b/c.pem', ['a/*.pem']), false)
+})
