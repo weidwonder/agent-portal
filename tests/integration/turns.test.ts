@@ -1,0 +1,413 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { renderT13 } from '../../src/guard/texts.js'
+import { retryRunner, recoverActiveLinks } from '../../src/engine/lifecycle.js'
+import type { MessageRecord } from '../../src/types/message.js'
+import { makeWorld, type World } from './turn-harness.js'
+
+// 对方可见固定文字（eng-spec §3.6）：测试里写死字面量，不引用实现里的常量。
+const T08 = '现在咨询的人比较多，请稍等片刻'
+const T09 = '这个链接暂时需要管理员处理，我已通知他，请稍候'
+const T12 = '稍等，我这边处理一下'
+const T07 = '稍等，这条回复我需要重新整理一下'
+
+async function withWorld(fn: (w: World) => Promise<void>, opts?: Parameters<typeof makeWorld>[0]): Promise<void> {
+  const w = await makeWorld(opts)
+  try { await fn(w) } finally { await w.cleanup() }
+}
+const visibleAgent = async (w: World, id: string): Promise<MessageRecord[]> =>
+  (await w.stores.messages.readAll(id)).filter((m) => m.role === 'agent' && m.client_visible)
+const say = async (w: World, id: string, text: string): Promise<void> => { await w.enqueue(id, text); await w.engine.onClientMessage(id) }
+
+test('首条消息才起会话：任务书含通用说明、场景说明与带暗号的首条消息；选定席位；回复按回合交付', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('你好，我来帮你', { afterMs: 3000 })
+  assert.equal(w.startCalls, 0)
+  await say(w, id, '我想加导出')
+  assert.equal(w.startCalls, 1)
+  const spec = w.runner.received[0].spec!
+  assert.ok(spec.task_text.includes('PREAMBLE abc123') && spec.task_text.includes('INSTRUCTION') && spec.task_text.includes('[对方·abc123'))
+  assert.ok(spec.task_text.indexOf('INSTRUCTION') < spec.task_text.indexOf('[对方·'))
+  assert.equal(spec.seat, 'seatA')
+  assert.equal(await readFile(spec.task_file, 'utf8'), spec.task_text, 'task_file 是任务书的落盘副本')
+  assert.equal((await w.stores.turn.get(id)).phase, 'running')
+  assert.equal((await w.stores.queue.read(id))[0].status, 'sent')
+  assert.equal((await visibleAgent(w, id)).length, 0, '回合没结束，不交付')
+  await w.drive(id, 3)
+  const replies = await visibleAgent(w, id)
+  assert.equal(replies.length, 1)
+  assert.equal(replies[0].text, '你好，我来帮你'); assert.equal(replies[0].turn, 1); assert.equal(replies[0].takeover, false)
+  assert.equal((await w.stores.queue.read(id))[0].status, 'done')
+  const link = await w.link(id)
+  assert.equal(link.agent.session_name, 'fake-1'); assert.equal(link.seat, 'seatA'); assert.equal(link.agent.turns, 1)
+  assert.ok(link.agent.running_ms >= 3000)
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'idle'); assert.equal(t.delivered_round, 1)
+  assert.ok(w.events.some((e) => e.type === 'message' && e.link_id === id))
+}))
+
+test('回合在跑时连发 3 条：只入队，本轮结束后合并成一条发出，顺序与内容完整（AC-008）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一轮', { afterMs: 5000 })
+  await say(w, id, '开头')
+  await w.clock.advance(1000)
+  await say(w, id, '甲'); await say(w, id, '乙'); await say(w, id, '丙')
+  assert.equal(w.sendCalls, 0, '回合在跑时不得调用 send')
+  await w.drive(id, 5)
+  assert.equal(w.sendCalls, 1)
+  const sent = w.runner.received.filter((r) => r.kind === 'send')
+  assert.equal(sent.length, 1)
+  const text = sent[0].text
+  assert.ok(text.indexOf('甲') < text.indexOf('乙') && text.indexOf('乙') < text.indexOf('丙'))
+  assert.equal(text.split('\n\n').length, 3, '三条之间以空行分隔')
+  assert.equal(text.includes('开头'), false)
+  const q = await w.stores.queue.read(id)
+  assert.deepEqual(q.map((x) => x.status), ['done', 'done', 'done', 'done'])
+  assert.equal(q[1].batch_id, q[3].batch_id)
+  assert.equal((await visibleAgent(w, id)).length, 2)
+}))
+
+test('send 丢失：20 秒后重发一次且带批次号，每条最终恰好被处理一次（AC-008）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await say(w, id, '先起会话'); await w.drive(id, 1)
+  const before = w.sendCalls
+  w.runner.dropNextSend()
+  await say(w, id, '会丢的消息')
+  assert.equal(w.sendCalls, before + 1)
+  assert.equal((await w.stores.turn.get(id)).phase, 'sending')
+  await w.drive(id, 20)
+  assert.equal(w.sendCalls, before + 1, '20 秒内不重发')
+  await w.drive(id, 2)
+  assert.equal(w.sendCalls, before + 2)
+  const resent = w.runner.received.filter((r) => r.kind === 'send').at(-1)!
+  assert.match(resent.text, /^\[批次 b_[0-9a-f]{8}\] /)
+  assert.ok(resent.text.includes('会丢的消息'))
+  await w.drive(id, 2)
+  assert.equal((await visibleAgent(w, id)).length, 2, '回复只交付一次')
+  assert.equal((await w.stores.queue.read(id)).at(-1)!.status, 'done')
+}))
+
+test('send 二次丢失：告警 send_unverified，runner_failed，条目保持 sent；重试后恢复', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await say(w, id, '先起会话'); await w.drive(id, 1)
+  w.runner.dropNextSend()
+  await say(w, id, '会丢两次')
+  w.runner.dropNextSend()
+  await w.drive(id, 21)
+  assert.equal(w.runner.received.filter((r) => r.kind === 'send' && r.dropped).length, 2)
+  await w.drive(id, 21)
+  const link = await w.link(id)
+  assert.equal(link.agent.runner_failed, true)
+  assert.equal((await w.stores.turn.get(id)).blocked, 'runner_failed')
+  assert.equal((await w.stores.queue.read(id)).at(-1)!.status, 'sent')
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'send_unverified' && e.link_id === id))
+  assert.match(await readFile(w.stores.paths.eventsLog, 'utf8'), /send_unverified/)
+  await w.drive(id, 60)
+  assert.equal(w.runner.received.filter((r) => r.kind === 'send').length, 2, '失败后不自动重发')
+  await retryRunner({ stores: w.stores, engine: w.engine }, id)
+  await w.drive(id, 2)
+  assert.equal((await w.link(id)).agent.runner_failed, false)
+  assert.equal((await w.stores.queue.read(id)).at(-1)!.status, 'done')
+  assert.equal((await visibleAgent(w, id)).at(-1)!.turn, 2)
+}))
+
+test('起会话失败：按 5 秒、30 秒、2 分钟退避重试，第三次重试仍失败前都不放弃（AC-009）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.failStart(3)
+  await say(w, id, '你好')
+  assert.equal(w.startCalls, 1)
+  await w.drive(id, 4); assert.equal(w.startCalls, 1)
+  await w.drive(id, 1); assert.equal(w.startCalls, 2)
+  await w.drive(id, 29); assert.equal(w.startCalls, 2)
+  await w.drive(id, 1); assert.equal(w.startCalls, 3)
+  await w.drive(id, 119); assert.equal(w.startCalls, 3)
+  await w.drive(id, 1); assert.equal(w.startCalls, 4)
+  const link = await w.link(id)
+  assert.equal(link.agent.runner_failed, false); assert.equal(link.agent.session_name, 'fake-1'); assert.equal(link.agent.start_failures, 0)
+  await w.drive(id, 2)
+  assert.equal((await visibleAgent(w, id)).map((m) => m.text).includes(T12), false)
+}))
+
+test('起会话连续失败：三次重试用尽后 runner_failed、events.log 一行、对方收到一次 T12，消息仍在队列；重试后恢复（AC-009）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.failStart(4)
+  await say(w, id, '你好')
+  await w.drive(id, 5); await w.drive(id, 30); await w.drive(id, 120)
+  assert.equal(w.startCalls, 4)
+  const link = await w.link(id)
+  assert.equal(link.agent.runner_failed, true)
+  assert.equal((await w.stores.queue.read(id))[0].status, 'pending')
+  const t12 = (await visibleAgent(w, id)).filter((m) => m.text === T12)
+  assert.equal(t12.length, 1)
+  const log = (await readFile(w.stores.paths.eventsLog, 'utf8')).split('\n').filter((l) => l.includes('runner_failed'))
+  assert.equal(log.length, 1)
+  await w.drive(id, 600)
+  assert.equal(w.startCalls, 4, '重启后与失败后都不自动重试')
+  await retryRunner({ stores: w.stores, engine: w.engine }, id)
+  assert.equal(w.startCalls, 5)
+  await w.drive(id, 2)
+  assert.equal((await w.stores.queue.read(id))[0].status, 'done')
+  assert.equal((await visibleAgent(w, id)).filter((m) => m.text === T12).length, 1)
+}))
+
+test('RunnerRefused 不重试，直接 runner_failed（fail-closed）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.refuse('confine_unavailable')
+  await say(w, id, '你好')
+  assert.equal(w.startCalls, 1)
+  assert.equal((await w.link(id)).agent.runner_failed, true)
+  await w.drive(id, 300)
+  assert.equal(w.startCalls, 1)
+  assert.equal((await visibleAgent(w, id)).filter((m) => m.text === T12).length, 1)
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'runner_failed'))
+}))
+
+test('选不出席位：告警 no_seat，按起会话失败重试；有席位后启动并记下席位', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.seatResult.value = null
+  await say(w, id, '你好')
+  assert.equal(w.startCalls, 0)
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'no_seat'))
+  assert.equal((await w.link(id)).agent.start_failures, 1)
+  w.seatResult.value = 'wayne'
+  await w.drive(id, 5)
+  assert.equal(w.startCalls, 1)
+  assert.equal((await w.link(id)).seat, 'wayne')
+  assert.equal(w.runner.received[0].spec!.seat, 'wayne')
+}))
+
+test('续聊沿用首次选定的席位：不再选座', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await say(w, id, '一'); await w.drive(id, 1)
+  w.seatResult.value = null
+  await say(w, id, '二'); await w.drive(id, 1)
+  assert.equal(w.startCalls, 1); assert.equal(w.sendCalls, 1)
+  assert.ok(!w.events.some((e) => e.type === 'alert' && e.code === 'no_seat'))
+}))
+
+test('回合去重：已交付的回合号不会再次交付（AC-007）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await say(w, id, '你好'); await w.drive(id, 1)
+  assert.equal((await visibleAgent(w, id)).length, 1)
+  const item = await w.enqueue(id, '重复处理')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = 'b_x' })
+  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_x', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 1 })
+  await w.engine.tick(id)
+  assert.equal((await visibleAgent(w, id)).length, 1, 'round 1 已交付过，不重复')
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'done')
+  assert.equal((await w.stores.turn.get(id)).phase, 'idle')
+}))
+
+test('重启恢复：回合在跑时换一个引擎实例，同一数据目录继续，完成后只交付一次、不重复起会话（AC-010）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('做完了', { afterMs: 10_000 })
+  await say(w, id, '你好')
+  assert.equal((await w.stores.turn.get(id)).phase, 'running')
+  const fresh = w.rebuild()
+  await w.clock.advance(10_000)
+  await recoverActiveLinks({ stores: w.stores, engine: fresh })
+  assert.equal(w.startCalls, 1)
+  const replies = await visibleAgent(w, id)
+  assert.equal(replies.length, 1); assert.equal(replies[0].text, '做完了')
+  await w.rebuild().tick(id)
+  assert.equal((await visibleAgent(w, id)).length, 1)
+}))
+
+test('重启恢复：sending 且发送丢失的批次，新实例核对后重发一次（AC-010）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await say(w, id, '先起会话'); await w.drive(id, 1)
+  w.runner.dropNextSend()
+  await say(w, id, '丢在重启前')
+  const sendsBefore = w.sendCalls
+  w.rebuild()
+  await w.clock.advance(21_000)
+  await recoverActiveLinks({ stores: w.stores, engine: w.engine })
+  assert.equal(w.sendCalls, sendsBefore + 1)
+  await w.drive(id, 1)
+  assert.equal((await visibleAgent(w, id)).length, 2)
+}))
+
+test('重启恢复：已失败的链接不自动重试', async () => withWorld(async (w) => {
+  const { id } = await w.addLink({ agent: { turns: 0, resumes: 0, running_ms: 0, start_failures: 4, runner_failed: true } })
+  await w.enqueue(id, '等着')
+  await recoverActiveLinks({ stores: w.stores, engine: w.engine })
+  assert.equal(w.startCalls, 0)
+}))
+
+test('隔天用同一令牌续聊进入同一会话名，存档 seq 连续（AC-010）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await say(w, id, '第一天'); await w.drive(id, 1)
+  await w.clock.advance(24 * 3600_000)
+  await say(w, id, '第二天'); await w.drive(id, 1)
+  assert.equal(w.startCalls, 1); assert.equal(w.sendCalls, 1)
+  const link = await w.link(id)
+  assert.equal(link.agent.session_name, 'fake-1'); assert.equal(link.agent.resumes, 1); assert.equal(link.agent.turns, 2)
+  const seqs = (await w.stores.messages.readAll(id)).map((m) => m.seq)
+  assert.deepEqual(seqs, seqs.map((_, i) => i + 1))
+}))
+
+test('并发上限：达到上限时新的首条消息排队，对方收到 T08（一次），队列腾出后自动启动（AC-037）', async () => withWorld(async (w) => {
+  const a = await w.addLink(); const b = await w.addLink()
+  w.runner.reply('A 完成', { afterMs: 5000 })
+  await say(w, a.id, 'A 的消息')
+  assert.equal(w.startCalls, 1)
+  await say(w, b.id, 'B 的消息'); await w.engine.onClientMessage(b.id)
+  assert.equal(w.startCalls, 1, 'B 不得启动')
+  assert.equal(w.engine.queuedCount(), 1)
+  assert.equal((await visibleAgent(w, b.id)).filter((m) => m.text === T08).length, 1)
+  assert.equal((await w.stores.queue.read(b.id))[0].status, 'pending')
+  await w.drive(a.id, 5); await w.engine.whenIdle()
+  assert.equal(w.startCalls, 2, 'A 结束后 B 自动启动')
+  await w.drive(b.id, 1)
+  assert.equal(w.engine.queuedCount(), 0)
+  assert.equal((await w.stores.queue.read(b.id))[0].status, 'done')
+}, { maxActive: 1 }))
+
+test('并发上限为空（默认）时多个链接并行', async () => withWorld(async (w) => {
+  const a = await w.addLink(); const b = await w.addLink()
+  w.runner.reply('x', { afterMs: 5000 }).reply('y', { afterMs: 5000 })
+  await say(w, a.id, '1'); await say(w, b.id, '2')
+  assert.equal(w.startCalls, 2); assert.equal(w.engine.queuedCount(), 0)
+}))
+
+test('暂停：不起新回合，对方发话得 T09（每次暂停一次）并存档入队；解除暂停后恢复调度', async () => withWorld(async (w) => {
+  const { id } = await w.addLink({ paused: { reason: 'disk', at: '2026-01-01T00:00:00.000Z', ask_id: 'ask_1' } })
+  await say(w, id, '你好'); await w.engine.onClientMessage(id)
+  assert.equal(w.startCalls, 0)
+  assert.equal((await visibleAgent(w, id)).filter((m) => m.text === T09).length, 1)
+  assert.equal((await w.stores.queue.read(id))[0].status, 'pending')
+  await w.stores.links.update(id, (l) => { delete l.paused })
+  await w.engine.tick(id)
+  assert.equal(w.startCalls, 1)
+}))
+
+test('暂停不打断在跑的回合：回复照常交付', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('跑完', { afterMs: 5000 })
+  await say(w, id, '你好')
+  await w.stores.links.update(id, (l) => { l.paused = { reason: 'file_size', at: w.clock.now().toISOString(), ask_id: 'ask_1' } })
+  await w.drive(id, 5)
+  assert.equal((await visibleAgent(w, id)).length, 1)
+  await say(w, id, '再来')
+  assert.equal(w.sendCalls, 0, '暂停期间不再起回合')
+}))
+
+test('回合结束后用量超限：当日回合数用尽即暂停并建系统求助，下一条消息不发出（AC-048）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink({ limits: { daily_turns: 1, disk_mb: 2048, file_mb: 50, exchange_mb: 500 } })
+  await say(w, id, '一'); await w.drive(id, 1)
+  const link = await w.link(id)
+  assert.equal(link.paused?.reason, 'daily_turns')
+  assert.equal((await w.stores.asks.list(id))[0].origin, 'system')
+  await say(w, id, '二'); await w.engine.onClientMessage(id)
+  assert.equal(w.sendCalls, 0)
+  assert.equal((await visibleAgent(w, id)).filter((m) => m.text === T09).length, 1)
+}))
+
+test('接管等待：回合回复交付后转 manual，未发条目移出调度（标 folded、批次 takeover）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('回复', { afterMs: 5000 })
+  await say(w, id, '你好')
+  await w.stores.links.update(id, (l) => { l.mode = 'takeover_pending' })
+  const late = await w.enqueue(id, '接管等待期间到达')
+  await w.drive(id, 5)
+  assert.equal((await w.link(id)).mode, 'manual')
+  assert.equal((await visibleAgent(w, id)).length, 1, '本回合回复照常交付')
+  const q = (await w.stores.queue.read(id)).find((x) => x.id === late.id)!
+  assert.equal(q.status, 'folded'); assert.equal(q.batch_id, 'takeover')
+  await w.engine.tick(id)
+  assert.equal(w.sendCalls, 0)
+}))
+
+test('mode=manual：有 pending 也不发送', async () => withWorld(async (w) => {
+  const { id } = await w.addLink({ mode: 'manual' })
+  await say(w, id, '接管中')
+  assert.equal(w.startCalls, 0)
+}))
+
+test('出站脱敏：交付的是脱敏后的文本', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('泄露了 TTTT')
+  w.scanner.fn = (t) => (t.includes('TTTT') ? T07 : t)
+  await say(w, id, '你好'); await w.drive(id, 1)
+  const replies = await visibleAgent(w, id)
+  assert.deepEqual(replies.map((m) => m.text), [T07])
+}))
+
+test('重启窗口：回复已写入存档但回合进度没记上时，重进不重复交付同一回合的回复', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一回合回复', { afterMs: 5_000 })
+  await say(w, id, '你好')
+  // 模拟崩溃前已把第 1 回合的回复写进存档
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '第一回合回复', file_ids: [], client_visible: true, takeover: false, turn: 1 })
+  await w.drive(id, 10)
+  const replies = (await visibleAgent(w, id)).filter((m) => m.text === '第一回合回复')
+  assert.equal(replies.length, 1)
+  assert.equal((await w.stores.turn.get(id)).delivered_round, 1, '进度照常记上')
+}))
+
+test('仅同步（deliver_reply=false）：回复只存档，对方不可见', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('已收到同步')
+  await w.enqueue(id, '接管期间的往来', { kind: 'sync', deliver_reply: false })
+  await w.engine.tick(id); await w.drive(id, 1)
+  assert.equal((await visibleAgent(w, id)).length, 0)
+  const archived = (await w.stores.messages.readAll(id)).filter((m) => m.role === 'agent')
+  assert.equal(archived.length, 1); assert.equal(archived[0].client_visible, false); assert.equal(archived[0].text, '已收到同步')
+}))
+
+test('回复超过 64 KB：全文存为发给对方的文件，消息里只放开头部分', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  const big = '甲'.repeat(30_000) // 90000 字节
+  w.runner.reply(big)
+  await say(w, id, '你好'); await w.drive(id, 1)
+  const [m] = await visibleAgent(w, id)
+  assert.ok(Buffer.byteLength(m.text) < 64 * 1024)
+  assert.ok(m.text.startsWith('甲'.repeat(2000) + '\n\n'), '开头部分原样保留')
+  assert.equal(m.text, '甲'.repeat(2000) + '\n\n' + renderT13({ chars: 30_000, file: 'reply-1.md' }), '末尾说明含总字数与附件名')
+  assert.match(m.text, /30000/); assert.match(m.text, /reply-1\.md/)
+  assert.equal(m.file_ids.length, 1)
+  const rec = (await w.stores.files.list(id)).find((f) => f.id === m.file_ids[0])!
+  assert.equal(rec.direction, 'agent_to_client'); assert.equal(rec.bytes, Buffer.byteLength(big))
+  assert.equal(await readFile(w.stores.files.bodyPath(id, rec), 'utf8'), big)
+}))
+
+test('回合超时：告警一次，不杀会话', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('很慢', { afterMs: 10 * 60_000 })
+  await say(w, id, '你好')
+  await w.drive(id, 59)
+  assert.ok(!w.events.some((e) => e.type === 'alert' && e.code === 'turn_timeout'))
+  await w.drive(id, 3)
+  await w.drive(id, 60)
+  assert.equal(w.events.filter((e) => e.type === 'alert' && e.code === 'turn_timeout').length, 1)
+  assert.equal((await w.runner.poll({ kind: 'fake', name: 'fake-1' })).state, 'running')
+}, { turnMinutes: 1 }))
+
+test('场景级回合时限覆盖全局：全局 30 分钟、场景 1 分钟，1 分钟后告警', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('很慢', { afterMs: 10 * 60_000 })
+  await say(w, id, '你好')
+  await w.drive(id, 59)
+  assert.ok(!w.events.some((e) => e.type === 'alert' && e.code === 'turn_timeout'))
+  await w.drive(id, 3)
+  assert.equal(w.events.filter((e) => e.type === 'alert' && e.code === 'turn_timeout').length, 1)
+}, { turnMinutes: 30, scenarioTurnMinutes: 1 }))
+
+test('会话在回合中消失：条目回到 pending，回合回到 idle，按失败计数重试', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('不会交付', { afterMs: 60_000 })
+  await say(w, id, '你好')
+  w.runner.crash()
+  await w.engine.tick(id)
+  assert.equal((await w.stores.queue.read(id))[0].status, 'pending')
+  assert.equal((await w.stores.turn.get(id)).phase, 'idle')
+  assert.equal((await w.link(id)).agent.start_failures, 1)
+  assert.equal((await visibleAgent(w, id)).length, 0)
+}))
+
+test('非 active 链接不调度', async () => withWorld(async (w) => {
+  const { id } = await w.addLink({ status: 'revoked' })
+  await say(w, id, '你好')
+  assert.equal(w.startCalls, 0)
+}))

@@ -20,6 +20,7 @@ export type QueueKind = 'chat' | 'admin_say' | 'external_event' | 'sync'
 export interface QueueItem {
   id: string; ts: IsoTime; kind: QueueKind; text: string; file_ids: string[]
   msg_seq?: number; deliver_reply: boolean
+  dedupe_key?: string // external_event：同键的待发事件合并为一条
   status: 'pending' | 'sent' | 'done' | 'folded'; batch_id?: string
 }
 export interface TurnState {

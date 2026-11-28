@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>对话</title>
+<link rel="stylesheet" href="chat/style.css">
+</head>
+<body>
+<header id="bar"><span id="title">对话</span><span id="state" aria-live="polite"></span></header>
+<div id="banner" hidden></div>
+<main id="log" aria-live="polite"></main>
+<form id="composer" autocomplete="off">
+  <div id="pending" hidden></div>
+  <textarea id="text" rows="2" placeholder="输入文字，Enter 发送，Shift+Enter 换行；可粘贴或拖入文件与图片"></textarea>
+  <div id="actions">
+    <label class="btn" for="pick">添加文件或图片</label>
+    <input id="pick" type="file" multiple hidden>
+    <button id="send" type="submit">发送</button>
+  </div>
+</form>
+<script type="module" src="chat/chat.mjs"></script>
+</body>
+</html>

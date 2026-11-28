@@ -16,6 +16,8 @@ type Step =
 interface Session {
   spec: RunnerStartSpec; ref: RunnerRef
   state: TurnSnapshot['state']; round: number; reply: string | null; detail?: string
+  /** 被 stop 停掉（区别于崩溃）：与真实 dwc 一致，之后的 send 在原会话上续聊。 */
+  stopped?: boolean
   running: Promise<void>
 }
 
@@ -37,6 +39,7 @@ export class FakeRunner implements Runner {
   private pending: Step[] = []
   private dropNext = false
   private failStarts = 0
+  private failStops = 0
   private refusal: RunnerRefusedCode | null = null
   private counter = 0
 
@@ -54,6 +57,8 @@ export class FakeRunner implements Runner {
   writeFile(path: string, content: string): this { this.pending.push({ t: 'write', path, content }); return this }
   dropNextSend(): this { this.dropNext = true; return this }
   failStart(n: number): this { this.failStarts = n; return this }
+  /** 接下来 n 次 stop 抛错（会话保持原状）。 */
+  failStop(n: number): this { this.failStops = n; return this }
   refuse(code: RunnerRefusedCode): this { this.refusal = code; return this }
   refuseInbound(): this { return this.refuse('inbound_unavailable') }
   /** 会话消失：给定会话或全部未结束会话的 poll 返回 gone。 */
@@ -86,6 +91,7 @@ export class FakeRunner implements Runner {
 
   async send(ref: RunnerRef, text: string): Promise<void> {
     const s = this.sessions.get(ref.name)
+    if (s?.stopped) { s.stopped = false; s.state = 'idle' }
     if (!s || s.state === 'gone') throw new Error('fake runner: session gone: ' + ref.name)
     if (s.state === 'running') throw new Error('fake runner: send while turn running (核心只应在空闲时发送)')
     const dropped = this.dropNext
@@ -101,8 +107,9 @@ export class FakeRunner implements Runner {
   }
 
   async stop(ref: RunnerRef): Promise<void> {
+    if (this.failStops > 0) { this.failStops--; throw new Error('fake runner: stop failed') }
     const s = this.sessions.get(ref.name)
-    if (s) s.state = 'gone'
+    if (s) { s.state = 'gone'; s.stopped = true }
   }
 
   private runTurn(s: Session, text: string): void {

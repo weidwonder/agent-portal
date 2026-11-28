@@ -22,6 +22,7 @@ export interface LinkRecord {
   ttl_days: 1 | 7 | 14 | 30
   created_at: IsoTime; expires_at: IsoTime
   ended_at?: IsoTime; ended_reason?: 'expired' | 'revoked'; cleanup_at?: IsoTime
+  stop_pending?: boolean // 到期或收回时会话没能停下：生命周期检查每分钟重试，停下后清除
   status: LinkStatus; mode: Mode
   runner: RunnerKind; self_test: boolean; seat?: string // seat：首次起会话前选定，续聊沿用
   paused?: { reason: UsageLimit; at: IsoTime; ask_id: string }
@@ -30,11 +31,12 @@ export interface LinkRecord {
   agent: {
     session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number
     last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean
+    log_path?: string // 运行器会话日志路径（详情页日志抽屉读它的尾部）
   }
   /** ip：第一次业务请求的来源；ips_seen 最近 20 个不同来源。 */
   client: { first_seen?: IsoTime; last_seen?: IsoTime; ip?: string; host_name?: string; user_agent?: string; ips_seen: string[] }
   ip_lock: { locked: boolean; ip?: string; at?: IsoTime }
-  takeover?: { since: IsoTime; from_seq: number }
+  takeover?: { since: IsoTime; from_seq: number; last_admin_at?: IsoTime; idle_reminded_at?: IsoTime }
   prepare_error?: string
   version: number // 每次更新 +1
 }

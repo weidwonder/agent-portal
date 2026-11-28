@@ -1,0 +1,124 @@
+import { request } from 'node:http'
+import { rm } from 'node:fs/promises'
+import type { AgentFacade, RegisterRequest } from '../types/api.js'
+import type { ArtifactRecord } from '../types/message.js'
+import type { LinkRecord } from '../types/link.js'
+import { HttpError, TooLargeError, ValidationError } from '../util/errors.js'
+import { withLink } from '../util/mutex.js'
+import { safeJoin, sanitizeFileName } from '../util/safepath.js'
+import type { Core } from './context.js'
+import { endLink } from './lifecycle.js'
+
+const MiB = 1024 * 1024
+const PROBE_TIMEOUT_MS = 3000
+
+/** 对 127.0.0.1:<port> 发一次 HEAD /：有响应（不论状态码）即视为可达。 */
+export function probePreview(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = request({ host: '127.0.0.1', port, path: '/', method: 'HEAD', timeout: PROBE_TIMEOUT_MS }, (res) => { res.resume(); resolve(true) })
+    req.on('timeout', () => { req.destroy(); resolve(false) })
+    req.on('error', () => { resolve(false) })
+    req.end()
+  })
+}
+
+/** 对方可访问的预览地址：public_base 的协议与主机，端口换成预览端口。 */
+function previewUrl(publicBase: string, port: number, path?: string): string {
+  const u = new URL(publicBase)
+  return u.protocol + '//' + u.hostname + ':' + port + '/' + (path ?? '').replace(/^\/+/, '')
+}
+
+/** 代理门面（监听 C 的业务实现）。 */
+export function createAgentFacade(core: Core): AgentFacade {
+  const { stores } = core
+
+  async function active(link: LinkRecord): Promise<LinkRecord> {
+    const cur = await stores.links.get(link.id)
+    if (!cur || cur.status !== 'active') throw new HttpError(410, 'link not active')
+    return cur
+  }
+
+  /** 把一条对方可见的代理文字写进存档（出站脱敏之后）；持链接锁保证 seq 连续。 */
+  async function deliver(link: LinkRecord, text: string, fileIds: string[], kind: 'chat' | 'file'): Promise<number> {
+    const safe = await core.scanText(link, text)
+    const seq = await withLink(link.id, async () => {
+      await active(link)
+      return (await stores.messages.append(link.id, { role: 'agent', kind, text: safe, file_ids: fileIds, client_visible: true, takeover: false })).seq
+    })
+    core.emit({ type: 'message', link_id: link.id })
+    return seq
+  }
+
+  return {
+    async resolve(key) {
+      const link = await stores.links.findByKey(key)
+      if (link?.status === 'active' && Date.parse(link.expires_at) <= core.clock.now().getTime()) return (await endLink(core, link.id, 'expired')) ?? link
+      return link
+    },
+
+    ask: (link, req) => core.asks.create(link, req),
+    awaitAsk: (link, askId, waitMs, signal) => core.asks.await(link, askId, waitMs, signal),
+
+    async say(link, text) {
+      await active(link)
+      return { seq: await deliver(link, text, [], 'chat') }
+    },
+
+    async sendFile(link, name, note, body) {
+      const cur = await active(link)
+      if ((await core.usage.checkUpload(cur, 0)) !== 'ok') { body.resume(); throw new TooLargeError(0) }
+      const max = cur.limits.file_mb * MiB
+      const clean = sanitizeFileName(name)
+      // 文件名随文件发给对方，同样过出站扫描；命中（机密或路径被改写）就拒收，不改名发送。
+      if ((await core.scanText(cur, clean)) !== clean) { body.resume(); throw new ValidationError(['文件名含不可外发的内容']) }
+      const id = core.ids.fileId()
+      let w: { path: string; bytes: number; sha256: string }
+      try { w = await stores.files.writeBodyStream(cur.id, id, clean, body, max) } catch (e) {
+        if (e instanceof TooLargeError) await core.usage.checkUpload(cur, max + 1)
+        throw e
+      }
+      if ((await core.usage.checkUpload(cur, w.bytes)) !== 'ok') { await rm(w.path, { force: true }); throw new TooLargeError(max) }
+      const safeNote = note ? await core.scanText(cur, note) : ''
+      await withLink(cur.id, async () => {
+        await active(cur)
+        await stores.files.add(cur.id, { id, name: clean, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client', ...(safeNote ? { note: safeNote } : {}) })
+        await stores.messages.append(cur.id, { role: 'agent', kind: 'file', text: safeNote, file_ids: [id], client_visible: true, takeover: false })
+      })
+      core.emit({ type: 'message', link_id: cur.id })
+      return { id, bytes: w.bytes, sha256: w.sha256 }
+    },
+
+    async registerArtifact(link, req: RegisterRequest) {
+      const cur = await active(link)
+      const at = core.clock.now().toISOString()
+      if (req.kind === 'file') {
+        const f = await stores.files.get(cur.id, req.file_id)
+        if (!f || f.direction !== 'agent_to_client' || f.deleted_at) throw new ValidationError(['file_id 不是本链接发给对方的文件：' + req.file_id])
+        const rec: ArtifactRecord = { id: core.ids.generic('art'), kind: 'file', title: req.title, note: req.note, registered_at: at, file_id: f.id }
+        await withLink(cur.id, () => stores.artifacts.add(cur.id, rec))
+        core.emit({ type: 'link_updated', link_id: cur.id })
+        return { id: rec.id }
+      }
+      if (req.port !== cur.preview_port) throw new ValidationError(['port 必须等于本链接分配的预览端口 ' + cur.preview_port])
+      if (req.path !== undefined) {
+        const roots = [cur.workspace?.repo, cur.workspace?.preview].filter((x): x is string => !!x)
+        if (!roots.some((r) => safeJoin(r, req.path!) !== null)) throw new ValidationError(['path 必须是工作区 repo 或 preview 目录内的相对路径'])
+      }
+      const reachable = await probePreview(req.port)
+      const url = previewUrl(core.cfg().public_base, req.port, req.path)
+      const id = await withLink(cur.id, async () => {
+        const all = await stores.artifacts.list(cur.id)
+        const same = all.find((a) => a.kind === 'preview' && a.port === req.port && a.path_rel === req.path)
+        const patch = { title: req.title, note: req.note, url, port: req.port, reachable, last_probe_at: at, ...(req.path !== undefined ? { path_rel: req.path } : {}) }
+        if (same) { await stores.artifacts.update(cur.id, same.id, (a) => { Object.assign(a, patch) }); return same.id }
+        const rec: ArtifactRecord = { id: core.ids.generic('art'), kind: 'preview', registered_at: at, ...patch }
+        await stores.artifacts.add(cur.id, rec)
+        return rec.id
+      })
+      core.emit({ type: 'link_updated', link_id: cur.id })
+      return { id, url, reachable }
+    },
+
+    postEvent: (link, ev) => core.external.post(link, ev),
+  }
+}

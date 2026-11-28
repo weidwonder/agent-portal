@@ -28,7 +28,9 @@ function defaults(): Json {
     allow_unconfined: false,
     projects: {},
     skills_dir: '',
-    sensitive_patterns: ['.env*', '.secrets/', '*.pem', '*.key', 'id_rsa*', 'credentials*', '*.p12'],
+    sensitive_patterns: [
+      '.env*', '.secrets/', '*.pem', '*.key', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'id_dsa*', 'credentials*', '*.p12', '*.pfx', '*.jks', '*.keystore', '.npmrc', '.netrc', '.pypirc', '.git-credentials', '.aws/', '.ssh/', '.docker/config.json',
+    ],
     doc_extensions: ['md', 'html', 'htm', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'pdf'],
     link_limits: { daily_turns: 50, disk_mb: 2048, file_mb: 50, exchange_mb: 500 },
     limits: {
@@ -99,5 +101,9 @@ export function reloadConfig(path: string, current: PortalConfig): { config: Por
   for (const f of STATIC_FIELDS) {
     if (JSON.stringify(next[f]) !== JSON.stringify(cur[f])) { ignored.push(f); next[f] = cur[f] }
   }
+  // 管理员口令哈希只在启动时读入登录守卫，重载不换：保留旧值并列入 ignored，改口令后需重启。
+  const nextAdmin = next.admin as { password_hash: string }
+  const curAdmin = cur.admin as { password_hash: string }
+  if (nextAdmin.password_hash !== curAdmin.password_hash) { ignored.push('admin.password_hash'); nextAdmin.password_hash = curAdmin.password_hash }
   return { config: next as unknown as PortalConfig, ignored }
 }

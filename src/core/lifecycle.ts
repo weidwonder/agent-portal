@@ -1,0 +1,184 @@
+import type { LinkRecord } from '../types/link.js'
+import { HttpError } from '../util/errors.js'
+import { withLink } from '../util/mutex.js'
+import { probePreview } from './agent.js'
+import type { Core } from './context.js'
+
+const DAY = 86_400_000
+const HOUR = 3_600_000
+const PROBE_INTERVAL_MS = 60_000
+/** 定时器每分钟触发，实际间隔会在 60 秒上下抖动；差一点不到 60 秒也算到点，避免隔轮才测。 */
+const PROBE_JITTER_MS = 1_000
+/** 停会话重试的升级告警：第 5 次、第 30 次，之后每 60 次失败重发一次。 */
+const STOP_ESCALATE_AT = [5, 30]
+const STOP_ESCALATE_EVERY = 60
+const PREVIEW_ALERT_INTERVAL_MS = HOUR
+
+const ENDABLE: LinkRecord['status'][] = ['active', 'preparing', 'prepare_failed']
+
+/** 是否还有未结束的自测链接：管理台红条据此显示或撤下。 */
+export async function refreshSelfTestBanner(core: Core): Promise<void> {
+  const on = (await core.stores.links.list()).some((l) => l.self_test && (l.status === 'active' || l.status === 'preparing' || l.status === 'prepare_failed'))
+  core.emit({ type: 'selftest_banner', on })
+}
+
+/**
+ * 到期或收回：状态置终态、定清理时间、取消全部求助、停会话。
+ * 取消求助要在链接锁内（cancelAll 不加锁）；停会话是外部命令，放在锁外，失败只告警，清理时会再停一次。
+ */
+export async function endLink(core: Core, id: string, reason: 'expired' | 'revoked'): Promise<LinkRecord | null> {
+  const now = core.clock.now()
+  const ended = await withLink(id, async () => {
+    const cur = await core.stores.links.get(id)
+    if (!cur || !ENDABLE.includes(cur.status)) return null
+    const keepMs = core.cfg().retention.workspace_days * DAY
+    const next = await core.stores.links.update(id, (l) => {
+      l.status = reason; l.ended_at = now.toISOString(); l.ended_reason = reason
+      l.cleanup_at = new Date(now.getTime() + keepMs).toISOString()
+      delete l.paused
+    })
+    await core.asks.cancelAll(id, reason)
+    await core.stores.events.append(id, { kind: reason, text: reason })
+    core.emit({ type: 'link_updated', link_id: id })
+    return next
+  })
+  if (!ended) return null
+  if (!(await core.stopSession(ended))) await markStopPending(core, id, true)
+  if (reason === 'expired') await core.alert('expired', id, '链接已到期')
+  await refreshSelfTestBanner(core)
+  return ended
+}
+
+async function markStopPending(core: Core, id: string, pending: boolean): Promise<void> {
+  await withLink(id, async () => {
+    const cur = await core.stores.links.get(id)
+    if (!cur || !!cur.stop_pending === pending) return
+    await core.stores.links.update(id, (l) => { if (pending) l.stop_pending = true; else delete l.stop_pending })
+  })
+}
+
+const stopRetries = new Map<string, number>()
+
+/**
+ * 已到期或已收回但会话没能停下的链接：每分钟重试停会话，成功后清除标记。
+ * 每次失败都由 stopSession 告警会刷屏，重试只在第 5、30 次与之后每 60 次失败时升级告警。
+ */
+async function retryStop(core: Core, link: LinkRecord): Promise<void> {
+  if (await core.stopSession(link, { quiet: true })) {
+    stopRetries.delete(link.id)
+    await markStopPending(core, link.id, false)
+    await core.stores.events.append(link.id, { kind: 'stop_retry_ok', text: '会话已停止' })
+    return
+  }
+  const n = (stopRetries.get(link.id) ?? 0) + 1
+  stopRetries.set(link.id, n)
+  if (STOP_ESCALATE_AT.includes(n) || (n > 30 && (n - 30) % STOP_ESCALATE_EVERY === 0)) {
+    await core.alert('stop_failed', link.id, '会话已重试停止 ' + n + ' 次仍未停下，预览端口可能仍在对外提供服务：' + link.label)
+  }
+}
+
+/** 延期：有效或已过期的链接，从「当前到期时间与现在中较晚者」起算；自创建起累计不得超过 max_total_days。 */
+export async function extendLink(core: Core, id: string, days: number): Promise<void> {
+  const now = core.clock.now()
+  await withLink(id, async () => {
+    const cur = await core.stores.links.get(id)
+    if (!cur) throw new HttpError(404, 'link not found')
+    if (cur.status !== 'active' && cur.status !== 'expired') throw new HttpError(409, '链接已收回或已清理，不能延期')
+    const base = Math.max(Date.parse(cur.expires_at), now.getTime())
+    const next = base + days * DAY
+    const cap = Date.parse(cur.created_at) + core.cfg().limits.max_total_days * DAY
+    if (next > cap) throw new HttpError(409, '累计有效期超过上限 ' + core.cfg().limits.max_total_days + ' 天')
+    await core.stores.links.update(id, (l) => {
+      l.expires_at = new Date(next).toISOString()
+      if (l.status === 'expired') { l.status = 'active'; delete l.ended_at; delete l.ended_reason; delete l.cleanup_at }
+    })
+    await core.stores.events.append(id, { kind: 'extend', text: days + ' 天' })
+    core.emit({ type: 'link_updated', link_id: id })
+  })
+  await refreshSelfTestBanner(core)
+  await core.turns.tick(id)
+}
+
+/** 撤销收回：仅 revoked 且工作区未清理。有效期已过的恢复成 expired（管理员再延期）。 */
+export async function restoreLink(core: Core, id: string): Promise<void> {
+  const now = core.clock.now()
+  await withLink(id, async () => {
+    const cur = await core.stores.links.get(id)
+    if (!cur) throw new HttpError(404, 'link not found')
+    if (cur.status !== 'revoked') throw new HttpError(409, '只有已收回且未清理的链接可以撤销收回')
+    const stillValid = Date.parse(cur.expires_at) > now.getTime()
+    await core.stores.links.update(id, (l) => {
+      if (stillValid) { l.status = 'active'; delete l.ended_at; delete l.ended_reason; delete l.cleanup_at } else { l.status = 'expired'; l.ended_reason = 'expired' }
+    })
+    await core.stores.events.append(id, { kind: 'restore', text: stillValid ? 'active' : 'expired' })
+    core.emit({ type: 'link_updated', link_id: id })
+  })
+  await refreshSelfTestBanner(core)
+  await core.turns.tick(id)
+}
+
+/** 保留期满：确认会话已停后清理工作区并释放端口，状态 cleaned；存档、往来文件、求助记录保留。 */
+async function cleanupLink(core: Core, link: LinkRecord): Promise<void> {
+  if (!(await core.stopSession(link))) { await core.alert('cleanup_failed', link.id, '会话未能停止，工作区与端口保留'); return }
+  try {
+    await withLink(link.id, async () => {
+      const cur = await core.stores.links.get(link.id)
+      if (!cur || (cur.status !== 'expired' && cur.status !== 'revoked')) return
+      await core.workspace.cleanup(cur)
+      await core.stores.links.update(link.id, (l) => { l.status = 'cleaned' })
+      await core.stores.events.append(link.id, { kind: 'cleaned', text: 'workspace removed' })
+      core.emit({ type: 'link_updated', link_id: link.id })
+    })
+  } catch (e) {
+    await core.alert('cleanup_failed', link.id, '清理工作区失败：' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+/** 一次性的提醒记录：同一链接同一阶段只告警一次（以链接事件为准，重启后仍有效）。 */
+async function notifyOnce(core: Core, link: LinkRecord, phase: string, text: string): Promise<void> {
+  const seen = (await core.stores.events.read(link.id)).some((e) => e.kind === 'expiring_notified' && e.data?.phase === phase)
+  if (seen) return
+  await core.stores.events.append(link.id, { kind: 'expiring_notified', text: phase, data: { phase } })
+  await core.alert('expiring', link.id, text)
+}
+
+/** 兜底定时器的生命周期检查：到期、到期前 24 小时与保留期末告警、保留期满清理。 */
+export async function lifecyclePass(core: Core): Promise<void> {
+  const now = core.clock.now().getTime()
+  for (const l of await core.stores.links.list()) {
+    if (l.status === 'active') {
+      const left = Date.parse(l.expires_at) - now
+      if (left <= 0) await endLink(core, l.id, 'expired')
+      else if (left <= DAY) await notifyOnce(core, l, 'ttl:' + l.expires_at, '链接将在 24 小时内到期：' + l.label)
+    } else if ((l.status === 'expired' || l.status === 'revoked') && l.cleanup_at) {
+      if (l.stop_pending) await retryStop(core, l)
+      const left = Date.parse(l.cleanup_at) - now
+      if (left <= 0) await cleanupLink(core, l)
+      else if (left <= DAY) await notifyOnce(core, l, 'cleanup:' + l.cleanup_at, '工作区将在 24 小时内清理，需要合回请尽快处理：' + l.label)
+    }
+  }
+}
+
+const previewAlertAt = new Map<string, number>()
+
+/** 已登记预览的复测（间隔 60 秒）；不可达时每链接每小时最多告警一次。 */
+export async function previewProbePass(core: Core): Promise<void> {
+  const now = core.clock.now().getTime()
+  for (const l of await core.stores.links.list()) {
+    if (l.status !== 'active') continue
+    for (const a of await core.stores.artifacts.list(l.id)) {
+      if (a.kind !== 'preview' || a.port === undefined) continue
+      if (a.last_probe_at && now - Date.parse(a.last_probe_at) < PROBE_INTERVAL_MS - PROBE_JITTER_MS) continue
+      const reachable = await probePreview(a.port)
+      await withLink(l.id, () => core.stores.artifacts.update(l.id, a.id, (x) => { x.reachable = reachable; x.last_probe_at = new Date(now).toISOString() }))
+      if (reachable !== a.reachable) core.emit({ type: 'link_updated', link_id: l.id })
+      if (!reachable) {
+        const last = previewAlertAt.get(l.id) ?? -Infinity
+        if (now - last >= PREVIEW_ALERT_INTERVAL_MS) {
+          previewAlertAt.set(l.id, now)
+          await core.alert('preview_unreachable', l.id, '预览当前不可达：' + a.title)
+        }
+      }
+    }
+  }
+}

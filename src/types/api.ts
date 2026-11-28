@@ -20,13 +20,18 @@ export type RegisterRequest =
   | { kind: 'preview'; title: string; note: string; port: number; path?: string }
   | { kind: 'file'; title: string; note: string; file_id: string }
 
+export interface ClientFrom { ip: string }
+
 export interface ClientFacade {
-  resolve(token: Token, ip: string): Promise<{ link: LinkRecord } | { error: 401 | 403 | 410 | 503 }>
-  noteRequest(link: LinkRecord, ip: string, headers: Record<string, string>, entry: boolean): Promise<void>
+  resolve(token: Token, ip: string): Promise<{ link: LinkRecord } | { error: 401 | 403 | 410 | 429 | 503; self_test?: boolean }>
+  /** meta 只在入口页请求带：path 是已把令牌换成占位的路径，verdict 是人 / AI 判据的结果（判据要看 ?format，只有路由层知道）。 */
+  noteRequest(link: LinkRecord, ip: string, headers: Record<string, string>, entry: boolean, meta?: { path: string; verdict: 'human' | 'ai' }): Promise<void>
   hello(link: LinkRecord, hostName: string): Promise<void>
-  say(link: LinkRecord, text: string, fileIds: string[]): Promise<{ seq: number }>
-  wait(link: LinkRecord, after: number, timeoutMs: number, signal: AbortSignal): Promise<{ messages: ClientMessage[]; last_seq: number; state: ClientState } | null>
-  messages(link: LinkRecord, after: number, limit: number): Promise<{ messages: ClientMessage[]; last_seq: number }>
+  /** from.ip 是本次请求的来源：发话记入存档，wait 与 messages 据此隐藏自己的发话、把另一台电脑的发话标为 peer。 */
+  say(link: LinkRecord, text: string, fileIds: string[], from?: ClientFrom): Promise<{ seq: number }>
+  /** 超时无新消息时返回空 messages 加当前 state，由路由回 204。 */
+  wait(link: LinkRecord, after: number, timeoutMs: number, signal: AbortSignal, from?: ClientFrom): Promise<{ messages: ClientMessage[]; last_seq: number; state: ClientState } | null>
+  messages(link: LinkRecord, after: number, limit: number, from?: ClientFrom): Promise<{ messages: ClientMessage[]; last_seq: number }>
   upload(link: LinkRecord, name: string, body: NodeJS.ReadableStream): Promise<{ id: string; name: string; bytes: number; dup_of?: string }>
   file(link: LinkRecord, fileId: string): Promise<{ path: string; name: string; bytes: number }>
   entryDocument(link: LinkRecord, kind: 'md' | 'html'): Promise<string>
@@ -60,11 +65,13 @@ export interface LinkRow {
   last_activity?: IsoTime
   expires_in_days: number
   self_test: boolean; mode: Mode; paused?: LinkRecord['paused']
+  /** 超出并发上限、首条消息在排队等名额。 */
+  queued: boolean
 }
 /** 详情页可用的操作开关。 */
 export interface LinkActions {
   extend: boolean; restore: boolean; revoke: boolean; retry_prepare: boolean; unpause: boolean
-  takeover: boolean; release: boolean; ip_lock: boolean; merge_back: boolean
+  takeover: boolean; cancel_takeover: boolean; release: boolean; ip_lock: boolean; merge_back: boolean
 }
 export interface LinkDetail {
   link: LinkRecord
@@ -75,13 +82,16 @@ export interface LinkDetail {
   asks: AskRecord[]
   actions: LinkActions
   display_status: DisplayStatus
+  queued: boolean
 }
 export interface ReleasePreview { summary: string; count: number }
 /** 求助列表项：求助记录加所属链接的识别信息；系统求助标 origin。 */
 export interface AskView extends AskRecord { link_id: LinkId; link_label: string }
 export interface MergePreview {
-  files: { path: string; status: 'added' | 'modified' | 'deleted'; is_doc: boolean }[]
+  files: { path: string; status: 'added' | 'modified' | 'deleted'; is_doc: boolean; /** 符号链接条目的目标文字（此时 is_doc 恒为 false）。 */ link_to?: string }[]
   commits_hint: number; target_branch: string; digest: string; merge_hint?: string
+  /** 没有进清单的条目（特殊文件、读取时已变化的文件）。 */
+  skipped?: string[]
 }
 
 export interface AdminFacade {
@@ -97,6 +107,7 @@ export interface AdminFacade {
   setIpLock(id: LinkId, locked: boolean): Promise<void>
   adminSay(id: LinkId, text: string): Promise<void>
   takeover(id: LinkId, opts: { cancelAsk: boolean }): Promise<void>
+  cancelTakeover(id: LinkId): Promise<void>
   releasePreview(id: LinkId): Promise<ReleasePreview>
   release(id: LinkId, note?: string): Promise<void>
   asks(status: 'pending' | 'history'): Promise<AskView[]>

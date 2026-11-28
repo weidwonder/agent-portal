@@ -1,0 +1,295 @@
+import { readFile, rm } from 'node:fs/promises'
+import { A } from '../guard/texts.js'
+import { retryRunner } from '../engine/lifecycle.js'
+import { deriveDisplayStatus } from '../engine/status.js'
+import { renderTemplate } from '../scenario/render.js'
+import { scenarioOptions } from '../scenario/options.js'
+import { validateParams } from '../scenario/render.js'
+import { WorkspaceError } from '../workspace/manager.js'
+import type { AdminFacade, AskView, CreateLinkRequest, LinkActions, LinkDetail, LinkRow, ScenarioCard } from '../types/api.js'
+import type { LinkLimits, LinkRecord } from '../types/link.js'
+import type { ScenarioManifest } from '../types/scenario.js'
+import { HttpError, ValidationError } from '../util/errors.js'
+import { withLink } from '../util/mutex.js'
+import type { Core } from './context.js'
+import { endLink, extendLink, refreshSelfTestBanner, restoreLink } from './lifecycle.js'
+import { clientVars, templateVars } from './vars.js'
+import { linkBase } from '../http/client/entry.js'
+
+const DAY = 86_400_000
+const TTLS = [1, 7, 14, 30]
+const LABEL_MAX = 40
+const LIMIT_KEYS: (keyof LinkLimits)[] = ['daily_turns', 'disk_mb', 'file_mb', 'exchange_mb']
+
+/** 管理台看到的链接：不含代理密钥。 */
+const forAdmin = (l: LinkRecord): LinkRecord => ({ ...l, agent_key: '' })
+
+/** 管理门面（监听 B 的业务实现）。 */
+export function createAdminFacade(core: Core): AdminFacade & { logTail(id: string, tail: number): Promise<string> } {
+  const { stores } = core
+  const nowMs = (): number => core.clock.now().getTime()
+
+  const need = async (id: string): Promise<LinkRecord> => {
+    const l = await stores.links.get(id)
+    if (!l) throw new HttpError(404, 'link not found')
+    return l
+  }
+
+  /** 工作区准备：成功写回链接字段并转 active；失败转 prepare_failed 并告警。调用方 MUST 已持有该链接的锁。 */
+  async function prepare(link: LinkRecord, m: ScenarioManifest): Promise<LinkRecord> {
+    try {
+      const { preview_port, removed_paths, ...ws } = await core.workspace.prepare(link, m)
+      return await stores.links.update(link.id, (l) => {
+        l.status = 'active'; l.workspace = ws; l.preview_port = preview_port; l.removed_paths = removed_paths; delete l.prepare_error
+      })
+    } catch (e) {
+      const code = e instanceof WorkspaceError ? e.code : 'prepare_error'
+      const failed = await stores.links.update(link.id, (l) => { l.status = 'prepare_failed'; l.prepare_error = code })
+      await core.alert('prepare_failed', link.id, '工作区准备失败：' + code + (e instanceof Error ? '（' + e.message.slice(0, 200) + '）' : ''))
+      return failed
+    }
+  }
+
+  function checkTemplates(m: ScenarioManifest, req: CreateLinkRequest, errors: string[]): Promise<void> {
+    const draft = { id: 'lk_draft', params: req.params ?? {}, envelope_tag: 'draft0', preview_port: 0, self_test: !!req.self_test, workspace: undefined } as unknown as LinkRecord
+    return (async () => {
+      try {
+        renderTemplate(await core.scenarioText(m.name, 'instruction.md'), templateVars(core, draft, m))
+        renderTemplate(await core.scenarioText(m.name, 'client.md'), clientVars(core, draft, m))
+        for (const p of m.access?.ro ?? []) renderTemplate(p, templateVars(core, draft, m))
+      } catch (e) {
+        if (e instanceof ValidationError) errors.push(...e.errors.map((x) => m.name + ': ' + x)); else throw e
+      }
+    })()
+  }
+
+  async function row(l: LinkRecord): Promise<LinkRow> {
+    const [asks, turn, msgs] = await Promise.all([stores.asks.list(l.id), stores.turn.get(l.id), stores.messages.readAll(l.id)])
+    const lastMsg = msgs.length ? msgs[msgs.length - 1].ts : undefined
+    const times = [lastMsg, l.client.last_seen].filter((t): t is string => !!t)
+    const display = deriveDisplayStatus(l, asks, turn, core.clock.now(), { ...(lastMsg ? { last_message_at: lastMsg } : {}), done_after_hours: core.cfg().retention.done_after_hours })
+    return {
+      id: l.id, label: l.label,
+      client: { ...(l.client.ip ? { ip: l.client.ip } : {}), ...(l.client.host_name ? { host_name: l.client.host_name } : {}) },
+      ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, display_status: display,
+      ...(times.length ? { last_activity: times.sort().at(-1)! } : {}),
+      expires_in_days: Math.max(0, Math.ceil((Date.parse(l.expires_at) - nowMs()) / DAY)),
+      self_test: l.self_test, mode: l.mode, ...(l.paused ? { paused: l.paused } : {}),
+      queued: core.turns.isQueued(l.id),
+    }
+  }
+
+  /** 合回失败对管理员只给概括原因；git 与文件系统的原始报错（可能含路径、工作区内容）只进该链接的事件日志。 */
+  async function mergeGuarded<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    try { return await fn() } catch (e) {
+      if (e instanceof HttpError || e instanceof ValidationError) throw e
+      await stores.events.append(id, { kind: 'merge_failed', text: (e instanceof Error ? e.message : String(e)).slice(0, 2000) })
+      throw new ValidationError(['合回失败：工作区里有无法处理的内容，或源仓库拒绝接收；详情已记入该链接的事件日志'])
+    }
+  }
+
+  return {
+    async scenarios() {
+      return [...core.scenarios().values()].map((m): ScenarioCard => ({ name: m.name, title: m.title, summary: m.summary, card: m.card, params: m.params }))
+    },
+
+    async scenarioOptions(name, param, ctx) {
+      const m = core.scenarios().get(name)
+      if (!m) throw new HttpError(404, 'scenario not found')
+      return scenarioOptions(m, param, ctx, core.cfg())
+    },
+
+    async createLink(req) {
+      const cfg = core.cfg()
+      const pool = core.portPool()
+      if (!pool.ready) throw new HttpError(409, A.firewallSteps(cfg, pool.missing))
+      const errors: string[] = []
+      const m = core.scenarios().get(req.scenario)
+      if (!m) errors.push('unknown scenario: ' + String(req.scenario))
+      if (!TTLS.includes(req.ttl_days)) errors.push('ttl_days must be one of ' + TTLS.join('/'))
+      const label = typeof req.label === 'string' ? req.label.trim() : ''
+      if (!label) errors.push('label is required')
+      else if (Array.from(label).length > LABEL_MAX) errors.push('label exceeds ' + LABEL_MAX + ' characters')
+      if (!core.runners().kinds().includes(req.runner)) errors.push('runner not available: ' + String(req.runner))
+      if (req.self_test && !cfg.allow_unconfined) errors.push('self_test requires allow_unconfined')
+      for (const [k, v] of Object.entries(req.limits ?? {})) {
+        if (!LIMIT_KEYS.includes(k as keyof LinkLimits) || !Number.isInteger(v) || (v as number) < 1) errors.push('invalid limit: ' + k)
+      }
+      const exclude = (req.exclude_paths ?? []).map((p) => (typeof p === 'string' ? p.trim() : '')).filter(Boolean)
+      if (exclude.some((p) => p.includes('..') || p.startsWith('/'))) errors.push('exclude_paths must be relative paths inside the project')
+      if (m) { errors.push(...validateParams(m, req.params ?? {}, cfg)); await checkTemplates(m, req, errors) }
+      if (errors.length > 0 || !m) throw new ValidationError(errors)
+
+      const created = core.clock.now()
+      const { turn_minutes: _turnMinutes, ...scenarioLimits } = m.limits ?? {} // 回合时限不是链接用量上限，由回合调度按场景读取
+      const base: LinkRecord = {
+        id: core.ids.linkId(), token: core.ids.token(), agent_key: core.ids.agentKey(),
+        scenario: m.name, params: { ...(req.params ?? {}) }, exclude_paths: exclude, removed_paths: [],
+        limits: { ...cfg.link_limits, ...scenarioLimits, ...(req.limits ?? {}) } as LinkLimits,
+        envelope_tag: core.ids.envelopeTag(), label, ttl_days: req.ttl_days,
+        created_at: created.toISOString(), expires_at: new Date(created.getTime() + req.ttl_days * DAY).toISOString(),
+        status: 'preparing', mode: 'auto', runner: req.runner, self_test: !!req.self_test, preview_port: 0,
+        agent: { turns: 0, resumes: 0, running_ms: 0, start_failures: 0, runner_failed: false },
+        client: { ips_seen: [] }, ip_lock: { locked: false }, version: 1,
+      }
+      const stored = await stores.links.create(base)
+      const link = await withLink(stored.id, () => prepare(stored, m))
+      await stores.events.append(link.id, { kind: 'created', text: link.status })
+      core.emit({ type: 'link_updated', link_id: link.id })
+      if (link.self_test) await refreshSelfTestBanner(core)
+      const url = linkBase(link, cfg)
+      return { link: forAdmin(link), url, words: link.self_test ? '' : A.clientWords(url) }
+    },
+
+    async listLinks(filter) {
+      const cfg = core.cfg()
+      const hideBefore = nowMs() - cfg.retention.ended_list_days * DAY
+      const rows: LinkRow[] = []
+      for (const l of await stores.links.list()) {
+        if (!filter && l.ended_at && Date.parse(l.ended_at) < hideBefore) continue
+        const r = await row(l)
+        if (!filter || filter === 'all' || r.display_status === filter) rows.push(r)
+      }
+      return rows.sort((a, b) => (b.last_activity ?? '').localeCompare(a.last_activity ?? '') || b.id.localeCompare(a.id))
+    },
+
+    async linkDetail(id) {
+      const l = await need(id)
+      const r = await row(l)
+      const [messages, artifacts, files, asks] = await Promise.all([stores.messages.readAll(id), stores.artifacts.list(id), stores.files.list(id), stores.asks.list(id)])
+      const live = ['active', 'expired', 'revoked'].includes(l.status)
+      const actions: LinkActions = {
+        extend: l.status === 'active' || l.status === 'expired',
+        restore: l.status === 'revoked',
+        revoke: l.status === 'active' || l.status === 'preparing' || l.status === 'prepare_failed',
+        retry_prepare: l.status === 'prepare_failed' || (l.status === 'active' && l.agent.runner_failed),
+        unpause: !!l.paused,
+        takeover: l.status === 'active' && l.mode === 'auto',
+        cancel_takeover: l.status === 'active' && l.mode === 'takeover_pending',
+        release: l.status === 'active' && l.mode === 'manual',
+        ip_lock: !!l.client.ip || l.ip_lock.locked,
+        merge_back: !!l.workspace?.repo && (l.status === 'expired' || l.status === 'revoked') && !l.stop_pending,
+      }
+      const detail: LinkDetail = {
+        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, artifacts, files, asks, actions,
+        session: {
+          ...(l.agent.session_name ? { name: l.agent.session_name } : {}), ...(l.agent.started_at ? { started_at: l.agent.started_at } : {}),
+          turns: l.agent.turns, resumes: l.agent.resumes, running_ms: l.agent.running_ms, runner_failed: l.agent.runner_failed,
+          ...(l.agent.log_path ? { log_path: l.agent.log_path } : {}),
+        },
+      }
+      return detail
+    },
+
+    extend: (id, days) => extendLink(core, id, days),
+    restore: (id) => restoreLink(core, id),
+    async revoke(id) {
+      await need(id)
+      if (!(await endLink(core, id, 'revoked'))) throw new HttpError(409, '链接已经结束')
+    },
+
+    /** 准备失败时重试准备；起会话失败（runner_failed）时重试起会话。 */
+    async retryPrepare(id) {
+      const l = await need(id)
+      if (l.status === 'active' && l.agent.runner_failed) { await retryRunner({ stores, engine: core.turns }, id); return }
+      if (l.status !== 'prepare_failed' && l.status !== 'preparing') throw new HttpError(409, '链接不在准备失败状态')
+      const m = core.scenarios().get(l.scenario)
+      if (!m) throw new HttpError(409, 'scenario not found')
+      await withLink(id, async () => {
+        const cur = await stores.links.update(id, (x) => { x.status = 'preparing'; delete x.prepare_error })
+        await prepare(cur, m)
+      })
+      core.emit({ type: 'link_updated', link_id: id })
+    },
+
+    async setIpLock(id, locked) {
+      await withLink(id, async () => {
+        const l = await need(id)
+        if (locked && !l.client.ip) throw new HttpError(409, '还没有记录到对方 IP')
+        await stores.links.update(id, (x) => { x.ip_lock = locked ? { locked: true, ip: x.client.ip, at: core.clock.now().toISOString() } : { locked: false } })
+        await stores.events.append(id, { kind: 'ip_lock', text: locked ? 'locked' : 'unlocked' })
+      })
+      core.emit({ type: 'link_updated', link_id: id })
+    },
+
+    async adminSay(id, text) {
+      const t = text.trim()
+      if (!t) throw new ValidationError(['text 不能为空'])
+      const first = await need(id)
+      const safe = await core.scanText(first, t)
+      let manual = false
+      await withLink(id, async () => {
+        const cur = await need(id)
+        if (cur.status !== 'active') throw new HttpError(410, 'link not active')
+        manual = cur.mode === 'manual'
+        const msg = await stores.messages.append(id, { role: 'admin', kind: 'chat', text: safe, file_ids: [], client_visible: true, takeover: manual })
+        if (!manual) await stores.queue.add(id, { id: core.ids.generic('q'), ts: msg.ts, kind: 'admin_say', text: t, file_ids: [], msg_seq: msg.seq, deliver_reply: true, status: 'pending' })
+      })
+      core.emit({ type: 'message', link_id: id })
+      if (manual) await core.noteAdminActivity(id); else await core.turns.tick(id)
+    },
+
+    takeover: (id, opts) => core.takeover.takeover(id, opts),
+    cancelTakeover: (id) => core.takeover.cancelTakeover(id),
+    releasePreview: (id) => core.takeover.releasePreview(id),
+    release: (id, note) => core.takeover.release(id, note),
+
+    async asks(status) {
+      const out: AskView[] = []
+      for (const l of await stores.links.list()) {
+        for (const a of await stores.asks.list(l.id)) {
+          if ((status === 'pending') === (a.status === 'pending')) out.push({ ...a, link_id: l.id, link_label: l.label })
+        }
+      }
+      return out.sort((a, b) => b.ts.localeCompare(a.ts))
+    },
+    answerAsk: (askId, answers) => core.asks.answer(askId, answers),
+
+    async deleteFile(id, fileId) {
+      await withLink(id, async () => {
+        const rec = await stores.files.get(id, fileId)
+        if (!rec) throw new HttpError(404, 'file not found')
+        await removeFile(id, rec.id)
+      })
+      core.emit({ type: 'link_updated', link_id: id })
+    },
+    async deleteAllFiles(id) {
+      await withLink(id, async () => {
+        for (const f of await stores.files.list(id)) if (!f.deleted_at) await removeFile(id, f.id)
+      })
+      core.emit({ type: 'link_updated', link_id: id })
+    },
+
+    mergePreview: (id) => withLink(id, () => mergeGuarded(id, async () => core.workspace.mergePreview(await need(id)))),
+    async mergeBack(id, digest) {
+      const out = await withLink(id, () => mergeGuarded(id, async () => core.workspace.mergeBack(await need(id), digest)))
+      await stores.events.append(id, { kind: 'merge_back', text: out.branch })
+      return out
+    },
+
+    async settings() { return { admin_name: await core.adminName() } },
+    async updateSettings(s) {
+      await stores.settings.update(s)
+      return { admin_name: await core.adminName() }
+    },
+
+    subscribe: (fn) => core.subscribe(fn),
+
+    async logTail(id, tail) {
+      const l = await need(id)
+      if (!l.agent.log_path) return ''
+      const text = await readFile(l.agent.log_path, 'utf8').catch(() => '')
+      return text.split('\n').slice(-tail).join('\n')
+    },
+  }
+
+  /** 删除往来文件：清本体、记 deleted；收件目录里的副本没有别的未删除记录共用时一并删除。调用方 MUST 已持锁。 */
+  async function removeFile(id: string, fileId: string): Promise<void> {
+    const rec = (await stores.files.get(id, fileId))!
+    await stores.files.remove(id, fileId)
+    if (rec.workspace_path) {
+      const shared = (await stores.files.list(id)).some((f) => f.id !== rec.id && !f.deleted_at && f.workspace_path === rec.workspace_path)
+      if (!shared) await rm(rec.workspace_path, { force: true })
+    }
+  }
+}

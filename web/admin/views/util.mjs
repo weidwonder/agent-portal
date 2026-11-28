@@ -1,0 +1,140 @@
+// 视图公用件：建节点、时间格式、状态徽章、确认层、提示条。
+// 所有来自对方或代理的文字一律经 textContent / 文本节点进页面，不拼 HTML。
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+/** h('div', { class: 'x', onclick: fn, hidden: true, 'data-k': 'v' }, 子节点或字符串...) */
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue
+    if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v)
+    else if (k === 'class') el.className = v
+    else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'hidden' || k === 'readOnly') el[k] = v
+    else el.setAttribute(k, v === true ? '' : String(v))
+  }
+  append(el, kids)
+  return el
+}
+
+export function append(el, kids) {
+  for (const k of kids.flat(Infinity)) {
+    if (k == null || k === false) continue
+    el.append(k instanceof Node ? k : document.createTextNode(String(k)))
+  }
+  return el
+}
+
+export function replace(el, ...kids) { el.replaceChildren(); return append(el, kids) }
+
+export function icon(name, cls = 'icon') {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', cls)
+  const use = document.createElementNS(SVG_NS, 'use')
+  use.setAttribute('href', '#i-' + name)
+  svg.append(use)
+  return svg
+}
+
+export function btn(label, { icon: ic, cls = '', onclick, title, disabled, act } = {}) {
+  return h('button', { class: 'ap-btn ' + cls, onclick, title, disabled, 'data-act': act, type: 'button' }, ic ? icon(ic) : null, label)
+}
+
+const pad = (n) => String(n).padStart(2, '0')
+export function fmtTime(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+}
+
+export function relTime(iso, now = Date.now()) {
+  if (!iso) return '—'
+  const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000))
+  if (s < 60) return '刚刚'
+  if (s < 3600) return Math.floor(s / 60) + ' 分钟前'
+  if (s < 86400) return Math.floor(s / 3600) + ' 小时前'
+  return fmtTime(iso)
+}
+
+export function fmtDuration(ms) {
+  const m = Math.round(ms / 60000)
+  if (m < 60) return m + ' 分钟'
+  return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分钟'
+}
+
+export function fmtBytes(n) {
+  if (n < 1024) return n + ' B'
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'
+  return (n / 1048576).toFixed(1) + ' MB'
+}
+
+/** 状态徽章：与推导规则的 DisplayStatus 一一对应（设计 §7.1）。 */
+export const STATUS = {
+  preparing: { label: '准备中', cls: 'ap-b-wait' },
+  prepare_failed: { label: '准备失败', cls: 'ap-b-help' },
+  help: { label: '等管理员回答', cls: 'ap-b-help' },
+  work: { label: '代理在干活', cls: 'ap-b-work' },
+  talk: { label: '对话中', cls: 'ap-b-talk' },
+  wait: { label: '等待对方打开', cls: 'ap-b-wait' },
+  done: { label: '已完成', cls: 'ap-b-done' },
+  expired: { label: '已过期', cls: 'ap-b-exp' },
+  revoked: { label: '已收回', cls: 'ap-b-rev' },
+}
+
+export function badge(status, paused) {
+  if (paused) return h('span', { class: 'ap-badge ap-b-help' }, '已暂停')
+  const s = STATUS[status] || { label: status, cls: '' }
+  return h('span', { class: 'ap-badge ' + s.cls }, s.label)
+}
+
+/** 接管状态标：manual 显示「已接管」，等回合交付的显示「待接管」；auto 不显示。 */
+export function modeTag(mode) {
+  if (mode === 'manual') return h('span', { class: 'ap-badge ap-b-help ap-tag', 'data-tag': 'mode' }, '已接管')
+  if (mode === 'takeover_pending') return h('span', { class: 'ap-badge ap-b-wait ap-tag', 'data-tag': 'mode' }, '待接管')
+  return null
+}
+
+/** 并发上限下排队等名额。 */
+export function queueTag(queued) {
+  return queued ? h('span', { class: 'ap-badge ap-b-wait ap-tag', 'data-tag': 'queued' }, '排队中') : null
+}
+
+let toastTimer = null
+export function toast(text) {
+  document.querySelector('.ap-toast')?.remove()
+  const el = h('div', { class: 'ap-toast', role: 'status' }, text)
+  document.body.append(el)
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => el.remove(), 2600)
+}
+
+/** 通用弹层。返回 { el, close, body, foot }。 */
+export function modal({ title, narrow = false, onclose }) {
+  const body = h('div', { class: 'ap-dbody' })
+  const foot = h('div', { class: 'ap-dfoot' })
+  const close = () => { el.remove(); onclose?.() }
+  const el = h('div', { class: 'ap-modal', role: 'dialog', 'aria-label': title },
+    h('div', { class: 'ap-dialog' + (narrow ? ' ap-narrow' : '') },
+      h('div', { class: 'ap-dhead' }, h('b', {}, title), h('button', { class: 'ap-x', 'aria-label': '关闭', type: 'button', onclick: close }, icon('x'))),
+      body, foot))
+  document.body.append(el)
+  return { el, close, body, foot }
+}
+
+/** 确认层：返回 Promise<boolean>。extra 为放进正文的节点。 */
+export function confirmDialog({ title, text, confirmText = '确定', danger = false, extra }) {
+  return new Promise((resolve) => {
+    const m = modal({ title, narrow: true, onclose: () => resolve(false) })
+    append(m.body, [h('div', {}, text), extra])
+    append(m.foot, [
+      btn('取消', { onclick: () => { m.close() } }),
+      btn(confirmText, { cls: danger ? 'ap-danger' : 'ap-primary', act: 'confirm', onclick: () => { m.el.remove(); resolve(true) } }),
+    ])
+  })
+}
+
+/** 把接口错误显示成提示条；会话过期（401）由 api 层统一处理，这里不重复提示。 */
+export function showError(e) {
+  if (e && e.status === 401) return
+  toast(e && e.message ? e.message : String(e))
+}

@@ -7,4 +7,5 @@
 - [高保真原型（定稿）](prototype/agent-portal-原型.html) — 管理台、求助收件箱、链接说明页；含批注 u6–u33
 - [coding plan](plan/2026-11-28-agent-portal-coding-plan.md) — 可并行的实现切片、接口、依赖与验收命令
 - [取舍记录](decisions/2026-11-28-agent-portal-取舍记录.md) — 全自动决定的取舍与否决方案；需求评审（双轴）43 条处置与已接受的残余风险
+- [测试场景覆盖度](report/测试场景覆盖度.md) — 未执行与靠合成夹具的测试场景
 - [TODO](TODO.md) — 还没做的事

@@ -74,10 +74,10 @@ flowchart TD
 
 | 既有模块 / 机制 | 出处 | 本次怎么碰到 | 卡片 |
 |---|---|---|---|
-| dwc 子会话 `run/send/result/stop/list` | 任务书事实；dwclaude spec §3 | 运行器经命令行调用，输出样本在实现第一步固化为夹具 | 本仓库无代码，暂不补卡；运行器实现时在 `engineering-context/cards/agent-portal/runner.md` 补 |
+| dwc 子会话 `run/send/result/stop/list` | 任务书事实；dwclaude spec §3 | 运行器经命令行调用，输出样本固化为 `tests/fixtures/dwc` 夹具 | `engineering-context/cards/agent-portal/运行器.md`；依赖声明 `engineering-context/dependencies/dwclaude.md` |
 | dwclaude 限定参数 | dwclaude spec §1.1、§4.2、§4.4 | 拼装参数、核验 run 输出 | 同上 |
-| dw-prd 原型框架（`preview.mjs` 只听 127.0.0.1 且拒非回环 Host；页面批注层的保存契约 save/If-Match/x-proto-version） | `<技能目录>/dw-prd/scripts/preview.mjs`、`anno.js`；本原型 HTML 的 ANNOTATIONS 区 | 不能薄封装成局域网服务；场景工具 `serve.mjs` 重写一份遵循同一保存契约的服务，批注层契约变化时需同步 | 实现 prd 场景工具时补卡 |
-| dwc 额度查询 `dwc quota` | 受管说明（座位全局说明）；输出样本在实现第一步固化为夹具 | 选座规则的输入 | 运行器实现时补卡 |
+| dw-prd 原型框架（`preview.mjs` 只听 127.0.0.1 且拒非回环 Host；页面批注层的保存契约 save/If-Match/x-proto-version） | `<技能目录>/dw-prd/scripts/preview.mjs`、`anno.js`；本原型 HTML 的 ANNOTATIONS 区 | 不能薄封装成局域网服务；场景工具 `serve.mjs` 重写一份遵循同一保存契约的服务，批注层契约变化时需同步 | `engineering-context/cards/agent-portal/场景与预览工具.md` |
+| dwc 额度查询 `dwc quota` | 受管说明（座位全局说明）；输出样本 `tests/fixtures/dwc/quota.json` | 选座规则的输入 | `engineering-context/cards/agent-portal/运行器.md` |
 | remote-testing 的 hub/store/board/guard | `remote-testing/gt/*.py` | 只借做法（队列、长轮询、存档、通知、脱敏），不复制代码 | 无 |
 
 ### 1.1 功能需求
@@ -98,7 +98,7 @@ flowchart TD
 | FR-012 | 求助：阻塞式提问（1–4 题，每题短标题、选项带说明、单选/多选/自由文字）；对方看到由模板生成的等待语（同一提问只发一次，超 10 分钟再发一句；30 分钟无人答复再提醒管理员并告知对方「管理员暂时不在」，见 FR-036）；命令单次阻塞不超过 100 秒并可续等；答复附带等待期间对方新发的消息；接管、收回、到期时命令返回 cancelled。 |
 | FR-013 | 求助收件箱：多题分标签页，答过的打对勾；单选点中约 0.3 秒自动跳下一未答题；多选与自由题有「下一题」；单选有「其他（自己写）」、多选有「补充说明」且可与选项同填；最后一题答好即可发送；没有待处理时不显示红色计数与横幅，已处理历史照常显示。 |
 | FR-014 | 提醒：新求助时浏览器通知 + 三声提示音 + 标题闪烁「【新求助】」+ 页面顶部横幅；标题栏右侧一排控件（通知开关、发一条测试通知、提示音开关、试听）；通知被拒时提示怎么打开；其他告警事件进同一通道并追加 `data/events.log`。 |
-| FR-015 | 接管与交还：接管后代理暂停自动回复，对方的话只到管理员、管理员回复直达对方，对方无感知；回合在跑时等本轮结束再生效，阻塞在求助时可「取消求助并接管」；交还时把接管期间全部往来（含外部事件）汇总成一条同步给代理，代理对该同步的回复不转给对方；接管 30 分钟无管理员操作则提醒交还（FR-036）。 |
+| FR-015 | 接管与交还：接管后代理暂停自动回复，对方的话只到管理员、管理员回复直达对方，对方无感知；回合在跑时等本轮结束再生效（等待期间管理员可取消接管），阻塞在求助时可「取消求助并接管」；交还时把接管期间全部往来（含外部事件）汇总成一条同步给代理，代理对该同步的回复不转给对方；接管 30 分钟无管理员操作则提醒交还（FR-036）。 |
 | FR-016 | 插话：详情页输入框发的话，对方与代理都会看到；对方看到的口吻与代理回复一致，代理的信封标明是管理员插话且对方已看到。 |
 | FR-017 | 文件往来：代理发给对方的、对方发来的文件都按链接存档（含 sha256、方向、时间）；详情页「往来文件」可下载、全部下载（压缩包）、在访达中显示、删除（单个或整链接）；「用本机默认软件打开」仅对图片、PDF、纯文本、Markdown 提供；没有「导出 PRD+原型」按钮。 |
 | FR-018 | 预览端口与产物登记：每链接从端口池分配一个预览端口并写进代理配置，派发带该端口的入站放行；代理用 register 登记预览或文件，端口必须是分配端口，服务返回完整的对方可访问地址、探测可达性并每 60 秒复测；详情页「代理登记的产物」显示地址、说明、登记时间与可达状态，标明「预览地址对网段内可见，不受 IP 锁约束，链接收回/到期即停止」；未登记显示「代理还没登记产物」。 |
@@ -106,10 +106,10 @@ flowchart TD
 | FR-020 | 安全守则：每个代理会话经 dwc 的追加系统提示文件注入守则；守则文件只有当前一份，放在任何可写目录之外、属主为宿主、权限 0444，源文本变化时服务启动替换，下一轮自动生效；不进任务书与场景 instruction，场景不能覆盖。 |
 | FR-021 | 技能目录整体只读（可读可执行不可写）交给代理；场景 `tools/` 与核心代理命令目录同样只读交付。 |
 | FR-022 | dwc 运行器限定：起会话必带 `--cwd` `--confine-rw` `--confine-ro` `--append-system-prompt-file` `--global-instructions` 与每个入站网段一条 `--allow-inbound <预览端口>@<CIDR>`，并核验输出 confined 与 guarded 为真；缺能力即拒绝启动（fail-closed）；仅当配置显式打开 allow_unconfined 且链接为管理员自建的「本机自测」链接时允许无限定启动，自测链接只接受本机地址的请求，管理台红条提示。 |
-| FR-023 | PRD 场景工作区为独立本地克隆（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在克隆里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
+| FR-023 | PRD 场景工作区为独立本地克隆（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在门户自建的临时仓库里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
 | FR-024 | 到期、收回、延期：到期与收回立即生效（客户端路由 410、会话 stop、预览端口服务被收割），保留期（默认 7 天）内可延期恢复（过期）或撤销收回（收回），期满清理工作区并释放端口；延期规则见设计 §3.4；存档对话与往来文件不清理。 |
 | FR-025 | 出站脱敏闸：对方可见文本出站前扫描所有链接令牌、本链接代理密钥与信封暗号、管理员口令哈希串，命中则改发固定文字并告警（fail-closed）；服务器内部路径（数据目录、工作区根、用户家目录）命中则遮蔽后照发。 |
-| FR-026 | 三个监听：客户端 0.0.0.0（可配）、管理台 127.0.0.1、代理接口 127.0.0.1；管理台口令登录（写接口校验 Origin/Host，登录失败全局计数、递增延迟、累计过多锁定）；客户端口上没有管理与代理路由；使用不存在令牌的请求按来源 IP 限流，持有有效令牌的请求不受影响。 |
+| FR-026 | 三个监听：客户端 0.0.0.0（可配）、管理台 127.0.0.1、代理接口 127.0.0.1；管理台口令登录（所有请求校验 Host，写接口另校验 Origin 同源，登录失败全局计数、递增延迟、累计过多锁定）；客户端口上没有管理与代理路由；使用不存在令牌的请求按来源 IP 限流，持有有效令牌的请求不受影响。 |
 | FR-027 | 运行器抽象与三个实现：dwc（本机唯一启用）、直接 claude（本机配置禁用、能力声明不满足硬限定）、脚本化假运行器；dwc 命令前缀可配置（宿主 `dwc sub` / 座位内 `dwc-sub`）；核心逻辑不依赖具体运行器。 |
 | FR-028 | 配置：同时在线人数上限可配（默认不限）；席位由门户在配置的座位列表中按选座规则选定（场景可固定席位），模型、思考强度由场景指定（模型默认 sonnet）；运行期重载非法配置保留上一份可用配置并报错；附配置 Cheat Sheet。 |
 | FR-029 | 管理台「agent 一览」与链接详情：状态推导（含暂停、排队）、筛选、对方 IP（含锁）、「N 条求助等你回答」横幅、已结束链接保留 30 天；详情含对话（对方靠左，代理与管理员靠右）、会话信息、产物（含预览可见范围说明）、往来文件、操作（运行日志、接管、延期 7 天、收回、撤销收回、合回源仓库）；原型未覆盖的界面以设计 §7.1 文字为准。 |
@@ -118,15 +118,15 @@ flowchart TD
 | FR-032 | 宿主常驻：launchd 用户级服务模板（显式设置含 node 所在目录的 PATH）与命令行（初始化管理员口令、校验配置、检查防火墙端口池、启动）；服务在座位内运行时命令名可改为 dwc-sub 便于联调。 |
 | FR-033 | 场景机制：`scenarios/<名>/` 目录契约（scenario.json、instruction.md、client.md、tools/）、模板变量渲染（未知变量建链接时报错）；核心代码不含场景名，也不含与某个场景工具耦合的逻辑；首个场景 prd。 |
 | FR-034 | 重启恢复：链接状态、队列、回合状态、已交付进度、求助、接管、外部事件队列、暂停状态全部从磁盘恢复；起会话与清理幂等；sent 未回复的批次先核对再决定是否重发。 |
-| FR-035 | 外部事件接口（见 FR-019）：载荷 `{title, text≤500 字, dedupe_key?}`；单链接每分钟 ≤30 条，超出丢弃并告警；文字中模仿信封格式的行被改写；链接非 active 时拒绝（410）。 |
+| FR-035 | 外部事件接口（见 FR-019）：载荷 `{title（超过 60 字截断）, text≤500 字, dedupe_key?}`；单链接每分钟 ≤30 条，超出丢弃并告警；文字中模仿信封格式的行被改写；链接非 active 时拒绝（410）。 |
 | FR-036 | 兜底：求助 30 分钟（`ask_escalate_minutes`）无人答复 → 再提醒管理员并向对方发固定说明「管理员暂时不在」（一次）；接管 30 分钟（`takeover_idle_minutes`）无管理员回复或操作 → 提醒交还，之后每 30 分钟重复；收回可在工作区清理前撤销。 |
 | FR-037 | 全局说明：门户维护一份干净的全局说明（不含任何密钥、服务器地址、登录方式），派发时经 `--global-instructions` 传入，与守则文件同样放在任何可写目录之外、属主宿主、0444；缺失即拒绝启动。 |
 | FR-038 | 用量上限（每链接，默认值在 `link_limits`，建链接可覆盖）：每日回合数、工作区磁盘占用、单文件大小、往来文件总量；超限即暂停该链接（不起新回合）并自动向管理员发一条系统求助，答复「恢复并提高上限」后恢复。 |
 | FR-039 | 信封防伪：每链接一个对方不知道的随机暗号，管理员与系统信封都带它；对方消息与外部事件文字中模仿信封的行被改写；任务书说明只认带暗号的信封；暗号进出站扫描集。 |
 | FR-040 | 克隆排除：克隆后立即删除默认敏感模式（`.env*` `.secrets/` `*.pem` `*.key` `id_rsa*` `credentials*` `*.p12` 等，可配）与建链接时追加的排除目录，被删路径记入链接记录，合回时不参与提交。 |
-| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户重写克隆的 git 配置、固定参数提交（排除路径不进提交）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员。 |
+| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户在自己的目录里新建临时仓库、复制克隆里的普通文件后提交（排除路径不进提交，克隆的 .git 不被读取）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员。 |
 | FR-042 | 往来文件删除与保留：管理员可删除单个往来文件或整链接往来文件（本体清除，记录保留名称与删除时间）；对话存档与往来文件默认长期保留，不提供对话存档删除入口。 |
-| FR-043 | 多台电脑同时在线：不限制同一链接的并发客户端；各客户端各自维护游标；回复对所有客户端可见；他机发话以 `peer` 角色出现；代理收到的信封只标「对方」。 |
+| FR-043 | 多台电脑同时在线：不限制同一链接的并发客户端；各客户端各自维护游标；回复对所有客户端可见；他机发话以 `peer` 角色出现；代理收到的信封只标「对方」。「不同电脑」按来源 IP 区分；同一台电脑上的多个 AI 窗口来源 IP 相同，互相看不到对方的发话，该情形不在支持范围内。 |
 | FR-044 | 端口池与防火墙自检：启动与建链接前核对 `preview_ports` 池内全部端口对 `inbound.cidrs` 全部网段已装进防火墙锚点；未装则禁止建链接并提示管理员一次性执行安装（§8.4）；运行中派发被 dwc 以「放行未装入」拒绝时置同样状态。 |
 | FR-045 | 对方可见固定文字集中在 §3.6 一张表，实现只引用该表的编号，不得散落自拟。 |
 | FR-046 | 选座：首次起会话前按设计 §3.3 的选座规则从 `runner.dwc.seats` 选定席位并记入链接，续聊沿用；场景固定席位时跳过选座；额度读不到时取座位列表第一个并告警。 |
@@ -157,6 +157,7 @@ flowchart TD
     messages.jsonl                 全部往来（追加写）
     queue.json                     收件队列（原子写）
     turn.json                      回合状态（原子写）
+    task.md                        会话起始任务书的副本（运行器按 --task-file 读它）
     asks.json                      求助记录（原子写）
     files.jsonl                    文件往来索引（追加写；删除文件追加一条 deleted 记录）；files/<file_id>-<清洗名> 文件本体（只读 0444，删除时清除）
     artifacts.json                 代理登记的产物（原子写）
@@ -217,10 +218,12 @@ export interface LinkRecord {
   preview_port: number;
   workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string };
   agent: { session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number;
-           last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean };
+           last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean;
+           log_path?: string };                  // 运行器会话日志路径，详情页日志抽屉读它的尾部
   client: { first_seen?: IsoTime; last_seen?: IsoTime; ip?: string; host_name?: string; user_agent?: string; ips_seen: string[] };   // ip：第一次业务请求的来源；ips_seen 最近 20 个不同来源
   ip_lock: { locked: boolean; ip?: string; at?: IsoTime };
-  takeover?: { since: IsoTime; from_seq: number };
+  takeover?: { since: IsoTime; from_seq: number; last_admin_at?: IsoTime; idle_reminded_at?: IsoTime };
+  stop_pending?: boolean;                        // 到期或收回时会话没能停下：每分钟重试，停下后清除
   prepare_error?: string;
   version: number;                               // 每次更新 +1
 }
@@ -238,6 +241,7 @@ export interface MessageRecord {
   takeover: boolean;                  // 发生在接管期间
   turn?: number; ask_id?: string;
 }
+export interface UsageState { date: string; turns: number; paused_reason?: UsageLimit }   // usage.json：date 为本地日 YYYY-MM-DD
 export interface FileRecord {
   id: string; name: string; bytes: number; sha256: string; ts: IsoTime;
   direction: 'agent_to_client' | 'client_to_agent';
@@ -249,6 +253,7 @@ export interface QueueItem {
   id: string; ts: IsoTime; kind: QueueKind; text: string; file_ids: string[];
   msg_seq?: number; deliver_reply: boolean;
   status: 'pending' | 'sent' | 'done' | 'folded'; batch_id?: string;
+  dedupe_key?: string;                // 外部事件的去重键：待发期间同键合并
 }
 export interface TurnState {
   phase: 'idle' | 'sending' | 'running';
@@ -329,7 +334,7 @@ export interface AskRecord extends AskRequest {
   "allow_unconfined": false,
   "projects": { "DemoProject": { "path": "/Users/me/projects/DemoProject" } },
   "skills_dir": "/Users/me/projects/skills-repo/skills-repo/skills",
-  "sensitive_patterns": [".env*", ".secrets/", "*.pem", "*.key", "id_rsa*", "credentials*", "*.p12"],
+  "sensitive_patterns": [".env*", ".secrets/", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", "credentials*", "*.p12", "*.pfx", "*.jks", "*.keystore", ".npmrc", ".netrc", ".pypirc", ".git-credentials", ".aws/", ".ssh/", ".docker/config.json"],
   "doc_extensions": ["md", "html", "htm", "txt", "png", "jpg", "jpeg", "gif", "svg", "webp", "pdf"],
   "link_limits": { "daily_turns": 50, "disk_mb": 2048, "file_mb": 50, "exchange_mb": 500 },
   "limits": { "max_active_turns": null, "turn_minutes": 30, "inbox_files": 200, "max_total_days": 90,
@@ -352,7 +357,7 @@ export interface AskRecord extends AskRequest {
 | inbound.cidrs | string[] | 否 | `["192.168.0.0/16","10.20.0.0/24"]` | 是（只影响新建链接；须与已装入的防火墙配置一致） |
 | inbound.anchor_file | path | 否 | `/etc/pf.anchors/com.dwclaude` | 是 |
 | admin.display_name | string | 否 | `管理员` | 是（也可在管理台设置里改，存 settings.json，优先） |
-| admin.password_hash | string | 是 | — | 是 |
+| admin.password_hash | string | 是 | — | 否（登录守卫启动时读入，改口令后重启；重载时保留旧值并在 ignored 里列出） |
 | runner.default | `dwc``claude` | 否 | `dwc` | 是 |
 | runner.dwc.command | string[] | 否 | `["dwc","sub"]` | 是 |
 | runner.dwc.seats | string[] | 是（dwc 运行器启用时） | — | 是 |
@@ -369,6 +374,7 @@ export interface AskRecord extends AskRequest {
 | retention.* | int | 否 | 见示例 | 是 |
 
 - **解析管线**：读文件（路径取环境变量 `PORTAL_CONFIG`，缺省 `./config.json`）→ JSON 解析 → 补默认值 → 路径展开（`~`、相对路径按配置文件目录）→ 校验（回环、端口范围、目录存在、项目路径是 git 仓库）。**配置里不放任何密钥明文**，口令只存哈希。
+- **部署形态**：①管理接口对所有请求校验 `Host`，管理台只能用 `127.0.0.1`、`localhost`、`[::1]` 访问（§3.3）；②不支持在客户端口前放反向代理——自测链接靠连接的来源 IP 判断是否本机，同机反向代理会让所有来源都变成本机，IP 锁与来源限流也会失效；对方的电脑直接连客户端口；③多个客户端以来源 IP 区分，一台电脑上的多个 AI 窗口不被区分（FR-043）。
 - **重载**：进程收到 `SIGHUP` 重新解析；校验失败保留上一份可用配置，写 `events.log` 一行 `config_reload_failed`，管理台顶部显示一条可见错误；标「否」的字段变化需重启，重载时忽略并在事件里说明。
 - **启动 preflight**：数据目录可写；端口可绑定；dwc 运行器启用时 `command` 可执行（`--help` 能运行）、`seats` 非空；守则与全局说明文件就绪（源有变化则原子替换）；**防火墙自检**：读 `inbound.anchor_file`，核对 `preview_ports` 池内每个端口对 `inbound.cidrs` 每个网段的放行条都在；不满足时服务照常启动，但置「端口池未装」状态，禁止建链接，管理台与 `events.log` 给出安装步骤（§8.4）；其余失败则拒绝启动并打印原因。
 
@@ -410,26 +416,34 @@ export interface ScenarioManifest {
 
 ```text
 src/
-  types/      link.ts message.ts ask.ts runner.ts scenario.ts config.ts api.ts events.ts
+  types/      link.ts message.ts ask.ts runner.ts scenario.ts config.ts api.ts engine.ts events.ts
   util/       atomic.ts jsonl.ts mutex.ts ids.ts clock.ts errors.ts safepath.ts
-  store/      links.ts messages.ts queue.ts asks.ts files.ts artifacts.ts turn.ts events.ts requests.ts settings.ts usage.ts
+  store/      index.ts paths.ts links.ts messages.ts queue.ts asks.ts files.ts artifacts.ts turn.ts events.ts requests.ts settings.ts usage.ts
   config/     load.ts validate.ts
   scenario/   registry.ts render.ts options.ts
   workspace/  manager.ts gitclone.ts emptydir.ts ports.ts sensitive.ts mergeback.ts
-  guard/      texts.ts firewall.ts     守则与全局说明文件的生成与校验；防火墙端口池自检
+  guard/      texts.ts firewall.ts     守则与全局说明文件的生成与校验、固定文字表；防火墙端口池自检
   tasks/      compose.ts          任务书与批次文本、信封
-  runner/     types.ts fake.ts dwc.ts dwc-parse.ts seats.ts claude.ts registry.ts     seats.ts：额度解析与选座
+  runner/     fake.ts dwc.ts dwc-parse.ts seats.ts claude.ts registry.ts     seats.ts：额度解析后的选座；fake.ts 是假运行器（由测试与装配传入）
   engine/     turns.ts lifecycle.ts asks.ts takeover.ts external.ts outbound.ts ipguard.ts status.ts usage.ts escalation.ts
-  http/       router.ts client/ agent/ admin/ sse.ts login.ts
-  core/       portal.ts           装配三个门面
-  main.ts cli.ts
+  http/       router.ts static.ts
+    client/   routes.ts entry.ts wait.ts upload.ts chat.ts     监听 A
+    agent/    routes.ts auth.ts adapt.ts                       监听 C
+    admin/    routes.ts body.ts login.ts sse.ts files.ts merge.ts   监听 B
+  core/       portal.ts context.ts vars.ts client.ts agent.ts admin.ts lifecycle.ts     装配与三个门面、生命周期
+  server.ts main.ts cli.ts
+agent-cli/portal.mjs      代理命令
+core-text/                守则、全局说明、通用说明、客户端协议说明、人提示页模板
+web/admin/ web/chat/      管理台与对话页（无构建）
+scenarios/prd/            首个场景
+deploy/                   launchd 模板与部署说明
 ```
 
 ## 3. 接口契约
 
 ### 3.1 客户端接口（监听 A，前缀 `/l/<令牌>`）
 
-所有路由先用令牌解析出链接，其后一切访问都绑定该链接，MUST NOT 接受客户端传入的链接编号或路径。
+所有路由先用令牌解析出链接，其后一切访问都绑定该链接，MUST NOT 接受客户端传入的链接编号或路径。空发话、非法的 `after`、`limit` 参数返回 400。
 
 | 方法与路径 | 作用 | 请求 | 响应 |
 |---|---|---|---|
@@ -459,7 +473,7 @@ src/
 | `PUT /agent/files?name=<名>&note=<说明>` | 发文件给对方 | 请求体即文件内容（流式） | `{"id","bytes","sha256"}` |
 | `POST /agent/artifacts` | 登记产物 | `{"kind":"preview","title","note","port","path"?}` 或 `{"kind":"file","title","note","file_id"}` | `{"id","url"?,"reachable"?}`（`url` 是完整的对方可访问地址） |
 | `POST /agent/events` | 外部事件（FR-035） | `{"title","text","dedupe_key"?}` | 202 `{"queued":true,"merged":bool}`；超频 429；链接非 active 410 |
-| `GET /agent/whoami` | 自检 | — | `{"link_id","preview_port","workspace","ask_wait"}` |
+| `GET /agent/whoami` | 自检 | — | `{"link_id","preview_port","workspace","ask_wait","file_mb"}`（`file_mb`：单个文件上限，给 `send-file` 的本地预检用） |
 
 - `register` 登记 `preview` 时 `port` MUST 等于链接的 `preview_port`，否则 422；可带 `path`（工作区 `repo/` 或 `preview/` 内的相对路径，仅用于展示），越界 422。服务对 `127.0.0.1:<port>` 发一次 `HEAD /` 探测并记 `reachable`，探测失败不拒绝登记，此后每 60 秒复测（只对已登记预览）。返回与展示的完整地址 = `<public_base 的协议与主机>:<port>/<path>`（`public_base` 的端口部分替换为预览端口），代理原样转给对方。
 - `send-file` 上传的文件落 `files/` 存档，同时作为一条 `kind=file` 的消息交付给对方（立即，不等回合结束）。
@@ -477,18 +491,18 @@ src/
 
 ### 3.3 管理接口（监听 B，前缀 `/admin/api`；静态页 `/admin/`）
 
-鉴权：除 `POST /login` 外都要登录 cookie；写方法（POST/PUT/DELETE）校验 `Origin` 与 `Host` 同源，不符 403。登录失败**全局**计数（代理从回环来，按 IP 计数无效）：每次失败后下一次登录响应延迟 `min(2^(n-1), 30)` 秒（n 为近 10 分钟失败数）；近 10 分钟累计 20 次失败即锁定登录 10 分钟（429），并发 `login_flood` 告警；登录成功清零延迟但不清零锁定。
+鉴权：除 `POST /login` 外都要登录 cookie；**所有**请求（含 GET 与静态页）都校验 `Host` 主机名在允许名单内（默认只有 `127.0.0.1`、`localhost`、`[::1]`，挡 DNS 重绑定），不符 403；管理台因此只能用这些地址访问，用机器名或局域网地址访问会被拒。写方法（POST/PUT/DELETE）另校验 `Origin` 与 `Host` 同源，不符 403。请求体不是合法 JSON 对象一律 400。登录失败**全局**计数（代理从回环来，按 IP 计数无效）：每次失败后下一次登录响应延迟 `min(2^(n-1), 30)` 秒（n 为近 10 分钟失败数）；近 10 分钟累计 20 次失败即锁定登录 10 分钟（429），并发 `login_flood` 告警；登录成功清零延迟但不清零锁定。
 
 | 方法与路径 | 作用 |
 |---|---|
-| `POST /login` `POST /logout` `GET /me` | 口令登录；cookie `HttpOnly; SameSite=Strict`；会话在内存，重启需重新登录 |
+| `POST /login` `POST /logout` `GET /me` | 口令登录；cookie `HttpOnly; SameSite=Strict`；会话在内存，重启需重新登录；`GET /me` 返回管理员名、自测与 claude 能力开关、`link_limits`（新建链接界面的默认用量上限） |
 | `GET /scenarios` | 场景列表（`title, summary, card, params`）；`GET /scenarios/<名>/options?param=branch&project=…` 取依赖选项 |
 | `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?}` → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤 |
-| `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,last_activity,expires_in_days,self_test,mode,paused` |
+| `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,last_activity,expires_in_days,self_test,mode,paused,queued`（`queued`：超出并发上限、首条消息在排队） |
 | `GET /links/<id>` | 详情：链接、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性 |
 | `POST /links/<id>/extend` `…/restore` `…/unpause` `…/revoke` `…/retry-prepare` `…/ip-lock` | 延期 7 天（`{days:7}`；有效或已过期时可用；累计上限见设计 §3.4）、撤销收回（仅 `revoked` 且未清理）、恢复暂停（等同系统求助的「恢复并提高上限」）、收回、重试准备、锁定 / 解锁（`{locked:bool}`；无 IP 时 409） |
 | `POST /links/<id>/say` | 插话 `{text}` |
-| `POST /links/<id>/takeover` `…/release` `GET …/release-preview` | 接管（`{cancel_ask?:bool}`）；交还（`{note?}`）；交还前预览将同步的摘要与条数 |
+| `POST /links/<id>/takeover` `…/cancel-takeover` `…/release` `GET …/release-preview` | 接管（`{cancel_ask?:bool}`）；取消接管（仅 `takeover_pending`，回到 auto，其余状态 409）；交还（`{note?}`）；交还前预览将同步的摘要与条数 |
 | `GET /links/<id>/files/<fid>` `GET …/files.zip` `DELETE …/files/<fid>` `DELETE …/files` | 下载、全部下载（压缩包流式生成）、删除单个往来文件、删除整链接往来文件 |
 | `POST /links/<id>/files/<fid>/open` `…/reveal` | 用本机默认软件打开（仅图片、PDF、纯文本、Markdown，其余 403）/ 在访达中显示；只认文件编号（§4.9） |
 | `GET /links/<id>/log?tail=n` `GET …/requests` | 会话日志尾部（读 dwc 日志路径）、入口请求头记录 |
@@ -512,7 +526,7 @@ export interface RunnerStartSpec {
   seat: string; model?: string; effort?: string;   // seat 必填：dwc 没有默认席位
   unconfined?: boolean;                         // 仅自测链接且配置允许
 }
-export interface RunnerRef { kind: RunnerKind; name: string; log_path?: string }
+export interface RunnerRef { kind: RunnerKind; name: string; log_path?: string; inbox_dir?: string }   // inbox_dir：超长消息落盘处
 export interface TurnSnapshot {
   state: 'running' | 'idle' | 'failed' | 'gone';
   round: number;                                // 会话已完成的回合数，单调不减
@@ -580,7 +594,8 @@ export type PortalEvent =
   | { type: 'notify_test' };
 export type AlertCode = 'runner_failed' | 'turn_timeout' | 'prepare_failed' | 'ip_mismatch' | 'new_ip' | 'expiring' | 'expired'
                       | 'outbound_blocked' | 'config_reload_failed' | 'send_unverified' | 'usage_paused' | 'ask_unanswered'
-                      | 'takeover_idle' | 'login_flood' | 'port_pool_missing' | 'no_seat' | 'event_flood' | 'preview_unreachable';
+                      | 'takeover_idle' | 'login_flood' | 'port_pool_missing' | 'no_seat' | 'event_flood' | 'preview_unreachable'
+                      | 'quota_unreadable' | 'cleanup_failed' | 'stop_failed';
 ```
 
 - 存储层接口（`src/store/*`）每个模块导出一个以 `link_id` 为参数的对象，签名在对应实现里定；跨模块只通过 §2.3 的类型。**同一链接的所有写操作 MUST 经 `withLink(id, fn)` 互斥**。
@@ -590,7 +605,7 @@ export type AlertCode = 'runner_failed' | 'turn_timeout' | 'prepare_failed' | 'i
 
 | 动作 | 命令（`<前缀>` = 配置 `runner.dwc.command`，宿主 `dwc sub`、座位内 `dwc-sub`） | 说明 |
 |---|---|---|
-| start | `<前缀> run --task-file <task_file> --seat <位> --model <模型> [--effort <档>] --cwd <repo> --confine-rw <workspace_root> --confine-ro <skills_dir> --confine-ro <场景 tools> --confine-ro <agent-cli 目录> --append-system-prompt-file <guard_file> --global-instructions <global_file> --allow-inbound <端口>@<CIDR>（每个网段一条）` | 以参数数组调用，不经 shell。从输出取一行 JSON：`name`、`log`；dwclaude 合入后另核验 `confined===true` 且 `guarded===true`，不为真立即 `stop` 并抛 `RunnerRefused('output_unverified')`。`--seat` 必填，来自选座（设计 §3.3） |
+| start | `<前缀> run --task-file <task_file> --seat <位> [--model <模型>] [--effort <档>] --cwd <repo> --confine-rw <workspace_root> --confine-ro <skills_dir> --confine-ro <场景 tools> --confine-ro <agent-cli 目录> --append-system-prompt-file <guard_file> --global-instructions <global_file> --allow-inbound <端口>@<CIDR>（每个网段一条）` | 以参数数组调用，不经 shell。从输出取一行 JSON：`name`、`log`；dwclaude 合入后另核验 `confined===true` 且 `guarded===true`，不为真立即 `stop` 并抛 `RunnerRefused('output_unverified')`。`--seat` 必填，来自选座（设计 §3.3） |
 | send | `<前缀> send <name> "<文本>"` | 在跑直送、已结束自动续聊（沿用原限定）；文本 > 128 KB 时写入工作区收件目录文件并改发「详见 <路径>」；核心保证只在空闲时调用 |
 | poll | `<前缀> result <name>` | 解析固定字段 JSON：`status`（在跑时只有 `ok` `status` `name` `detail`）、`round`、`result`（最后一轮全文）、`log`；夹具取自真实输出（D2） |
 | stop | `<前缀> stop <name>` | 到期、收回、管理员停止；失败重试并告警 |
@@ -619,6 +634,7 @@ export type AlertCode = 'runner_failed' | 'turn_timeout' | 'prepare_failed' | 'i
 | T11 | 自测链接来源不是本机（403） | 这个链接不可用 |
 
 - 起会话失败（T12）与脱敏命中（T07）使用不同文字，对方可据此区分「在重试」与「在整理回复」。
+- 回复超过 64 KB 时，正文取开头 2000 字，其后接 T13 说明：`（回复较长，这里只显示开头；完整内容共 {总字数} 字，见附件 {文件名}）`，完整内容存为发给对方的 `reply-<回合>.md`；T13 由 `renderT13` 渲染，在 `src/guard/texts.ts`，同样受固定文字扫描约束。
 - 客户端说明（链接入口文档）只引用这些编号对应的语义，不另写文案。
 
 
@@ -788,9 +804,10 @@ prepare(link):
   mkdir root, root/inbox, root/preview
   git clone --local --no-hardlinks --single-branch -b <branch> <project.path> root/repo
   git -C root/repo remote remove origin
-  link.workspace.base_commit = git -C root/repo rev-parse HEAD
+  link.workspace.base_commit = git -C root/repo rev-parse HEAD      # 源仓库里的基线提交，合回时的父提交
   removed = sensitive.purge(root/repo, config.sensitive_patterns + link.exclude_paths)   # 删除匹配的文件与目录，返回被删的相对路径列表
   link.removed_paths = removed
+  makeOrphanBaseline(root/repo)                                     # 删掉整个 .git，对清除后的工作树 init 并提交一次：代理工作区没有源仓库历史
   write root/.portal/agent.json {api, link_id, key, preview_port}   # 0600
   port = ports.allocate(link_id)                                    # 端口池内最小空闲，写 ports.json
 on any failure: rm -rf root; ports.release(link_id); status=prepare_failed; prepare_error=原因码
@@ -799,32 +816,34 @@ on any failure: rm -rf root; ports.release(link_id); status=prepare_failed; prep
 - 克隆里 **不建工作分支、不设提交身份**：代理不使用 git；提交由合回时的门户代做。
 - 校验（建链接时先于落盘）：`project` 在配置白名单内；`branch` 在源仓库 `refs/heads` 内；源仓库路径是 git 仓库；端口池已装进防火墙（FR-044）。分支不存在属建链接校验错误，不进准备阶段。
 - `empty-dir` 类型只建 `root/`、`inbox/`、`preview/`、`.portal/`，无 `repo/`；`--cwd` 取 `root`。
-- **敏感文件清除**（`sensitive.purge`）：按 glob 匹配工作树内所有层级的文件与目录名（`.secrets/` 这类以 `/` 结尾的模式匹配目录），不跟随符号链接，直接删除；仅清工作树，git 历史对象里的旧内容仍在（已接受的残余，取舍记录 §C）。
+- **敏感文件清除**（`sensitive.purge`）：按 glob 匹配工作树内所有层级的文件与目录名（`.secrets/` 这类以 `/` 结尾的模式匹配目录），不跟随符号链接，直接删除；清除后以孤儿基线提交替换整个 `.git`，源仓库历史与清除前的敏感内容都不进代理工作区；`base_commit` 记的是源仓库里的基线提交，不是孤儿提交。
 - **合回源仓库**：
 
 ```text
+buildCandidate(link):                                             # 预览与合回共用
+  require workspace.repo exists and status in (expired, revoked) and not stop_pending    # 会话已停；进行中的链接先收回，否则 422 提示
+  tmp = data/merge-tmp/<link_id>-<随机>（0700；进程启动时清空整个 merge-tmp）   # 门户自己的目录；不在代理克隆里跑任何 git、不读写它的 .git
+  git init tmp; git fetch <source> <base_commit>; git checkout --detach <base_commit>
+  删掉 tmp 里「不隐藏」的已跟踪文件                                # 隐藏 = 匹配敏感模式 / removed_paths / 追加排除目录；它们保持基线内容
+  把克隆工作树里「不隐藏」的普通文件复制进 tmp                     # 不进任何层级的 .git；符号链接只复制目标文字、不跟随；
+                                                                   # 管道、套接字等特殊文件跳过并列入 skipped；读取用 O_NOFOLLOW 并核对 dev/ino，
+                                                                   # 读目录前与读文件前后核对真实路径仍在工作区内；总字节超过 link_limits.disk_mb 则 422
+  git add -A in tmp
+  changes = git diff --cached --raw --no-renames <base_commit>    # 清单与 digest 的唯一来源
+  digest = sha256(sorted(status:mode:blob_id:path))
 mergePreview(link):
-  require workspace.repo exists and status in (active, expired, revoked) and not cleaned
-  scrub(clone)                                                    # 见下
-  files = safe status --porcelain=v1 -z --untracked-files=all , 去掉 removed_paths 与匹配敏感模式的条目
-  each file: {path, status, is_doc: ext in doc_extensions}
-  digest = sha256(sorted(files.path + ':' + sha256(content or 'deleted')))
-  return {files, commits_hint, target_branch, digest, merge_hint}
+  c = buildCandidate(link); return {files(is_doc: ext in doc_extensions；符号链接条目 is_doc=false 并带 link_to=目标文字，确认层标「链接」), commits_hint, target_branch, digest, merge_hint, skipped}; rm tmp
 mergeBack(link, digest):
-  p = mergePreview(link); if p.digest != digest: 409                # 清单变过要求重看
-  scrub(clone)
-  safe = [git, '-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null','-c','protocol.file.allow=always','-c','commit.gpgsign=false']
-  env  = {GIT_CONFIG_NOSYSTEM:1, GIT_CONFIG_GLOBAL:/dev/null, GIT_TERMINAL_PROMPT:0}
-  in clone: safe switch -c portal/<link_id>
-            safe add -A -- . ':(exclude)<每个 removed_path>' ...
-            safe -c user.name=portal -c user.email=portal@localhost commit -m 'portal: <label> <link_id>'   # 无改动则报「没有可合回的改动」
+  c = buildCandidate(link); if c.digest != digest: 409            # 清单变过要求重看
+  if no changes: 报「没有可合回的改动」
+  in tmp: commit -m 'portal: <label> <link_id>'                   # 唯一的提交，父提交是 base_commit
   target = 'portal/<link_id>'; while source has refs/heads/<target>: target = target + '-' + k
-  in SOURCE repo: safe fetch --no-tags root/repo portal/<link_id>:refs/heads/<target>        # 不加 --force
-  return target
-scrub(clone):  重写 clone/.git/config 为固定内容（仅 core.repositoryformatversion=0、filemode、bare=false），清空 .git/hooks、删除 .git/info/attributes
+  in SOURCE repo: git fetch --no-tags tmp HEAD:refs/heads/<target>   # 不加 +；fetch.fsckObjects=true
+  rm tmp; return target
+  失败：非校验类错误对管理员只回「合回失败：…」概括文字，原始报错写入该链接 events.jsonl（kind=merge_failed）
 ```
 
-  该操作不改源仓库任何已有分支、HEAD 与工作树；git 在克隆上的调用固定参数并先 `scrub`（克隆里的 `.git/config`、钩子、属性过滤器、fsmonitor 都是代理可写的不可信输入，固定内容的配置里没有可被 `.gitattributes` 引用的过滤器定义）；输出只取分支名、提交数与文件清单。
+  该操作不改源仓库任何已有分支、HEAD 与工作树；所有 git 调用带固定参数（关 fsmonitor 与钩子、不读全局属性与忽略文件、收对象做 fsck）且只在门户自建目录里运行。确认层展示的清单就是实际提交的内容，代理在克隆里自己提交、暂存、改 `.git` 都不影响结果。
 - **清理**：到期或收回后 `cleanup_at = ended_at + workspace_days`，到点 `rm -rf workspaces/<link_id>`、释放端口、状态 `cleaned`；清理前不检查是否合回（管理员在保留期内自行决定，管理台在到期前 24 小时与保留期末发 `expiring` 告警）。释放端口前确认会话已 stop（dwc 已收割预览端口服务）。
 
 ### 4.8 出站脱敏（`engine/outbound.ts`）
@@ -911,7 +930,7 @@ pause(link, reason):
 | 预览不可达 | 复测失败显示「预览当前不可达」并告警 `preview_unreachable`（同一链接每小时一次） | 存活 | 在对话里让代理重起预览；检查端口放行 |
 | 用量超限 | 链接暂停、系统求助、对方 T09 | 暂停状态与系统求助存活 | 答复系统求助或详情页「恢复」 |
 | 求助或接管无人理会 | 30 分钟二次提醒（求助另向对方发 T06） | 定时器重启后按存档时间重算 | 管理员答复、接管或交还 |
-| 合回时克隆里的 git 配置被篡改 | 先 `scrub` 重写配置再执行；改动清单变化则 409 要求重看 | — | 管理员重看清单 |
+| 合回时克隆里的 .git 被篡改 | 不读克隆的 .git，只复制普通文件到门户自建仓库；改动清单变化则 409 要求重看 | — | 管理员重看清单 |
 | 运行器输出无法解析 | 视为 `failed` 并告警，附原始输出前 2 KB 进事件 | 存活 | 固化新样本、修解析器 |
 | 配置重载非法 | 保留上一份可用配置，事件与管理台报错 | 存活 | 修配置后再次重载 |
 | 清理失败 | 重试并告警，状态仍 expired/revoked；预览端口服务未确认收割时不释放端口 | 存活 | 手动处理目录与进程 |
@@ -972,7 +991,7 @@ Invariant 8: 对方不能冒充管理员或系统
 
 | 被改变的既有行为 | 谁在依赖它 | 用户决定 | 到期日 | 到期动作 | 确认时间 | 拍板人 |
 |---|---|---|---|---|---|---|
-| **兼容结论：本仓库不改变任何既有可观察行为。** 本仓库尚无实现代码；remote-testing、skills-repo 均不修改；dwclaude 只作为上游依赖其已实现、未合入的新参数（只读使用 spec，本仓库不修改 dwclaude）。dwclaude 自身登记的两项兼容取舍（托管实例追加说明并存判定、带入站放行条目的状态推导与 stop 收割）由其拍板人负责，不属本仓库 | — | 无兼容取舍 | — | — | 2026-11-28 | me |
+| **兼容结论：本仓库不改变任何既有可观察行为。** 本仓库不修改 remote-testing、skills-repo；dwclaude 只作为上游依赖其已实现、未合入的新参数（只读使用 spec，本仓库不修改 dwclaude）。dwclaude 自身登记的两项兼容取舍（托管实例追加说明并存判定、带入站放行条目的状态推导与 stop 收割）由其拍板人负责，不属本仓库 | — | 无兼容取舍 | — | — | 2026-11-28 | me |
 
 ### 8.2 替换清单
 
@@ -991,12 +1010,11 @@ Invariant 8: 对方不能冒充管理员或系统
 
 ### 8.4 管理员一次性安装（防火墙端口池）
 
-预览端口对局域网开放靠 dwc 的 pf 防火墙锚点；放行集合在安装期确定，派发期只校验、不索取管理员权限。部署门户前，管理员在宿主做一次：
+预览端口对局域网开放靠 dwc 的 pf 防火墙锚点；放行集合在安装期确定，派发期只校验、不索取管理员权限。步骤（声明 `allow_inbound`、`dwc install --system`、`dwc grant`、自检命令）只在 `deploy/README.md` 的「防火墙端口池」一节展开，本节只定判据：
 
-1. 在 dwc 的 `config.toml` 的 `[sub] allow_inbound` 声明整个端口池与全部网段：`preview_ports` 池内每个端口 × `inbound.cidrs` 每个网段（形态 `<端口>@<CIDR>`，例如 `7310@192.168.0.0/16`、`7310@10.20.0.0/24`；范围简写以 dwclaude 实现为准，联调时确认）。
-2. 执行 `dwc install --system`（需管理员权限），把放行条写进 `com.dwclaude` 锚点。
-3. 门户启动自检（FR-044）通过后才允许建链接；自检失败时管理台与 `events.log` 显示上面三步。
-4. 端口池或网段变更须重复 1–2，并同步改门户配置的 `preview_ports` 与 `inbound.cidrs`。
+- 放行条必须覆盖 `preview_ports` 池内每个端口与 `inbound.cidrs` 每个网段（形态 `<端口>@<CIDR>`；范围简写以 dwclaude 实现为准，联调时确认）。
+- 门户启动自检（FR-044）通过后才允许建链接；自检失败时管理台与 `events.log` 显示安装步骤。
+- 端口池或网段变更须重新安装，并同步改门户配置的 `preview_ports` 与 `inbound.cidrs`。
 
 同一座位用户下任何会话在这些端口上的监听都对放行网段可见，所以一个端口只给一条链接用（门户保证）。此外管理员对 `workspaces/` 做一次 `dwc grant`（D6）。
 
@@ -1169,7 +1187,7 @@ PowerShell 里把 %COMPUTERNAME% 换成 $env:COMPUTERNAME，其余不变。
 - `scenario.json`：`title: PRD 与原型对话`、`summary: 产品经理和代理对话，写出 PRD 与可点击原型`、卡片文案取自原型（说明、产物：PRD 文档、可点击原型、批注与处理记录；注意事项：求助收件箱、对方只能通过链接里的指引对话、有效期内可隔天续用）、参数 `project`（项目，选项取自配置）与 `branch`（分支，依赖 project）、工作区 `git-clone`、`runner.model: sonnet`、`access.ro: ["{scenario_dir}/tools"]`、`merge_hint`：「代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认」。
 - `instruction.md`：代理的工作——在 `{repo}` 用技能 `/dw-prd` 澄清需求、成稿、出 HTML 原型；技能的绝对路径取自 `{skills_dir}`（读 `SKILL.md` 按路径执行，不依赖座位的技能挂载）；**覆盖技能里与本场景冲突的两句**：预览不用 `preview.mjs serve`（它只听回环），改用 `node {scenario_dir}/tools/serve.mjs --root {preview_dir} --port {preview_port} --allow-cidr {allow_cidrs}` 后台起，起好后 `register` 登记；评审门期间**不停预览**（对方需要持续看到当前版本）。PRD 在落盘确认门之前只放预览副本目录 `{preview_dir}`，不写进 `docs/`；定稿后写入 `docs/spec/`。每个回合开始先确认预览可访问，不可访问则重起；先用技能检查有无未回复的批注并处理；PRD 定稿后 `send-file` 发给对方；**不使用 git，不提交**；联网调研与否（允许读公开资料，不上传项目内容）；边界一节逐条重述守则的项目相关含义；是否建议管理员合回在回复里告诉对方「成果会由管理员确认后合入」，不承诺时间。
 - `client.md`：「用户是产品经理，说业务话；原型链接给用户请他在浏览器里打开并直接在页面上写批注」。
-- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用 `.portal/agent.json` 里的接口地址与密钥调用 `POST /agent/events`（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，仅写「原型 <文件> 有新的页面写回」）；⑤随会话后台运行，收到终止信号时干净退出。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
+- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用 `.portal/agent.json` 里的接口地址与密钥调用 `POST /agent/events`（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤随会话后台运行，收到终止信号时干净退出。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
 
 ## 附录 E：全局说明（`core-text/global-instructions.md` 的源）
 

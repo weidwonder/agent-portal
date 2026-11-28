@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { FakeClock } from '../helpers/fakeClock.js'
 import { makeTmp } from '../helpers/tmpData.js'
 import { runnerContract, sampleSpec } from '../helpers/runnerContract.js'
+import { createDwcRunner } from '../../src/runner/dwc.js'
+import { DwcStub } from '../helpers/dwcStub.js'
 
 // 同一组契约；S5 的 dwc 运行器用命令行替身接入同一函数。
 runnerContract('FakeRunner', () => {
@@ -17,6 +19,13 @@ runnerContract('FakeRunner', () => {
     scriptReply: (text) => { runner.reply(text, { afterMs: 5000 }) },
     finishTurn: async () => { await clock.advance(5000); await runner.settled() },
   }
+})
+
+// dwc 运行器经命令行替身接入同一组契约。
+runnerContract('DwcRunner', () => {
+  const stub = new DwcStub()
+  const runner = createDwcRunner({ command: ['dwc', 'sub'], quota_command: ['dwc', 'quota'], seats: ['seatA'] }, stub.exec)
+  return { runner, scriptReply: (text) => stub.scriptReply(text), finishTurn: async () => { stub.finishTurn() } }
 })
 
 test('FakeRunner：未到 afterMs 之前回合仍在跑，到点才结束', async () => {

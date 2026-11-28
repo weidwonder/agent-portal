@@ -108,9 +108,15 @@ test('events：单链接事件与全局 events.log', async () => {
   try {
     await st.events.append('lk_00000001', { kind: 'state', text: 'a' })
     assert.equal((await st.events.read('lk_00000001'))[0].text, 'a')
-    await st.events.log('help_new lk_00000001')
-    const line = (await readFile(join(tmp.dir, 'events.log'), 'utf8')).trim()
-    assert.match(line, /help_new lk_00000001$/)
+    await st.events.log({ type: 'help', link_id: 'lk_00000001', label: '产品经理甲', text: '数据库连不上' })
+    await st.events.log({ type: 'config_reload_failed', text: '第一行\n第二行 | 含竖线' })
+    const lines = (await readFile(join(tmp.dir, 'events.log'), 'utf8')).trim().split('\n')
+    assert.equal(lines.length, 2, '每个事件单行')
+    const f1 = lines[0].split(' | ')
+    assert.equal(f1.length, 5); assert.match(f1[0], /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/)
+    assert.deepEqual(f1.slice(1), ['help', 'lk_00000001', '产品经理甲', '数据库连不上'])
+    const f2 = lines[1].split(' | ')
+    assert.deepEqual(f2.slice(1), ['config_reload_failed', '-', '-', '第一行 第二行 ｜ 含竖线'], '无链接写 -，换行折空格，竖线换全角')
   } finally { await tmp.cleanup() }
 })
 

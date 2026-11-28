@@ -134,6 +134,20 @@ test('合法重载换新配置；非法重载保留上一份并给出错误（AC
   } finally { await s.tmp.cleanup() }
 })
 
+test('管理员口令哈希需重启生效：重载保留旧值并列出', async () => {
+  const s = await setup()
+  try {
+    const first = loadConfig(s.path)
+    assert.ok('config' in first)
+    const admin = { ...(s.base.admin as object), password_hash: 'scrypt$16384$8$1$bmV3$bmV3' }
+    await writeFile(s.path, JSON.stringify({ ...s.base, admin, link_limits: { daily_turns: 9 } }))
+    const r = reloadConfig(s.path, first.config)
+    assert.equal(r.config.admin.password_hash, first.config.admin.password_hash)
+    assert.equal(r.config.link_limits.daily_turns, 9, '其余字段照常重载')
+    assert.deepEqual(r.ignored, ['admin.password_hash'])
+  } finally { await s.tmp.cleanup() }
+})
+
 test('重载时需重启的字段变化被忽略并列出', async () => {
   const s = await setup()
   try {
