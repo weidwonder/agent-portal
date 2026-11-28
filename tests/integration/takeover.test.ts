@@ -25,6 +25,25 @@ test('AC-020 接管：回合空闲立即 manual；回合在跑进入 takeover_pe
   } finally { await e.tmp.cleanup() }
 })
 
+test('AC-015 取消接管：takeover_pending 回到 auto 并调度；manual 与 auto 时拒绝', async () => {
+  const e = await makeEnv()
+  try {
+    const t = createTakeoverEngine(e.deps, createAskEngine(e.deps))
+    await assert.rejects(t.cancelTakeover(e.link.id), (x: unknown) => x instanceof EngineError && x.status === 409, 'auto 时没有可取消的')
+    await e.stores.turn.save(e.link.id, { phase: 'running', item_ids: [], deliver_reply: true, round_before: 0, resend_done: false, delivered_round: 0 })
+    await t.takeover(e.link.id, { cancelAsk: false })
+    assert.equal((await e.stores.links.get(e.link.id))?.mode, 'takeover_pending')
+    await t.cancelTakeover(e.link.id)
+    const l = await e.stores.links.get(e.link.id)
+    assert.equal(l?.mode, 'auto'); assert.equal(l?.takeover, undefined)
+    assert.deepEqual(e.ticks, [e.link.id], '取消后立即调度')
+    await e.stores.turn.save(e.link.id, { phase: 'idle', item_ids: [], deliver_reply: true, round_before: 0, resend_done: false, delivered_round: 0 })
+    await t.takeover(e.link.id, { cancelAsk: false })
+    assert.equal((await e.stores.links.get(e.link.id))?.mode, 'manual')
+    await assert.rejects(t.cancelTakeover(e.link.id), (x: unknown) => x instanceof EngineError && x.status === 409, 'manual 要用交还')
+  } finally { await e.tmp.cleanup() }
+})
+
 test('AC-020 阻塞在求助时：不带 cancelAsk 返回 409；带上则取消求助后接管', async () => {
   const e = await makeEnv()
   try {

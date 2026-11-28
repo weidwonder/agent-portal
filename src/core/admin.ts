@@ -75,6 +75,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       ...(times.length ? { last_activity: times.sort().at(-1)! } : {}),
       expires_in_days: Math.max(0, Math.ceil((Date.parse(l.expires_at) - nowMs()) / DAY)),
       self_test: l.self_test, mode: l.mode, ...(l.paused ? { paused: l.paused } : {}),
+      queued: core.turns.isQueued(l.id),
     }
   }
 
@@ -155,12 +156,13 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
         retry_prepare: l.status === 'prepare_failed' || (l.status === 'active' && l.agent.runner_failed),
         unpause: !!l.paused,
         takeover: l.status === 'active' && l.mode === 'auto',
+        cancel_takeover: l.status === 'active' && l.mode === 'takeover_pending',
         release: l.status === 'active' && l.mode === 'manual',
         ip_lock: !!l.client.ip || l.ip_lock.locked,
         merge_back: !!l.workspace?.repo && live,
       }
       const detail: LinkDetail = {
-        link: forAdmin(l), messages, display_status: r.display_status, artifacts, files, asks, actions,
+        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, artifacts, files, asks, actions,
         session: {
           ...(l.agent.session_name ? { name: l.agent.session_name } : {}), ...(l.agent.started_at ? { started_at: l.agent.started_at } : {}),
           turns: l.agent.turns, resumes: l.agent.resumes, running_ms: l.agent.running_ms, runner_failed: l.agent.runner_failed,
@@ -219,6 +221,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     },
 
     takeover: (id, opts) => core.takeover.takeover(id, opts),
+    cancelTakeover: (id) => core.takeover.cancelTakeover(id),
     releasePreview: (id) => core.takeover.releasePreview(id),
     release: (id, note) => core.takeover.release(id, note),
 

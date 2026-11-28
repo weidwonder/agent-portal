@@ -84,7 +84,7 @@ export class FElement extends FNode {
   /** 派发事件；click 对已禁用的按钮无效，与浏览器一致。 */
   dispatch(type: string, extra: Record<string, unknown> = {}): void {
     if (type === 'click' && this.disabled) return
-    const ev = { type, target: this, preventDefault() {}, ...extra }
+    const ev = { type, target: this, preventDefault() {}, stopPropagation() {}, ...extra }
     for (const fn of this.listeners.get(type) ?? []) fn(ev)
   }
   click(): void { this.dispatch('click') }

@@ -65,11 +65,13 @@ export interface LinkRow {
   last_activity?: IsoTime
   expires_in_days: number
   self_test: boolean; mode: Mode; paused?: LinkRecord['paused']
+  /** 超出并发上限、首条消息在排队等名额。 */
+  queued: boolean
 }
 /** 详情页可用的操作开关。 */
 export interface LinkActions {
   extend: boolean; restore: boolean; revoke: boolean; retry_prepare: boolean; unpause: boolean
-  takeover: boolean; release: boolean; ip_lock: boolean; merge_back: boolean
+  takeover: boolean; cancel_takeover: boolean; release: boolean; ip_lock: boolean; merge_back: boolean
 }
 export interface LinkDetail {
   link: LinkRecord
@@ -80,6 +82,7 @@ export interface LinkDetail {
   asks: AskRecord[]
   actions: LinkActions
   display_status: DisplayStatus
+  queued: boolean
 }
 export interface ReleasePreview { summary: string; count: number }
 /** 求助列表项：求助记录加所属链接的识别信息；系统求助标 origin。 */
@@ -102,6 +105,7 @@ export interface AdminFacade {
   setIpLock(id: LinkId, locked: boolean): Promise<void>
   adminSay(id: LinkId, text: string): Promise<void>
   takeover(id: LinkId, opts: { cancelAsk: boolean }): Promise<void>
+  cancelTakeover(id: LinkId): Promise<void>
   releasePreview(id: LinkId): Promise<ReleasePreview>
   release(id: LinkId, note?: string): Promise<void>
   asks(status: 'pending' | 'history'): Promise<AskView[]>

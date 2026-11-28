@@ -71,7 +71,7 @@ test('链接操作：延期默认 7 天、插话校验、锁定无 IP 409、接�
     assert.equal((await e.req('POST', p + '/ip-lock', { cookie: c, body: J({ locked: true }) })).status, 200)
     assert.equal(e.world.links[0].ip_lock.locked, true)
     assert.equal((await e.req('POST', p + '/ip-lock', { cookie: c, body: J({}) })).status, 422)
-    for (const a of ['takeover', 'release', 'restore', 'retry-prepare']) assert.equal((await e.req('POST', p + '/' + a, { cookie: c })).status, 200, a)
+    for (const a of ['takeover', 'cancel-takeover', 'release', 'restore', 'retry-prepare']) assert.equal((await e.req('POST', p + '/' + a, { cookie: c })).status, 200, a)
     assert.deepEqual(await e.req('GET', p + '/release-preview', { cookie: c }).then((r) => r.json()), { summary: '', count: 0 })
   } finally { await e.close() }
 })

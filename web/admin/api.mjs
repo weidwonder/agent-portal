@@ -57,6 +57,7 @@ export function createApi({ fetchImpl = (...a) => globalThis.fetch(...a), base =
     setIpLock: (id, locked) => req('POST', link(id) + '/ip-lock', { locked }),
     say: (id, text) => req('POST', link(id) + '/say', { text }),
     takeover: (id, cancelAsk = false) => req('POST', link(id) + '/takeover', { cancel_ask: cancelAsk }),
+    cancelTakeover: (id) => req('POST', link(id) + '/cancel-takeover'),
     releasePreview: (id) => req('GET', link(id) + '/release-preview'),
     release: (id, note) => req('POST', link(id) + '/release', note ? { note } : {}),
     deleteFile: (id, fid) => req('DELETE', link(id) + '/files/' + enc(fid)),

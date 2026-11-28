@@ -197,8 +197,13 @@ test('AC-037 并发上限：超出的首条消息排队收 T08，名额空出后
     await say(e, b, '乙后说')
     await drive(e, async () => (await replies(e, b)).includes(T.T08), { what: '乙收到排队语' })
     assert.equal(e.fake.received.length, 1)
+    const rows = (await e.api('GET', '/links')).json as { id: string; queued: boolean }[]
+    assert.equal(rows.find((r) => r.id === b.id)!.queued, true, '管理台一览标出排队中')
+    assert.equal(rows.find((r) => r.id === a.id)!.queued, false)
+    assert.equal((await e.api('GET', '/links/' + b.id)).json.queued, true)
     await drive(e, async () => (await replies(e, b)).includes('乙的回复'), { stepMs: 5_000, what: '名额空出' })
     assert.equal((await replies(e, a)).includes('甲的回复'), true)
+    assert.equal(((await e.api('GET', '/links')).json as { queued: boolean }[]).every((r) => !r.queued), true, '名额空出后不再排队')
   } finally { await e.close() }
 })
 

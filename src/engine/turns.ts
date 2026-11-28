@@ -49,7 +49,7 @@ const GATE = '__turn-gate__'
 
 type StepResult = 'again' | 'stop'
 
-export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; dispose(): void; whenIdle(): Promise<void> } {
+export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; isQueued(id: LinkId): boolean; dispose(): void; whenIdle(): Promise<void> } {
   const { stores } = d
   const now = (): Date => d.clock.now()
   const iso = (): string => now().toISOString()
@@ -335,6 +335,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       await tick(id)
     },
     queuedCount: () => queued.size,
+    isQueued: (id) => queued.has(id),
     dispose() { disposed = true; for (const c of timers.values()) c(); timers.clear() },
     async whenIdle() { while (background.size > 0) await Promise.all([...background]) },
   }

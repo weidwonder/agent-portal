@@ -165,6 +165,7 @@ export function buildAdminRoutes(f: AdminFacade, auth: LoginGuard, deps: AdminDe
       const cancel = (await readJson(req)).cancel_ask
       await f.takeover(req.params.id, { cancelAsk: cancel === true }); return json(200, { ok: true })
     }),
+    r('POST', '/links/:id/cancel-takeover', async (req) => { await f.cancelTakeover(req.params.id); return json(200, { ok: true }) }),
     r('GET', '/links/:id/release-preview', async (req) => json(200, await f.releasePreview(req.params.id))),
     r('POST', '/links/:id/release', async (req) => {
       const note = (await readJson(req)).note
