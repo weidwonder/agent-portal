@@ -107,6 +107,14 @@ export async function openNewLink(app, onCreated) {
   drawList(); drawCard()
 
   const create = btn('创建链接', { cls: 'ap-primary', act: 'create-link', onclick: submit })
+  let submitting = false
+  /** 同一个弹层里的所有提交共用一个编号：失败重试、网络抖动后重发都不会在服务端建出第二条。 */
+  const requestId = globalThis.crypto?.randomUUID?.() ?? 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)
+  const setBusy = (on) => {
+    submitting = on
+    create.disabled = on
+    replace(create, on ? [icon('loader'), '创建中…'] : '创建链接')
+  }
   append(m.foot, [btn('取消', { onclick: m.close }), create])
 
   function errors(list) {
@@ -115,12 +123,13 @@ export async function openNewLink(app, onCreated) {
   }
 
   async function submit() {
+    if (submitting) return
     errBox.hidden = true
     const label = who.value.trim()
     if (!selected) return errors(['请先选一个场景'])
     if (!label) return errors(['请填写「给谁」'])
     const req = {
-      scenario: selected.name, params: { ...values }, label, ttl_days: Number(ttl.value), runner,
+      scenario: selected.name, params: { ...values }, label, ttl_days: Number(ttl.value), runner, request_id: requestId,
       exclude_paths: excl.value.split('\n').map((s) => s.trim()).filter(Boolean),
     }
     const limits = {}
@@ -132,7 +141,7 @@ export async function openNewLink(app, onCreated) {
     }
     if (Object.keys(limits).length) req.limits = limits
     if (selfTest.checked) req.self_test = true
-    create.disabled = true
+    setBusy(true)
     try {
       const res = await app.api.createLink(req)
       onCreated?.()
@@ -141,7 +150,7 @@ export async function openNewLink(app, onCreated) {
       if (e instanceof ApiError && Array.isArray(e.body && e.body.errors)) errors(e.body.errors)
       else if (e instanceof ApiError && e.status === 409) errors([e.message].concat(Array.isArray(e.body && e.body.steps) ? e.body.steps : []))
       else errors([e.message])
-    } finally { create.disabled = false }
+    } finally { setBusy(false) }
   }
 
   function showDone(res) {

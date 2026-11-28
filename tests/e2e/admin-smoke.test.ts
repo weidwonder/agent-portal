@@ -23,7 +23,7 @@ const flush = async () => { for (let i = 0; i < 6; i++) await sleep(5) }
 interface Call { method: string; path: string; body?: any }
 interface World {
   authed: boolean; me: Record<string, unknown>; rows: LinkRow[]; detail: LinkDetail; pending: AskView[]; history: AskView[]
-  scenarios: ScenarioCard[]; calls: Call[]; es: FakeES | null; createError?: { status: number; body: unknown }; mergeConflictOnce: boolean
+  scenarios: ScenarioCard[]; calls: Call[]; es: FakeES | null; createError?: { status: number; body: unknown }; createGate?: Promise<void>; mergeConflictOnce: boolean
 }
 class FakeES {
   static last: FakeES | null = null
@@ -89,6 +89,7 @@ function backend(w: World) {
     if (path === '/me') return json(200, w.me)
     if (path === '/logout') { w.authed = false; return json(200, {}) }
     if (path === '/links' && init.method === 'GET') return json(200, w.rows)
+    if (path === '/links' && init.method === 'POST' && w.createGate) await w.createGate
     if (path === '/links' && init.method === 'POST') return w.createError ? json(w.createError.status, w.createError.body) : json(200, { link: sampleLink(), url: 'http://192.168.50.20:7300/l/TTTT', words: '请打开此链接：http://192.168.50.20:7300/l/TTTT' })
     if (path === '/scenarios') return json(200, w.scenarios)
     if (path.startsWith('/scenarios/prd/options')) return json(200, path.includes('param=project') ? ['Ace', 'Other'] : ['main', 'feat/x'])
@@ -586,5 +587,69 @@ describe('管理台界面缺陷回归（问题 1、2：未登录退出键与空�
     t.w.es!.emit({ type: 'help_answered', link_id: 'lk_00000001', ask_id: 'ask_1' })
     await flush()
     assert.equal(b.hidden, true)
+  })
+})
+
+describe('管理台界面缺陷回归（问题 4：创建链接等待期间的 loading）', () => {
+  async function openFilled(t: Awaited<ReturnType<typeof boot>>) {
+    t.q('[data-act=open-new]').click()
+    await flush()
+    t.q('#new-who').value = '产品经理壬'
+    const proj = t.q('select[data-param=project]')
+    proj.value = 'Ace'; proj.dispatch('change')
+    await flush()
+    t.q('select[data-param=branch]').value = 'main'
+    t.q('select[data-param=branch]').dispatch('change')
+  }
+
+  it('点「创建链接」后按钮禁用并显示进行中文字，连点只发一次请求，完成后弹层换成结果', async () => {
+    const t = await boot()
+    await openFilled(t)
+    let release!: () => void
+    t.w.createGate = new Promise<void>((r) => { release = r })
+    const btn = t.q('[data-act=create-link]')
+    btn.click()
+    await flush()
+    assert.equal(btn.disabled, true, '等待期间按钮禁用')
+    assert.match(btn.textContent, /创建中/)
+    btn.click(); btn.dispatch('click')
+    t.q('#ap-newform').dispatch('submit')
+    await flush()
+    assert.equal(t.w.calls.filter((c) => c.method === 'POST' && c.path === '/links').length, 1, '连点不能发出第二次请求')
+    release()
+    await flush()
+    assert.match(t.q('#new-url').textContent, /\/l\/TTTT/)
+  })
+
+  it('创建失败后按钮恢复可点、文字复原，错误显示在弹层里', async () => {
+    const t = await boot()
+    await openFilled(t)
+    let release!: () => void
+    t.w.createGate = new Promise<void>((r) => { release = r })
+    t.w.createError = { status: 400, body: { errors: ['项目不在白名单'] } }
+    const btn = t.q('[data-act=create-link]')
+    btn.click()
+    await flush()
+    assert.equal(btn.disabled, true)
+    release()
+    await flush()
+    assert.equal(btn.disabled, false)
+    assert.equal(btn.textContent, '创建链接')
+    assert.match(t.q('#new-errors').textContent, /白名单/)
+  })
+
+  it('同一个弹层里的创建请求带同一个 request_id（失败重试也复用）', async () => {
+    const t = await boot()
+    await openFilled(t)
+    t.w.createError = { status: 400, body: { errors: ['x'] } }
+    t.q('[data-act=create-link]').click()
+    await flush()
+    t.w.createError = undefined
+    t.q('[data-act=create-link]').click()
+    await flush()
+    const ids = t.w.calls.filter((c) => c.method === 'POST' && c.path === '/links').map((c) => c.body.request_id)
+    assert.equal(ids.length, 2)
+    assert.ok(ids.every((x: unknown) => typeof x === 'string' && x.length >= 8), 'request_id 必须是足够长的字符串')
+    assert.equal(ids[0], ids[1])
   })
 })

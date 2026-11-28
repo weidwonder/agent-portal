@@ -54,6 +54,8 @@ export interface ScenarioCard {
 export interface CreateLinkRequest {
   scenario: string; params: Record<string, string>; label: string; ttl_days: 1 | 7 | 14 | 30
   runner: RunnerKind; exclude_paths?: string[]; limits?: Partial<LinkLimits>; self_test?: boolean
+  /** 管理台每次创建生成的去重编号：同一个编号并发或重发只建一条链接。 */
+  request_id?: string
 }
 /** 管理台一览行（eng-spec §3.3 GET /links）。 */
 export interface LinkRow {
