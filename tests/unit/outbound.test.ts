@@ -81,3 +81,26 @@ test('机密命中优先于路径遮蔽，且 masked 为 0', () => {
   assert.equal(r.blocked, true)
   assert.equal(r.masked, 0)
 })
+
+// F13 / 拍板 2：机密比对前归一
+for (const [name, text] of [
+  ['插入空格', '令牌 MINE TOKEN 0000 001 如上'],
+  ['插入零宽字符与连字符', '令牌 MINE\u200bTOKEN-0000_001'],
+  ['改大小写', 'minetoken0000001'],
+  ['全角书写', 'ＭＩＮＥＴＯＫＥＮ００００００１'],
+  ['换行分段', 'MINETOKEN\n0000001'],
+] as const) {
+  test('F13 出站归一：' + name + '仍被拦', () => {
+    assert.equal(scanOutbound(link, text, ctx).blocked, true)
+  })
+}
+
+test('F13 出站归一：暗号大小写不同、带分隔符也拦', () => {
+  assert.equal(scanOutbound(link, 'A3-F9 C1', ctx).blocked, true)
+})
+
+test('F13 路径遮蔽：连写的斜杠仍按同一目录处理', () => {
+  const r = scanOutbound(link, '见 /Users//w//portal/data/x/secret.md 这里', ctx)
+  assert.equal(r.text, '见 …/secret.md 这里')
+  assert.equal(r.masked, 1)
+})

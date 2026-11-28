@@ -1,4 +1,4 @@
-import { copyFile, mkdir, rm, stat } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { renderEntry, type EntryTexts } from '../http/client/entry.js'
 import { clientVars, renderTemplate } from './vars.js'
@@ -8,6 +8,7 @@ import type { MessageRecord } from '../types/message.js'
 import { HttpError, TooLargeError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import { sanitizeFileName } from '../util/safepath.js'
+import { copyInto, createNewFileInside } from '../util/safewrite.js'
 import type { Core } from './context.js'
 
 // 对方侧文字只来自存档里的消息与 guard/texts 的固定文字；本文件不写中文字面量（text-scan 会扫描）。
@@ -167,9 +168,9 @@ export function createClientFacade(core: Core): ClientFacade {
         let workspacePath = dup?.workspace_path
         const inbox = cur.workspace?.inbox
         if (!dup && inbox) {
-          workspacePath = join(inbox, String(incoming.length + 1).padStart(4, '0') + '-' + clean)
-          await mkdir(inbox, { recursive: true })
-          await copyFile(written.path, workspacePath)
+          // 收件目录在代理可写区：只往真实目录里新建文件，不覆盖、不跟随链接。
+          const root = cur.workspace?.root ?? join(inbox, '..')
+          workspacePath = await createNewFileInside(inbox, root, (n) => String(incoming.length + n).padStart(4, '0') + '-' + clean, (fh) => copyInto(written.path, fh))
         }
         await stores.files.add(cur.id, {
           id: fileId, name: clean, bytes: written.bytes, sha256: written.sha256, direction: 'client_to_agent',

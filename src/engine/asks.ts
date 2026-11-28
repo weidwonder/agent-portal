@@ -1,4 +1,5 @@
 import { withLink } from '../util/mutex.js'
+import { neutralizeEnvelope } from '../tasks/compose.js'
 import { renderT04 } from '../guard/texts.js'
 import { EngineError, ValidationError } from '../util/errors.js'
 import type { Clock } from '../util/clock.js'
@@ -167,8 +168,10 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
         return i.status === 'folded' && i.batch_id === askId
       })
       if (changed) await stores.queue.save(linkId, q)
+      // 对方文字原样进代理前同样做信封防伪（改写伪造的信封行、抹去暗号）。
+      const tag = (await stores.links.get(linkId))?.envelope_tag ?? ''
       const out = []
-      for (const i of mine) out.push({ ts: i.ts, text: i.text, files: await fileRefs(linkId, i.file_ids) })
+      for (const i of mine) out.push({ ts: i.ts, text: neutralizeEnvelope(i.text, tag), files: await fileRefs(linkId, i.file_ids) })
       return out
     })
 

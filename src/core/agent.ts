@@ -64,6 +64,8 @@ export function createAgentFacade(core: Core): AgentFacade {
       if ((await core.usage.checkUpload(cur, 0)) !== 'ok') { body.resume(); throw new TooLargeError(0) }
       const max = cur.limits.file_mb * MiB
       const clean = sanitizeFileName(name)
+      // 文件名随文件发给对方，同样过出站扫描；命中（机密或路径被改写）就拒收，不改名发送。
+      if ((await core.scanText(cur, clean)) !== clean) { body.resume(); throw new ValidationError(['文件名含不可外发的内容']) }
       const id = core.ids.fileId()
       let w: { path: string; bytes: number; sha256: string }
       try { w = await stores.files.writeBodyStream(cur.id, id, clean, body, max) } catch (e) {

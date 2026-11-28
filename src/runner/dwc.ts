@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join, relative, resolve, isAbsolute } from 'node:path'
+import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import type { PortalConfig } from '../types/config.js'
 import { type Runner, type RunnerCapabilities, type RunnerRef, type RunnerStartSpec, RunnerRefused, type TurnSnapshot } from '../types/runner.js'
+import { createNewFileInside } from '../util/safewrite.js'
 import { parseAck, parseResult, parseRunOutput } from './dwc-parse.js'
 
 export interface ExecOptions { cwd?: string; timeoutMs?: number }
@@ -90,9 +90,7 @@ class DwcRunner implements Runner {
     let body = text
     if (Buffer.byteLength(text) > MAX_SEND_BYTES) {
       if (!ref.inbox_dir) throw new Error('消息超过 128 KB 且无工作区 inbox 目录记录：' + ref.name)
-      await mkdir(ref.inbox_dir, { recursive: true })
-      const file = join(ref.inbox_dir, 'portal-msg-' + randomBytes(6).toString('hex') + '.md')
-      await writeFile(file, text, { flag: 'wx' })
+      const file = await createNewFileInside(ref.inbox_dir, dirname(ref.inbox_dir), () => 'portal-msg-' + randomBytes(6).toString('hex') + '.md', (fh) => fh.writeFile(text))
       body = '详见 ' + file
     }
     const r = await this.exec([...this.cfg.command, 'send', ref.name, body], { timeoutMs: 60_000 })
