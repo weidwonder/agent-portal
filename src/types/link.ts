@@ -1,0 +1,43 @@
+/** 链接、用量与标识类型（eng-spec §2.2、§2.3）。 */
+export type LinkId = string
+export type Token = string
+export type IsoTime = string // ISO-8601 UTC
+export type LinkStatus = 'preparing' | 'prepare_failed' | 'active' | 'expired' | 'revoked' | 'cleaned'
+export interface LinkLimits { daily_turns: number; disk_mb: number; file_mb: number; exchange_mb: number }
+export type Mode = 'auto' | 'takeover_pending' | 'manual'
+export type RunnerKind = 'dwc' | 'claude' | 'fake'
+/** 管理台徽章，由 deriveDisplayStatus 推导；暂停与待答求助都显示为 help。 */
+export type DisplayStatus =
+  | 'preparing' | 'prepare_failed' | 'help' | 'work' | 'talk' | 'wait' | 'done' | 'expired' | 'revoked'
+export type UsageLimit = 'daily_turns' | 'disk' | 'file_size' | 'exchange_total'
+
+export interface LinkRecord {
+  id: LinkId; token: Token; agent_key: string
+  scenario: string; params: Record<string, string>
+  exclude_paths: string[] // 建链接时追加的排除目录
+  removed_paths: string[] // 克隆后实际删除的敏感与排除路径（合回时不参与提交）
+  limits: LinkLimits // 本链接生效的用量上限（默认取配置，建链接可覆盖）
+  envelope_tag: string // 6 位十六进制随机暗号，对方不知道
+  label: string // 「给谁」
+  ttl_days: 1 | 7 | 14 | 30
+  created_at: IsoTime; expires_at: IsoTime
+  ended_at?: IsoTime; ended_reason?: 'expired' | 'revoked'; cleanup_at?: IsoTime
+  status: LinkStatus; mode: Mode
+  runner: RunnerKind; self_test: boolean; seat?: string // seat：首次起会话前选定，续聊沿用
+  paused?: { reason: UsageLimit; at: IsoTime; ask_id: string }
+  preview_port: number
+  workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string }
+  agent: {
+    session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number
+    last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean
+  }
+  /** ip：第一次业务请求的来源；ips_seen 最近 20 个不同来源。 */
+  client: { first_seen?: IsoTime; last_seen?: IsoTime; ip?: string; host_name?: string; user_agent?: string; ips_seen: string[] }
+  ip_lock: { locked: boolean; ip?: string; at?: IsoTime }
+  takeover?: { since: IsoTime; from_seq: number }
+  prepare_error?: string
+  version: number // 每次更新 +1
+}
+
+/** 用量计数：当日回合数、日期与已暂停原因（usage.json）。date 为本地日 YYYY-MM-DD。 */
+export interface UsageState { date: string; turns: number; paused_reason?: UsageLimit }

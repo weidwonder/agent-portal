@@ -1,0 +1,113 @@
+import type { AskAnswer, AskCancelReason, AskRecord, AskRequest } from './ask.js'
+import type { PortalEvent } from './events.js'
+import type { DisplayStatus, IsoTime, LinkId, LinkLimits, LinkRecord, Mode, RunnerKind, Token } from './link.js'
+import type { ArtifactRecord, FileRecord, MessageRecord } from './message.js'
+import type { ScenarioManifest, ScenarioParam } from './scenario.js'
+import type { Settings } from './config.js'
+
+/** 三个门面由 core/portal.ts 装配；HTTP 层只依赖这些接口。 */
+
+export type ClientState = 'working' | 'waiting_admin' | 'paused' | 'idle'
+export interface ClientFileRef { id: string; name: string; bytes: number; url?: string }
+export interface ClientMessage {
+  seq: number; ts: IsoTime; role: 'agent' | 'system' | 'peer'; text: string; files: ClientFileRef[]
+}
+export type AskPoll =
+  | { status: 'pending' }
+  | { status: 'answered'; answers: AskAnswer[]; client_messages: { ts: IsoTime; text: string; files: ClientFileRef[] }[] }
+  | { status: 'cancelled'; reason: AskCancelReason }
+export type RegisterRequest =
+  | { kind: 'preview'; title: string; note: string; port: number; path?: string }
+  | { kind: 'file'; title: string; note: string; file_id: string }
+
+export interface ClientFacade {
+  resolve(token: Token, ip: string): Promise<{ link: LinkRecord } | { error: 401 | 403 | 410 | 503 }>
+  noteRequest(link: LinkRecord, ip: string, headers: Record<string, string>, entry: boolean): Promise<void>
+  hello(link: LinkRecord, hostName: string): Promise<void>
+  say(link: LinkRecord, text: string, fileIds: string[]): Promise<{ seq: number }>
+  wait(link: LinkRecord, after: number, timeoutMs: number, signal: AbortSignal): Promise<{ messages: ClientMessage[]; last_seq: number; state: ClientState } | null>
+  messages(link: LinkRecord, after: number, limit: number): Promise<{ messages: ClientMessage[]; last_seq: number }>
+  upload(link: LinkRecord, name: string, body: NodeJS.ReadableStream): Promise<{ id: string; name: string; bytes: number; dup_of?: string }>
+  file(link: LinkRecord, fileId: string): Promise<{ path: string; name: string; bytes: number }>
+  entryDocument(link: LinkRecord, kind: 'md' | 'html'): Promise<string>
+}
+
+export interface AgentFacade {
+  resolve(key: string): Promise<LinkRecord | null>
+  /** 校验失败抛 ValidationError。 */
+  ask(link: LinkRecord, req: AskRequest): Promise<{ ask_id: string; hold_sent: boolean }>
+  awaitAsk(link: LinkRecord, askId: string, waitMs: number, signal: AbortSignal): Promise<AskPoll>
+  say(link: LinkRecord, text: string): Promise<{ seq: number }>
+  sendFile(link: LinkRecord, name: string, note: string, body: NodeJS.ReadableStream): Promise<{ id: string; bytes: number; sha256: string }>
+  registerArtifact(link: LinkRecord, req: RegisterRequest): Promise<{ id: string; url?: string; reachable?: boolean }>
+  postEvent(link: LinkRecord, ev: { title: string; text: string; dedupe_key?: string }): Promise<{ queued: boolean; merged: boolean }>
+}
+
+export interface ScenarioCard {
+  name: string; title: string; summary: string; card: ScenarioManifest['card']; params: ScenarioParam[]
+}
+export interface CreateLinkRequest {
+  scenario: string; params: Record<string, string>; label: string; ttl_days: 1 | 7 | 14 | 30
+  runner: RunnerKind; exclude_paths?: string[]; limits?: Partial<LinkLimits>; self_test?: boolean
+}
+/** 管理台一览行（eng-spec §3.3 GET /links）。 */
+export interface LinkRow {
+  id: LinkId; label: string
+  client: { ip?: string; host_name?: string }
+  ip_lock: LinkRecord['ip_lock']
+  scenario: string; params: Record<string, string>
+  display_status: DisplayStatus
+  last_activity?: IsoTime
+  expires_in_days: number
+  self_test: boolean; mode: Mode; paused?: LinkRecord['paused']
+}
+/** 详情页可用的操作开关。 */
+export interface LinkActions {
+  extend: boolean; restore: boolean; revoke: boolean; retry_prepare: boolean; unpause: boolean
+  takeover: boolean; release: boolean; ip_lock: boolean; merge_back: boolean
+}
+export interface LinkDetail {
+  link: LinkRecord
+  messages: MessageRecord[]
+  session: { name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number; runner_failed: boolean; log_path?: string }
+  artifacts: ArtifactRecord[]
+  files: FileRecord[]
+  asks: AskRecord[]
+  actions: LinkActions
+  display_status: DisplayStatus
+}
+export interface ReleasePreview { summary: string; count: number }
+/** 求助列表项：求助记录加所属链接的识别信息；系统求助标 origin。 */
+export interface AskView extends AskRecord { link_id: LinkId; link_label: string }
+export interface MergePreview {
+  files: { path: string; status: 'added' | 'modified' | 'deleted'; is_doc: boolean }[]
+  commits_hint: number; target_branch: string; digest: string; merge_hint?: string
+}
+
+export interface AdminFacade {
+  scenarios(): Promise<ScenarioCard[]>
+  scenarioOptions(name: string, param: string, ctx: Record<string, string>): Promise<string[]>
+  /** 校验失败抛 ValidationError(errors[])。 */
+  createLink(req: CreateLinkRequest): Promise<{ link: LinkRecord; url: string; words: string }>
+  listLinks(filter?: string): Promise<LinkRow[]>
+  linkDetail(id: LinkId): Promise<LinkDetail>
+  extend(id: LinkId, days: number): Promise<void>
+  revoke(id: LinkId): Promise<void>
+  retryPrepare(id: LinkId): Promise<void>
+  setIpLock(id: LinkId, locked: boolean): Promise<void>
+  adminSay(id: LinkId, text: string): Promise<void>
+  takeover(id: LinkId, opts: { cancelAsk: boolean }): Promise<void>
+  releasePreview(id: LinkId): Promise<ReleasePreview>
+  release(id: LinkId, note?: string): Promise<void>
+  asks(status: 'pending' | 'history'): Promise<AskView[]>
+  answerAsk(askId: string, answers: AskAnswer[]): Promise<void>
+  /** 撤销收回。 */
+  restore(id: LinkId): Promise<void>
+  deleteFile(id: LinkId, fileId: string): Promise<void>
+  deleteAllFiles(id: LinkId): Promise<void>
+  mergePreview(id: LinkId): Promise<MergePreview>
+  mergeBack(id: LinkId, digest: string): Promise<{ branch: string }>
+  settings(): Promise<Settings>
+  updateSettings(s: Partial<Settings>): Promise<Settings>
+  subscribe(fn: (e: PortalEvent) => void): () => void
+}

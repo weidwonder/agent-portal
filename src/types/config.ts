@@ -1,0 +1,32 @@
+import type { LinkLimits, RunnerKind } from './link.js'
+
+export interface HostPort { host: string; port: number }
+/** 解析管线（eng-spec §2.5）补完默认值、展开路径之后的配置。 */
+export interface PortalConfig {
+  public_base: string
+  data_dir: string
+  listen: { client: HostPort; admin: HostPort; agent: HostPort }
+  agent_api_base: string
+  preview_ports: { from: number; to: number }
+  inbound: { cidrs: string[]; anchor_file: string }
+  admin: { display_name: string; password_hash: string }
+  runner: {
+    default: Extract<RunnerKind, 'dwc' | 'claude'>
+    dwc: { command: string[]; quota_command: string[]; seats: string[] }
+    claude: { enabled: boolean; command: string }
+  }
+  allow_unconfined: boolean
+  projects: Record<string, { path: string }>
+  skills_dir: string
+  sensitive_patterns: string[]
+  doc_extensions: string[]
+  link_limits: LinkLimits
+  limits: {
+    max_active_turns: number | null; turn_minutes: number; inbox_files: number; max_total_days: number
+    ask_cli_wait_seconds: number; ask_reminder_minutes: number; ask_escalate_minutes: number; takeover_idle_minutes: number
+  }
+  retention: { workspace_days: number; ended_list_days: number; done_after_hours: number }
+}
+
+/** 运行期可改项（settings.json）；缺字段取配置里的值。 */
+export interface Settings { admin_name?: string }

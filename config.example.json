@@ -1,0 +1,105 @@
+{
+  "public_base": "http://192.168.50.20:7300",
+  "data_dir": "./data",
+  "listen": {
+    "client": {
+      "host": "0.0.0.0",
+      "port": 7300
+    },
+    "admin": {
+      "host": "127.0.0.1",
+      "port": 7301
+    },
+    "agent": {
+      "host": "127.0.0.1",
+      "port": 7302
+    }
+  },
+  "agent_api_base": "http://127.0.0.1:7302",
+  "preview_ports": {
+    "from": 7310,
+    "to": 7349
+  },
+  "inbound": {
+    "cidrs": [
+      "192.168.0.0/16",
+      "10.20.0.0/24"
+    ],
+    "anchor_file": "/etc/pf.anchors/com.dwclaude"
+  },
+  "admin": {
+    "display_name": "管理员",
+    "password_hash": "scrypt$16384$8$1$<salt_b64>$<hash_b64>"
+  },
+  "runner": {
+    "default": "dwc",
+    "dwc": {
+      "command": [
+        "dwc",
+        "sub"
+      ],
+      "quota_command": [
+        "dwc",
+        "quota"
+      ],
+      "seats": [
+        "seatA",
+        "2nd"
+      ]
+    },
+    "claude": {
+      "enabled": false,
+      "command": "claude"
+    }
+  },
+  "allow_unconfined": false,
+  "projects": {
+    "Example": {
+      "path": "/path/to/git/repo"
+    }
+  },
+  "skills_dir": "/path/to/skills",
+  "sensitive_patterns": [
+    ".env*",
+    ".secrets/",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
+    "credentials*",
+    "*.p12"
+  ],
+  "doc_extensions": [
+    "md",
+    "html",
+    "htm",
+    "txt",
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "svg",
+    "webp",
+    "pdf"
+  ],
+  "link_limits": {
+    "daily_turns": 50,
+    "disk_mb": 2048,
+    "file_mb": 50,
+    "exchange_mb": 500
+  },
+  "limits": {
+    "max_active_turns": null,
+    "turn_minutes": 30,
+    "inbox_files": 200,
+    "max_total_days": 90,
+    "ask_cli_wait_seconds": 100,
+    "ask_reminder_minutes": 10,
+    "ask_escalate_minutes": 30,
+    "takeover_idle_minutes": 30
+  },
+  "retention": {
+    "workspace_days": 7,
+    "ended_list_days": 30,
+    "done_after_hours": 24
+  }
+}
