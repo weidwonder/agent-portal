@@ -209,18 +209,28 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
     return r.text
   }
 
+  let quotaAlertAt: number | null = null
+
   async function pickSeat(link: LinkRecord): Promise<string | null> {
     const m = scenarios.get(link.scenario)
     const fixed = m?.runner?.seat
     if (link.runner !== 'dwc') return fixed ?? link.runner
     const c = cfg().runner.dwc
+    if (!fixed && c.seats.length === 1) return c.seats[0]
     let quota: SeatQuota[] | null = null
     if (!fixed) {
       try { quota = parseQuota((await exec(c.quota_command)).stdout) } catch { quota = null }
     }
     const pick = selectSeat(fixed, c.seats, quota)
     if (!pick) return null
-    if (pick.reason.startsWith('额度读不到')) await alert('quota_unreadable', link.id, A.quotaUnreadable(pick.seat))
+    if (pick.reason.startsWith('额度读不到')) {
+      const now = clock.now().getTime()
+      // 读不到额度是全局原因，每条新链接都告警只会刷屏：1 小时内同一原因只发一次。
+      if (quotaAlertAt === null || now - quotaAlertAt >= 3_600_000) {
+        quotaAlertAt = now
+        await alert('quota_unreadable', link.id, A.quotaUnreadable(pick.seat))
+      }
+    }
     return pick.seat
   }
 
