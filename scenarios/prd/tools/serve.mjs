@@ -222,7 +222,7 @@ export function createPreviewServer(opts) {
 
   async function postEvent(rel) {
     if (!agent) return
-    const body = JSON.stringify({ title: EVENT_TITLE, text: '原型 ' + rel + ' 有新的页面写回', dedupe_key: rel })
+    const body = JSON.stringify({ title: EVENT_TITLE, text: '原型 ' + rel + ' 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作', dedupe_key: rel })
     for (let attempt = 1; attempt <= EVENT_MAX_ATTEMPTS; attempt++) {
       try {
         const r = await doFetch(agent.api.replace(/\/+$/, '') + '/agent/events', {

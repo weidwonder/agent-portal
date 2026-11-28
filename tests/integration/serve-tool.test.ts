@@ -205,7 +205,7 @@ describe('prd 预览服务', () => {
     await eventsReach(events, 1)
     assert.equal(events.length, 1)
     assert.equal(events[0].auth, 'Bearer k-secret')
-    assert.deepEqual(events[0].body, { title: '页面批注', text: '原型 proto.html 有新的页面写回', dedupe_key: 'proto.html' })
+    assert.deepEqual(events[0].body, { title: '页面批注', text: '原型 proto.html 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作', dedupe_key: 'proto.html' })
     assert.ok(!JSON.stringify(events[0].body).includes('机密'))
     await clock.advance(60_000)
     assert.equal(events.length, 1)

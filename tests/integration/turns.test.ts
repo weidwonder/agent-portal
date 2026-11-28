@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { renderT13 } from '../../src/guard/texts.js'
 import { retryRunner, recoverActiveLinks } from '../../src/engine/lifecycle.js'
 import type { MessageRecord } from '../../src/types/message.js'
 import { makeWorld, type World } from './turn-harness.js'
@@ -350,7 +351,9 @@ test('回复超过 64 KB：全文存为发给对方的文件，消息里只放�
   await say(w, id, '你好'); await w.drive(id, 1)
   const [m] = await visibleAgent(w, id)
   assert.ok(Buffer.byteLength(m.text) < 64 * 1024)
-  assert.ok(big.startsWith(m.text))
+  assert.ok(m.text.startsWith('甲'.repeat(2000) + '\n\n'), '开头部分原样保留')
+  assert.equal(m.text, '甲'.repeat(2000) + '\n\n' + renderT13({ chars: 30_000, file: 'reply-1.md' }), '末尾说明含总字数与附件名')
+  assert.match(m.text, /30000/); assert.match(m.text, /reply-1\.md/)
   assert.equal(m.file_ids.length, 1)
   const rec = (await w.stores.files.list(id)).find((f) => f.id === m.file_ids[0])!
   assert.equal(rec.direction, 'agent_to_client'); assert.equal(rec.bytes, Buffer.byteLength(big))

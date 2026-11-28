@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { Readable } from 'node:stream'
-import { T } from '../guard/texts.js'
+import { renderT13, T } from '../guard/texts.js'
 import type { Stores } from '../store/index.js'
 import type { TurnEngine } from '../types/engine.js'
 import { idleTurn } from '../store/turn.js'
@@ -259,7 +259,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
           const w = await stores.files.writeBodyStream(link.id, fileId, name, Readable.from([Buffer.from(text)]), Buffer.byteLength(text))
           await stores.files.add(link.id, { id: fileId, name, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client' })
           fileIds.push(fileId)
-          text = [...text].slice(0, REPLY_HEAD_CHARS).join('')
+          const all = [...text]
+          text = all.slice(0, REPLY_HEAD_CHARS).join('') + '\n\n' + renderT13({ chars: all.length, file: name })
         }
         await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
         d.emit({ type: 'message', link_id: link.id })

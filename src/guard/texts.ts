@@ -28,6 +28,11 @@ export function renderT04(s: { reason: string; admin_name: string; verb: string;
   return '稍等，因为' + s.reason + '，我在请' + s.admin_name + s.verb + s.matter + '。'
 }
 
+/** T13 回复超过 64 KB 时接在截取开头之后的说明：总字数与完整内容所在的附件。 */
+export function renderT13(s: { chars: number; file: string }): string {
+  return '（回复较长，这里只显示开头；完整内容共 ' + s.chars + ' 字，见附件 ' + s.file + '）'
+}
+
 /** 只给管理员看的告警与引导文字（events.log、管理台），不会出现在对方侧。 */
 export const A = {
   ipMismatch: (label: string, ip: string): string => '链接「' + label + '」收到来自 ' + ip + ' 的请求，已拒绝：该链接已锁定到另一台电脑',
