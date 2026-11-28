@@ -111,7 +111,9 @@ class DwcRunner implements Runner {
   /** 会话已不在登记里算停止成功（幂等）；其它失败抛错，由核心重试并告警。 */
   async stop(ref: RunnerRef): Promise<void> {
     const r = await this.exec([...this.cfg.command, 'stop', ref.name], { timeoutMs: 60_000 })
+    // dwc stop 成功时只打一行纯文字（「已收割 <名>（<状态>）」），不是 JSON：不可解析但退出码 0 即成功
     const ack = parseAck(r.stdout)
+    if (!ack.ok && ack.error === 'unparseable' && r.exitCode === 0) return
     if (!ack.ok && ack.error !== 'unknown_name') throw new Error('dwc stop 失败：' + ack.error + (ack.detail ? ' ' + ack.detail : ''))
   }
 }

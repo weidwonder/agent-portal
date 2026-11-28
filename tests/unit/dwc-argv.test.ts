@@ -152,6 +152,14 @@ test('stop 其它失败：抛错，由核心重试并告警', async () => {
   await assert.rejects(r.stop(ref), /busy/)
 })
 
+test('真实 dwc stop 输出纯文字「已收割 <名>（stopped）」且退出码 0：按停止成功处理（端测发现）', async () => {
+  const stub = new DwcStub()
+  const r = createDwcRunner(cfg, async (argv, o) => argv[2] === 'stop' ? { stdout: '已收割 dwc-sub-2nd-157（stopped）\n', stderr: '', exitCode: 0 } : stub.exec(argv, o))
+  await r.stop({ kind: 'dwc', name: 'dwc-sub-2nd-157' })
+  const bad = createDwcRunner(cfg, async (argv, o) => argv[2] === 'stop' ? { stdout: '出错了', stderr: 'boom', exitCode: 2 } : stub.exec(argv, o))
+  await assert.rejects(bad.stop({ kind: 'dwc', name: 'x' }), /dwc stop 失败/)
+})
+
 test('send 失败：抛错', async () => {
   const stub = new DwcStub()
   const r = createDwcRunner(cfg, async (argv, o) => argv[2] === 'send' ? { stdout: '{"ok":false,"error":"busy"}', stderr: '', exitCode: 1 } : stub.exec(argv, o))
