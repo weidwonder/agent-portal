@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createServer as createNetServer } from 'node:net'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { loadConfig } from '../../src/config/load.js'
@@ -171,3 +171,16 @@ export async function http(base: string, method: string, path: string, opts: { h
   try { json = JSON.parse(text) } catch { /* 非 JSON */ }
   return { status: res.status, text, json, headers: res.headers, bytes }
 }
+
+export interface NewLink { id: string; token: string; key: string; tag: string; root: string; port: number; base: string; link: any }
+
+/** 经管理接口建一条 prd 链接，并读出落盘的令牌、密钥、暗号。 */
+export async function newLink(env: Env, over: Record<string, unknown> = {}): Promise<NewLink> {
+  const r = await env.api('POST', '/links', prdRequest(over))
+  if (r.status !== 201) throw new Error('建链接失败 ' + r.status + ' ' + r.text)
+  const id: string = r.json.link.id
+  const disk = JSON.parse(await readFile(join(env.cfg.data_dir, 'links', id, 'link.json'), 'utf8'))
+  return { id, token: disk.token, key: disk.agent_key, tag: disk.envelope_tag, root: join(env.cfg.data_dir, 'workspaces', id), port: disk.preview_port, base: '/l/' + disk.token, link: r.json.link }
+}
+
+export const sleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms) })

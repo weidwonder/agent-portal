@@ -16,6 +16,8 @@ type Step =
 interface Session {
   spec: RunnerStartSpec; ref: RunnerRef
   state: TurnSnapshot['state']; round: number; reply: string | null; detail?: string
+  /** 被 stop 停掉（区别于崩溃）：与真实 dwc 一致，之后的 send 在原会话上续聊。 */
+  stopped?: boolean
   running: Promise<void>
 }
 
@@ -86,6 +88,7 @@ export class FakeRunner implements Runner {
 
   async send(ref: RunnerRef, text: string): Promise<void> {
     const s = this.sessions.get(ref.name)
+    if (s?.stopped) { s.stopped = false; s.state = 'idle' }
     if (!s || s.state === 'gone') throw new Error('fake runner: session gone: ' + ref.name)
     if (s.state === 'running') throw new Error('fake runner: send while turn running (核心只应在空闲时发送)')
     const dropped = this.dropNext
@@ -102,7 +105,7 @@ export class FakeRunner implements Runner {
 
   async stop(ref: RunnerRef): Promise<void> {
     const s = this.sessions.get(ref.name)
-    if (s) s.state = 'gone'
+    if (s) { s.state = 'gone'; s.stopped = true }
   }
 
   private runTurn(s: Session, text: string): void {

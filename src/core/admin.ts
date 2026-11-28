@@ -91,8 +91,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
 
     async createLink(req) {
       const cfg = core.cfg()
-      let pool = core.portPool()
-      if (!pool.ready) pool = await core.refreshPortPool()
+      const pool = core.portPool()
       if (!pool.ready) throw new HttpError(409, A.firewallSteps(cfg, pool.missing))
       const errors: string[] = []
       const m = core.scenarios().get(req.scenario)
