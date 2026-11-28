@@ -4,7 +4,7 @@ import { serveStatic, contentTypeFor } from '../static.js'
 import { sseResponse } from './sse.js'
 import { buildFileRoutes, type Opener } from './files.js'
 import { buildMergeRoutes } from './merge.js'
-import type { LoginGuard } from './login.js'
+import { SESSION_TTL_MS, type LoginGuard } from './login.js'
 import type { AdminFacade, CreateLinkRequest } from '../../types/api.js'
 import type { AskAnswer } from '../../types/ask.js'
 import type { LinkId } from '../../types/link.js'
@@ -107,7 +107,7 @@ export function buildAdminRoutes(f: AdminFacade, auth: LoginGuard, deps: AdminDe
   const login: Route = r('POST', '/login', async (req) => {
     const body = await readJson(req)
     const out = await auth.attempt(typeof body.password === 'string' ? body.password : '', deps.clock)
-    if (out.ok) return json(200, { ok: true }, { 'set-cookie': setCookie(out.cookie) })
+    if (out.ok) return json(200, { ok: true }, { 'set-cookie': setCookie(out.cookie, SESSION_TTL_MS / 1000) })
     return json(out.status, { error: out.status === 429 ? 'locked' : 'bad_password' })
   })
 

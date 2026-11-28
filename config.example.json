@@ -65,8 +65,21 @@
     "*.pem",
     "*.key",
     "id_rsa*",
+    "id_ed25519*",
+    "id_ecdsa*",
+    "id_dsa*",
     "credentials*",
-    "*.p12"
+    "*.p12",
+    "*.pfx",
+    "*.jks",
+    "*.keystore",
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    ".git-credentials",
+    ".aws/",
+    ".ssh/",
+    ".docker/config.json"
   ],
   "doc_extensions": [
     "md",

@@ -3,12 +3,12 @@ import { join } from 'node:path'
 
 interface Compiled { re: RegExp; dirOnly: boolean; byPath: boolean }
 
-/** glob 转正则：* 不跨目录分隔，? 匹配单个字符，其余字符按字面。 */
+/** glob 转正则：* 不跨目录分隔，? 匹配单个字符，其余字符按字面；大小写不敏感（.ENV、KEY.PEM 同样命中）。 */
 function compile(pattern: string): Compiled {
   const dirOnly = pattern.endsWith('/')
   const body = dirOnly ? pattern.slice(0, -1) : pattern
   const src = Array.from(body).map((c) => (c === '*' ? '[^/]*' : c === '?' ? '[^/]' : c.replace(/[.+^${}()|[\]\\]/g, '\\$&'))).join('')
-  return { re: new RegExp('^' + src + '$'), dirOnly, byPath: body.includes('/') }
+  return { re: new RegExp('^' + src + '$', 'i'), dirOnly, byPath: body.includes('/') }
 }
 
 /**

@@ -152,5 +152,11 @@ export async function verifyGuardFiles(dataDir: string, writableRoots: string[])
       if (inside(realRoot, real) || inside(root, file)) throw new Error('守则文件位于可写根之内：' + file + ' ∈ ' + root)
     }
   }
+  // 内容核对：chmod→改→chmod 的同属主改写也能发现。
+  let index: { guard?: { sha256?: string }; global?: { sha256?: string } }
+  try { index = JSON.parse(await readFile(p.index, 'utf8')) } catch { throw new Error('守则索引缺失或损坏：' + p.index) }
+  for (const [file, want] of [[p.guardFile, index.guard?.sha256], [p.globalFile, index.global?.sha256]] as const) {
+    if (!want || sha256(await readFile(file, 'utf8')) !== want) throw new Error('守则文件内容与索引不符：' + file)
+  }
   return { guardFile: p.guardFile, globalFile: p.globalFile }
 }

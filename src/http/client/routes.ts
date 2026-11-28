@@ -43,6 +43,8 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
     async (req: RouteRequest): Promise<RouteResponse> => {
       const r = await f.resolve(req.params.token, req.ip)
       if ('error' in r) return errorResponse(r)
+      // 自测链接只给本机直连：带转发头说明前面有代理，来源 IP 已不可信，按外部来源处理。
+      if (r.link.self_test && (req.headers['x-forwarded-for'] || req.headers.forwarded || req.headers['x-real-ip'])) return errorResponse({ error: 403, self_test: true })
       const meta = entry ? {
         path: '/l/<token>' + req.path.slice(('/l/' + req.params.token).length),
         verdict: isHuman({ accept: req.headers.accept, secFetchDest: req.headers['sec-fetch-dest'], query: req.query }) ? 'human' as const : 'ai' as const,

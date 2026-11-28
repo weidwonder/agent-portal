@@ -12,6 +12,13 @@ export interface DataPaths {
   filesDir(id: LinkId): string
 }
 
+/** 链接编号只允许 lk_ 加字母数字下划线：拼进路径前挡掉 ..、分隔符与空串。 */
+const LINK_ID = /^lk_[A-Za-z0-9_]{1,32}$/
+function checkedId(id: string): string {
+  if (!LINK_ID.test(id)) throw new Error('invalid link id')
+  return id
+}
+
 export function dataPaths(root: string): DataPaths {
   const linksDir = join(root, 'links')
   return {
@@ -19,8 +26,8 @@ export function dataPaths(root: string): DataPaths {
     settings: join(root, 'settings.json'),
     eventsLog: join(root, 'events.log'),
     linksDir,
-    link: (id) => join(linksDir, id),
-    linkFile: (id, name) => join(linksDir, id, name),
-    filesDir: (id) => join(linksDir, id, 'files'),
+    link: (id) => join(linksDir, checkedId(id)),
+    linkFile: (id, name) => join(linksDir, checkedId(id), name),
+    filesDir: (id) => join(linksDir, checkedId(id), 'files'),
   }
 }

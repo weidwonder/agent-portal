@@ -122,6 +122,7 @@ export function buildAgentRoutes(f: AgentFacade, opts: AgentRouteOptions = {}): 
       if (!isStr(o.title) || !o.title) errors.push('title 必须是非空字符串')
       if (!isStr(o.text) || !o.text) errors.push('text 必须是非空字符串')
       if (o.dedupe_key !== undefined && !isStr(o.dedupe_key)) errors.push('dedupe_key 必须是字符串')
+      else if (isStr(o.dedupe_key) && Array.from(o.dedupe_key).length > 80) errors.push('dedupe_key 不能超过 80 个字符')
       if (errors.length) return fail(422, errors)
       const ev = { title: o.title as string, text: o.text as string, ...(isStr(o.dedupe_key) ? { dedupe_key: o.dedupe_key } : {}) }
       return { status: 202, json: await f.postEvent(link, ev) }
