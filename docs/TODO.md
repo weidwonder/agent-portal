@@ -25,3 +25,13 @@ authority_refs:
 | 防火墙锚点端口范围的配置写法 | 以 dwclaude 实现为准，联调（AC-061）时确认并回写 eng-spec §8.4 |
 | 管理台真实浏览器渲染验证（列宽逐列一致、对话左右布局、红色计数样式） | S9 冒烟用最小 DOM 替身验证结构与接线；座位沙箱不允许运行浏览器，联调时用真实 Chrome 对照原型截图 |
 | 管理台「排队中」徽章 | 一览行接口没有排队字段，等 S2 回合调度与 S8 一览行补出该状态后再接 |
+| 任务书落盘 `links/<id>/task.md` 写进 eng-spec §2.1 目录布局 | 实现已落盘该文件（会话起始任务书的副本，运行器按 `--task-file` 读它），spec 目录布局还没列 |
+| 回写 eng-spec §3.4 与 §2.3 的接口差异 | 客户端门面 `noteRequest` 追加入口元信息、`say`/`wait`/`messages` 追加来源参数；`wait` 超时返回空消息加状态而不是 null；`LinkRecord.agent.log_path`；`AlertCode` 追加 `quota_unreadable`、`cleanup_failed`、`stop_failed`；`GET /me` 的能力开关。实现已按这些落地，spec 原文按任务约定没改 |
+| 起会话失败的「重试」与准备失败的「重试准备」分成两个按钮 | 现在共用 `retry-prepare` 接口，按链接状态分流；管理台按钮文案仍是「重试准备」 |
+| 管理员取消接管（takeover_pending 直接回 auto） | 引擎没有该方法；待接管的链接只能等回合结束转 manual 后交还 |
+| 场景级 `limits.turn_minutes` | 回合超时只读配置里的 `limits.turn_minutes`，场景清单里的覆盖值没接 |
+| 口令哈希随 SIGHUP 重载生效 | 登录守卫在启动时读一次哈希，改口令后需重启 |
+| 管理台一览按链接读全部消息取最后活动 | 消息量大时变慢，需要在链接记录里缓存最后消息时间 |
+| 管理员侧文件「用本机打开」与「在访达显示」的装配测试 | 路由与白名单已有 S8 的替身测试；装配后的 `open` 调用不在自动化里执行，避免测试时真的打开文件 |
+| 重启恢复的装配级用例（sending / running / 求助 pending 三态） | 引擎级已覆盖；装配级需要在同一数据目录上起第二个门户实例，留到联调前补 |
+| dwc `run` 的 `--task-file` 是否能单独使用 | eng-spec §3.5 只带 `--task-file`，`dwc-sub --help` 写的是位置参数任务全文，座位内无法验证，S13 确认 |
