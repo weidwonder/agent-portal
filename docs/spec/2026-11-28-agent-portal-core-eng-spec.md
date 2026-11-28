@@ -848,7 +848,7 @@ mergeBack(link, digest):
 ```
 
   该操作不改源仓库任何已有分支、HEAD 与工作树；所有 git 调用带固定参数（关 fsmonitor 与钩子、不读全局属性与忽略文件、收对象做 fsck）且只在门户自建目录里运行。确认层展示的清单就是实际提交的内容，代理在克隆里自己提交、暂存、改 `.git` 都不影响结果。
-- **清理**：到期或收回后 `cleanup_at = ended_at + workspace_days`，到点 `rm -rf workspaces/<link_id>`、释放端口、状态 `cleaned`；清理前不检查是否合回（管理员在保留期内自行决定，管理台在到期前 24 小时与保留期末发 `expiring` 告警）。释放端口前确认会话已 stop（dwc 已收割预览端口服务）。
+- **清理**：到期或收回后 `cleanup_at = ended_at + workspace_days`，到点 `rm -rf workspaces/<link_id>`、释放端口、状态 `cleaned`；清理前不检查是否合回（管理员在保留期内自行决定，管理台在保留期末前 24 小时发 `expiring` 告警；链接到期前剩余时间 ≤ min(24 小时, 总有效期的 25%) 时发 `expiring` 告警，延期后按新到期时间重新判断）。释放端口前确认会话已 stop（dwc 已收割预览端口服务）。
 
 ### 4.8 出站脱敏（`engine/outbound.ts`）
 
@@ -918,7 +918,7 @@ pause(link, reason):
 
 - 「每日回合数」按本机日历日计；当日第 `daily_turns` 个回合结束后暂停（即最多跑满 `daily_turns` 个回合）。
 - 磁盘占用 = 链接工作区目录总字节数，每回合结束与每次上传时计算；计算失败按未超限处理并记事件，不阻断。
-- **兜底定时器**（单一定时器，每分钟一次，经 `Clock` 注入）：① 求助 `pending` 且超过 `ask_escalate_minutes` → §4.3 第 2 点；② `mode=manual` 且超过 `takeover_idle_minutes` → §4.6 兜底；③ 已登记预览的复测（§3.2，间隔 60 秒）；④ 到期前 24 小时与到期、保留期末告警；⑤ 到期、清理的执行。
+- **兜底定时器**（单一定时器，每分钟一次，经 `Clock` 注入）：① 求助 `pending` 且超过 `ask_escalate_minutes` → §4.3 第 2 点；② `mode=manual` 且超过 `takeover_idle_minutes` → §4.6 兜底；③ 已登记预览的复测（§3.2，间隔 60 秒）；④ 到期前（剩余 ≤ min(24 小时, 总有效期 25%)）与到期、保留期末（前 24 小时）告警；⑤ 到期、清理的执行。
 
 ### 4.13 托管服务（`core/hosted.ts`）
 

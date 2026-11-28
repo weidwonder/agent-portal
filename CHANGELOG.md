@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 修复：一天有效期的链接创建后立刻收到「将在 24 小时内到期」告警——到期提醒改为剩余时间 ≤ min(24 小时, 总有效期的 25%) 才发，延期后按新到期时间与新总有效期重新判断；告警文字带剩余时间；两轮检查重叠时同一阶段也只记一次。
 - 新增：管理台设置页「管理口令」——填当前口令与两遍新口令即可修改（新增 `POST /admin/api/password`，body `{current, next}`）；当前口令错误按登录同一套失败延迟与锁定计数；新口令规则同 `init-admin`（至少 8 个字符）且不能与旧口令相同；新散列原子写回 `config.json` 的 `admin.password_hash`（其余字段与权限不变），运行中的服务立即换用，除当前会话外的管理会话全部失效；`events.log` 记一行 `admin_password_changed`，不含口令与散列。
 - 变更：管理台登录页按原型的卡片、标签、输入框与主按钮重做（居中限宽，错误提示位改为行内提示）；新建链接的「追加排除目录」输入框改为三行高度并带最小高度，与同页输入框对齐。
 - 变更：预览服务改由门户在宿主侧托管——场景在 `scenario.json` 用 `hosted_service.command`（参数数组模板）声明，代理只需写好 `{preview_dir}` 并 `register --kind preview`，不再自己运行 `serve.mjs`；回合结束时运行器回收会话进程不再带走预览。登记时门户起服务（已在跑沿用），意外退出退避重启、连续 5 次失败告警管理员，门户启动时拉起已登记预览，收回、到期、清理与门户退出时先 SIGTERM 再 SIGKILL 并确认端口释放；日志写工作区 `.preview-server.log`（1 MiB 轮转）。托管进程的接口地址与密钥由门户用环境变量 `PORTAL_AGENT_API`、`PORTAL_AGENT_KEY` 交给服务（取自门户自己的记录，不读受限代理可改写的 `.portal/agent.json`，也不进命令行与日志）。新增模板变量 `{preview_url}`、`{node_path}`，新增告警 `hosted_service_failed`。未声明 `hosted_service` 的场景行为不变。
