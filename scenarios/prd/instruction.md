@@ -10,16 +10,14 @@
 
 ## 与技能冲突时以本节为准
 
-- **预览不用 `preview.mjs serve`**（它只监听回环，对方打不开）。改用下面这条命令启动：直接运行即可，它会自己转入后台、服务就绪后立即返回；不要用后台任务方式运行它（否则本回合结束不了）。起好后用 `{agent_cli} register --kind preview --title <标题> --note <说明>` 登记，对方才能拿到链接：
-
-  `node {scenario_dir}/tools/serve.mjs --root {preview_dir} --port {preview_port} --allow-cidr {allow_cidrs}`
+- **预览由门户托管，代理不自己启动预览服务**，也不用 `preview.mjs serve`（它只监听回环，对方打不开）。把原型文件写到 `{preview_dir}`，再用 `{agent_cli} register --kind preview --title <标题> --note <说明>` 登记，门户会在 `{preview_url}` 上提供给对方：登记时没在跑的预览服务由门户起，回合之间也持续运行，链接收回或到期后由门户停止。登记返回的完整地址原样转给对方。
 
 - **评审门期间不停预览**：对方需要持续看到当前版本。
 - PRD 与原型在对方确认落盘之前只放在预览副本目录 `{preview_dir}`，MUST NOT 写进 `docs/`；定稿后写入 `docs/spec/`。
 
 ## 每个回合的开头
 
-1. 确认预览可以访问（`{agent_cli} whoami` 看预览端口，对该端口请求一次）；打不开就重新启动预览服务。
+1. 确认预览可以访问（`{agent_cli} whoami` 看预览端口，对该端口请求一次）；打不开就重新执行一次 `register --kind preview`，门户会重新拉起服务；仍打不开就用 `{agent_cli} ask` 请管理员处理。
 2. 用技能检查原型页面里有没有未回复的批注，有就先处理并回复。
 
 ## 交付

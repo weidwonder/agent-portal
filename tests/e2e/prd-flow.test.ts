@@ -1,7 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { createServer } from 'node:http'
 import { access, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { git } from '../helpers/gitFixture.js'
@@ -14,7 +13,6 @@ const sha = (b: Buffer | string): string => createHash('sha256').update(b).diges
 // AC-043：一条 PRD 链接从建链接到收回清理的全流程（假运行器 + 真实代理命令 + 真实监听端口），每个环节断言中间产物。
 test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
   const e = await makeEnv()
-  const preview = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>proto</h1>') })
   try {
     // ── 1 建链接：克隆排除、端口、入口文档（人 / AI 各一份）
     const created = await e.api('POST', '/links', prdRequest())
@@ -25,7 +23,6 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     const token: string = link0.token; const key: string = link0.agent_key; const tag: string = link0.envelope_tag
     const root = join(e.cfg.data_dir, 'workspaces', id)
     assert.ok(!(await exists(join(root, 'repo', '.env'))))
-    await new Promise<void>((ok) => preview.listen(link0.preview_port, '127.0.0.1', ok))
 
     const human = await http(e.client, 'GET', '/l/' + token, { headers: { accept: 'text/html,application/xhtml+xml', 'sec-fetch-dest': 'document', 'user-agent': 'Mozilla' } })
     assert.match(human.headers.get('content-type') ?? '', /text\/html/)
@@ -65,7 +62,8 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     assert.ok(start.text.includes('[对方·' + tag))
     assert.ok(!start.text.includes(token) && !start.text.includes(key))
     assert.ok(!start.text.includes((await readFile(join(e.cfg.data_dir, 'guard', 'guard.md'), 'utf8')).slice(0, 40)))
-    assert.ok(start.text.includes('serve.mjs --root ' + join(root, 'preview') + ' --port ' + previewPort))
+    assert.ok(!start.text.includes('serve.mjs'), '预览由门户托管，任务书不让代理启动服务')
+    assert.ok(start.text.includes('http://127.0.0.1:' + previewPort + '/'), '任务书给出预览地址')
     const spec = start.spec!
     assert.deepEqual(spec.confine_rw, [root]); assert.equal(spec.cwd, join(root, 'repo'))
     assert.ok(spec.confine_ro.includes(e.cfg.skills_dir) && spec.confine_ro.some((p) => p.endsWith('/agent-cli')) && spec.confine_ro.some((p) => p.endsWith('/scenarios/prd/tools')))
@@ -207,5 +205,5 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     const scan = [join(e.cfg.data_dir, 'events.log'), join(e.cfg.data_dir, 'links', id, 'events.jsonl'), spec.task_file]
     for (const f of scan) { const t = await readFile(f, 'utf8').catch(() => ''); for (const s of secrets) assert.ok(!t.includes(s), f + ' 含机密') }
     assert.ok((await readdir(join(e.cfg.data_dir, 'links', id))).includes('task.md'))
-  } finally { preview.close(); await e.close() }
+  } finally { await e.close() }
 })
