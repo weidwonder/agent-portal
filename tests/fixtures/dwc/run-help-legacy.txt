@@ -1,0 +1,4 @@
+  dwc-sub run "<任务全文>" [--seat <座位>] [--exclude <座1,座2>] [--not-self] [--task-file <路径>] [--prefer no-usage|usage] [--model <模型>] [--effort <档>]
+      --seat 指定座位（不可用报原因码，不换座）；--exclude 排除座位；--not-self 别用本座位；
+      --task-file 从文件读任务书（上限 1MB，内容逐字节送达）。
+      --model 给这个子会话指定模型（模型档别名如 sonnet/opus，或服务商支持的具体模型名）；

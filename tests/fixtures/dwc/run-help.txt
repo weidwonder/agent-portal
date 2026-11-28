@@ -1,0 +1,3 @@
+dwc-sub run "<任务全文>" [--seat <座位>] [--model <模型>] [--effort <档>]
+  --task-file <路径>  --cwd <目录>  --confine-rw <目录>  --confine-ro <目录>
+  --append-system-prompt-file <文件>  --global-instructions <文件>  --allow-inbound <端口>@<CIDR>
