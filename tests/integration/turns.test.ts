@@ -334,6 +334,18 @@ test('出站脱敏：交付的是脱敏后的文本', async () => withWorld(asyn
   assert.deepEqual(replies.map((m) => m.text), [T07])
 }))
 
+test('重启窗口：回复已写入存档但回合进度没记上时，重进不重复交付同一回合的回复', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一回合回复', { afterMs: 5_000 })
+  await say(w, id, '你好')
+  // 模拟崩溃前已把第 1 回合的回复写进存档
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '第一回合回复', file_ids: [], client_visible: true, takeover: false, turn: 1 })
+  await w.drive(id, 10)
+  const replies = (await visibleAgent(w, id)).filter((m) => m.text === '第一回合回复')
+  assert.equal(replies.length, 1)
+  assert.equal((await w.stores.turn.get(id)).delivered_round, 1, '进度照常记上')
+}))
+
 test('仅同步（deliver_reply=false）：回复只存档，对方不可见', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   w.runner.reply('已收到同步')

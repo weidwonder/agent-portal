@@ -265,8 +265,12 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
           const all = [...text]
           text = all.slice(0, REPLY_HEAD_CHARS).join('') + '\n\n' + renderT13({ chars: all.length, file: name })
         }
-        await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
-        d.emit({ type: 'message', link_id: link.id })
+        // 写入回复与记下 delivered_round 之间崩溃时重进：该回合的回复已在存档里，不再追加第二份。
+        const already = (await stores.messages.readAll(link.id)).some((m) => m.role === 'agent' && m.kind === 'chat' && m.turn === s.round)
+        if (!already) {
+          await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
+          d.emit({ type: 'message', link_id: link.id })
+        }
       } else {
         await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text: reply, file_ids: [], client_visible: false, takeover: false, turn: s.round })
       }

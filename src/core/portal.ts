@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { createLoginGuard, type LoginGuard } from '../http/admin/login.js'
 import { type AdminDeps } from '../http/admin/routes.js'
@@ -253,6 +253,23 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
   const login = createLoginGuard({ passwordHash: config.admin.password_hash, onFlood: (t) => { void alert('login_flood', undefined, t) } })
   let stopTimer: (() => void) | null = null
 
+  /** 启动自检（eng-spec §2.5）：数据目录可写、dwc 命令能运行；不满足就抛错，由入口打印原因并拒绝启动。 */
+  async function preflight(): Promise<void> {
+    const c = cfg()
+    try {
+      await mkdir(c.data_dir, { recursive: true })
+      const probe = join(c.data_dir, '.preflight-' + process.pid)
+      await writeFile(probe, 'ok')
+      await rm(probe, { force: true })
+    } catch (e) { throw new Error('数据目录不可写（' + c.data_dir + '）：' + (e instanceof Error ? e.message : String(e))) }
+    const dwc = c.runner.dwc
+    let r: Awaited<ReturnType<Exec>>
+    try { r = await exec([...dwc.command, 'run', '--help'], { timeoutMs: 30_000 }) } catch (e) {
+      throw new Error('dwc 命令无法运行（' + dwc.command.join(' ') + '）：' + (e instanceof Error ? e.message : String(e)))
+    }
+    if (r.exitCode !== 0) throw new Error('dwc 命令 --help 以退出码 ' + r.exitCode + ' 结束（' + dwc.command.join(' ') + '）')
+  }
+
   /** 上次运行在准备工作区的过程中中断的链接：转 prepare_failed，管理台才有「重试」可点。 */
   async function failInterruptedPreparations(): Promise<void> {
     for (const l of await stores.links.list()) {
@@ -278,6 +295,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       }
     },
     async start() {
+      await preflight()
       await ensureGuardFiles(cfg().data_dir, coreTextDir)
       await refreshPortPool()
       await failInterruptedPreparations()

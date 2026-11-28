@@ -187,6 +187,22 @@ test('FR-018 预览复测每 60 秒：定时器间隔略短于 60 秒也不跳�
   } finally { await e.close() }
 })
 
+test('FR-028 启动自检：数据目录不可写或 dwc 命令跑不起来时拒绝启动并说明原因', async () => {
+  const bad = await makeEnv({ portal: { exec: async () => { throw new Error('spawn dwc ENOENT') } } }).then(
+    async (e) => { await e.close(); return null }, (err: Error) => err)
+  assert.match(String(bad?.message), /dwc 命令无法运行.*ENOENT/)
+  const code = await makeEnv({ portal: { exec: async () => ({ stdout: '', stderr: '', exitCode: 2 }) } }).then(
+    async (e) => { await e.close(); return null }, (err: Error) => err)
+  assert.match(String(code?.message), /退出码 2/)
+  const e = await makeEnv()
+  try {
+    const { createPortal } = await import('../../src/core/portal.js')
+    const asFile = join(e.tmp.dir, 'not-a-dir'); await writeFile(asFile, 'x')
+    const p = await createPortal({ config: { ...e.cfg, data_dir: join(asFile, 'sub') }, exec: async () => ({ stdout: 'usage', stderr: '', exitCode: 0 }), fakeRunner: e.fake })
+    await assert.rejects(p.start(), /数据目录不可写/)
+  } finally { await e.close() }
+})
+
 test('AC-037 并发上限：超出的首条消息排队收 T08，名额空出后自动开始', async () => {
   const e = await makeEnv({ config: { limits: { max_active_turns: 1 } } })
   try {
