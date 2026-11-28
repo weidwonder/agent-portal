@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { createLoginGuard, type LoginGuard } from '../http/admin/login.js'
 import { type AdminDeps } from '../http/admin/routes.js'
 import { systemOpener } from '../http/admin/files.js'
-import { createAskEngine, raiseAlert, SYSTEM_RESTORE, type EngineDeps } from '../engine/asks.js'
+import { createAskEngine, raiseAlert, type EngineDeps } from '../engine/asks.js'
 import { createExternalEvents } from '../engine/external.js'
 import { createIpGuard } from '../engine/ipguard.js'
 import { createAlerter, recoverActiveLinks } from '../engine/lifecycle.js'
@@ -258,9 +258,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
         readLog: (id, tail) => admin.logTail(id, tail),
         requests: (id) => stores.requests.readAll(id),
         unpause: async (id) => {
-          const l = await stores.links.get(id)
-          if (!l?.paused) return
-          await asks.answer(l.paused.ask_id, [{ index: 0, selected: [SYSTEM_RESTORE] }])
+          await asks.restoreUsage(id)
         },
         capabilities: () => ({ allow_unconfined: cfg().allow_unconfined, claude_enabled: cfg().runner.claude.enabled }),
         ...over,

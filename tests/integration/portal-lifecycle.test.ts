@@ -84,6 +84,26 @@ test('AC-048 用量暂停：超限暂停并建系统求助；对方发话得 T09
   } finally { await e.close() }
 })
 
+test('AC-048 答「保持暂停」后链接仍暂停，详情页「恢复」随时可用（不依赖已结束的求助）', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e, { limits: { daily_turns: 1 } })
+    e.fake.reply('唯一一回合')
+    await say(e, l, '第一句')
+    await drive(e, async () => (await disk(e, l.id)).paused !== undefined, { what: '暂停' })
+    const ask = (await e.api('GET', '/asks?status=pending')).json[0]
+    const keep = await e.api('POST', '/asks/' + ask.id + '/answer', { answers: [{ index: 0, selected: ['保持暂停'] }] })
+    assert.equal(keep.status, 200)
+    assert.ok((await disk(e, l.id)).paused, '保持暂停后仍暂停')
+    e.fake.reply('恢复后')
+    const un = await e.api('POST', '/links/' + l.id + '/unpause')
+    assert.equal(un.status, 200, un.text)
+    const after = await disk(e, l.id)
+    assert.equal(after.paused, undefined); assert.equal(after.limits.daily_turns, 2)
+    assert.equal((await e.api('GET', '/links/' + l.id)).json.actions.unpause, false)
+  } finally { await e.close() }
+})
+
 test('AC-037 并发上限：超出的首条消息排队收 T08，名额空出后自动开始', async () => {
   const e = await makeEnv({ config: { limits: { max_active_turns: 1 } } })
   try {
