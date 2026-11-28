@@ -1,0 +1,49 @@
+{
+  "name": "prd",
+  "title": "PRD 与原型对话",
+  "summary": "产品经理和代理对话，写出 PRD 与可点击原型",
+  "card": {
+    "description": "你和代理用日常业务语言对话，它会逐步问清需求，写出 PRD 文档，并做出可以点击的原型；你可以直接在原型页面上写批注，代理会按批注修改。",
+    "artifacts": [
+      "PRD 文档",
+      "可点击原型",
+      "批注与处理记录"
+    ],
+    "notes": [
+      "代理遇到只有你能回答的问题时，会放进求助收件箱，等你答复后继续。",
+      "你只能通过链接里的指引与代理对话，代理看不到你电脑上的其他内容。",
+      "链接有效期内可以隔天回来继续使用。"
+    ]
+  },
+  "params": [
+    {
+      "key": "project",
+      "label": "项目",
+      "required": true,
+      "type": "project",
+      "help": "选择要写 PRD 的项目"
+    },
+    {
+      "key": "branch",
+      "label": "分支",
+      "required": true,
+      "type": "branch",
+      "depends_on": "project",
+      "help": "代理在这个分支的副本上工作"
+    }
+  ],
+  "workspace": {
+    "kind": "git-clone",
+    "project_param": "project",
+    "branch_param": "branch"
+  },
+  "access": {
+    "ro": [
+      "{scenario_dir}/tools"
+    ]
+  },
+  "runner": {
+    "model": "sonnet"
+  },
+  "merge_hint": "代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认"
+}
