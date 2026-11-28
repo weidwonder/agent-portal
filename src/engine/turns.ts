@@ -1,0 +1,343 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { Readable } from 'node:stream'
+import type { Stores } from '../store/index.js'
+import { idleTurn } from '../store/turn.js'
+import { composeBatch, composeTask } from '../tasks/compose.js'
+import type { PortalEvent } from '../types/events.js'
+import type { LinkId, LinkRecord } from '../types/link.js'
+import type { QueueItem, TurnState } from '../types/message.js'
+import { type Runner, type RunnerRef, type RunnerStartSpec, RunnerRefused, type TurnSnapshot } from '../types/runner.js'
+import type { ScenarioManifest } from '../types/scenario.js'
+import type { Clock } from '../util/clock.js'
+import type { Ids } from '../util/ids.js'
+import { withLink } from '../util/mutex.js'
+import type { Alerter } from './lifecycle.js'
+import type { UsageGuard } from './usage.js'
+
+/** 对方可见固定文字（eng-spec §3.6 的 T08、T09、T12）；编号以外的中文不在这里出现。 */
+export const FIXED_TEXT = {
+  T08: '现在咨询的人比较多，请稍等片刻',
+  T09: '这个链接暂时需要管理员处理，我已通知他，请稍候',
+  T12: '稍等，我这边处理一下',
+} as const
+
+export interface TurnEngine {
+  /** 推进一个链接的回合状态机；持链接锁，幂等，可随时多次调用。 */
+  tick(id: LinkId): Promise<void>
+  /** 客户端消息已入队（或因接管、暂停另行处理）后调用：暂停期间回 T09，随后 tick。 */
+  onClientMessage(id: LinkId): Promise<void>
+}
+
+export interface TurnDeps {
+  stores: Stores
+  clock: Clock
+  ids: Ids
+  config: { limits: { max_active_turns: number | null; turn_minutes: number } }
+  runnerFor(link: LinkRecord): Runner
+  /** 首次起会话前选座；选不出返回 null。 */
+  selectSeat(link: LinkRecord): Promise<string | null>
+  /** 任务书的渲染输入：场景清单、通用说明与场景 instruction（均已渲染）。 */
+  taskContext(link: LinkRecord): Promise<{ manifest: ScenarioManifest; texts: { preamble: string; instruction?: string } }>
+  /** 组装起会话规格（工作区、限定、守则、入站放行）；task_file 已由引擎写好。 */
+  buildSpec(link: LinkRecord, a: { task_text: string; task_file: string; seat: string }): Promise<RunnerStartSpec>
+  /** 出站脱敏：返回应当交付的文本（命中时已换成固定等待语并告警）。 */
+  scanReply(link: LinkRecord, reply: string): Promise<string>
+  usage: UsageGuard
+  alert: Alerter
+  emit(e: PortalEvent): void
+  /** 轮询间隔，默认核验期 1 秒、回合期 3 秒。 */
+  pollMs?: { sending: number; running: number }
+}
+
+const VERIFY_MS = 20_000
+const RETRY_DELAYS_MS = [5_000, 30_000, 120_000]
+const MAX_REPLY_BYTES = 64 * 1024
+const REPLY_HEAD_CHARS = 2000
+const GATE = '__turn-gate__'
+
+type StepResult = 'again' | 'stop'
+
+export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; dispose(): void; whenIdle(): Promise<void> } {
+  const { stores } = d
+  const now = (): Date => d.clock.now()
+  const iso = (): string => now().toISOString()
+  const poll = d.pollMs ?? { sending: 1000, running: 3000 }
+
+  const retryAt = new Map<LinkId, number>() // 起会话失败后的下一次尝试时间；进程重启后丢失，立即重试无害
+  const timers = new Map<LinkId, () => void>()
+  const starting = new Set<LinkId>() // 已通过并发闸门、尚未写下 sending 的链接
+  const queued = new Set<LinkId>()
+  const timedOut = new Set<string>()
+  const background = new Set<Promise<void>>() // 定时器与腾出名额后触发的 tick，whenIdle 等它们结束
+  let disposed = false
+
+  function kick(id: LinkId): void {
+    const p: Promise<void> = tick(id).catch(() => {}).finally(() => { background.delete(p) })
+    background.add(p)
+  }
+
+  function schedule(id: LinkId, ms: number): void {
+    if (disposed) return
+    timers.get(id)?.()
+    timers.set(id, d.clock.setTimer(() => { timers.delete(id); kick(id) }, ms))
+  }
+
+  const ref = (link: LinkRecord): RunnerRef => ({ kind: link.runner, name: link.agent.session_name! })
+
+  async function setTurn(id: LinkId, t: TurnState): Promise<void> { await stores.turn.save(id, t) }
+
+  async function pendingItems(id: LinkId): Promise<QueueItem[]> {
+    return (await stores.queue.read(id)).filter((q) => q.status === 'pending')
+  }
+
+  async function batchOf(link: LinkRecord, items: QueueItem[]): Promise<ReturnType<typeof composeBatch>> {
+    return composeBatch(link, items, { files: await stores.files.list(link.id) })
+  }
+
+  async function markItems(id: LinkId, ids: string[], from: QueueItem['status'][], patch: Partial<QueueItem>, clear: (keyof QueueItem)[] = []): Promise<void> {
+    const items = await stores.queue.read(id)
+    let changed = false
+    for (const it of items) {
+      if (ids.includes(it.id) && from.includes(it.status)) {
+        Object.assign(it, patch); for (const k of clear) delete it[k]; changed = true
+      }
+    }
+    if (changed) await stores.queue.save(id, items)
+  }
+
+  async function sendVisible(link: LinkRecord, text: string): Promise<void> {
+    await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: [], client_visible: true, takeover: false })
+    d.emit({ type: 'message', link_id: link.id })
+  }
+
+  async function setRunnerFailed(link: LinkRecord, code: 'runner_failed', text: string, notifyClient: boolean): Promise<void> {
+    retryAt.delete(link.id)
+    await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
+    await d.alert(code, link.id, text)
+    if (notifyClient) await sendVisible(link, FIXED_TEXT.T12)
+    d.emit({ type: 'link_updated', link_id: link.id })
+  }
+
+  /** 起会话 / 发送 / 会话消失的失败处置：RunnerRefused 立即失败，其余按 5 秒、30 秒、2 分钟退避，用尽后失败并向对方交付 T12。 */
+  async function onFailure(link: LinkRecord, err: unknown): Promise<void> {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (err instanceof RunnerRefused) {
+      await setRunnerFailed(link, 'runner_failed', '运行器拒绝启动（' + err.code + '）：' + msg, true)
+      return
+    }
+    const n = link.agent.start_failures + 1
+    await stores.links.update(link.id, (l) => { l.agent.start_failures = n })
+    if (n > RETRY_DELAYS_MS.length) {
+      await setRunnerFailed(link, 'runner_failed', '起会话重试 ' + RETRY_DELAYS_MS.length + ' 次仍失败：' + msg, true)
+      return
+    }
+    const delay = RETRY_DELAYS_MS[n - 1]
+    retryAt.set(link.id, now().getTime() + delay)
+    await stores.events.append(link.id, { kind: 'runner_retry', text: '第 ' + n + ' 次失败，' + delay / 1000 + ' 秒后重试：' + msg })
+    schedule(link.id, delay)
+  }
+
+  async function safePoll(link: LinkRecord): Promise<TurnSnapshot> {
+    try { return await d.runnerFor(link).poll(ref(link)) } catch (e) {
+      return { state: 'failed', round: 0, reply: null, detail: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /** 并发闸门：在 max_active_turns 之内占一个名额。占到返回 true；占不到把链接记进排队集合。 */
+  async function acquireSlot(id: LinkId): Promise<boolean> {
+    const max = d.config.limits.max_active_turns
+    if (max === null) return true
+    return withLink(GATE, async () => {
+      let busy = starting.size
+      for (const l of await stores.links.list()) {
+        if (l.id === id || starting.has(l.id)) continue
+        if ((await stores.turn.get(l.id)).phase !== 'idle') busy++
+      }
+      if (busy >= max) return false
+      starting.add(id)
+      return true
+    })
+  }
+
+  async function startIdle(link: LinkRecord, t: TurnState): Promise<StepResult> {
+    if (link.mode !== 'auto' || link.paused) return 'stop'
+    const items = await pendingItems(link.id)
+    if (items.length === 0) { queued.delete(link.id); return 'stop' }
+    const wait = retryAt.get(link.id)
+    if (wait !== undefined && now().getTime() < wait) return 'stop'
+    if (!(await acquireSlot(link.id))) {
+      if (!queued.has(link.id)) { queued.add(link.id); await sendVisible(link, FIXED_TEXT.T08) }
+      return 'stop'
+    }
+    queued.delete(link.id)
+    try {
+      const batch = await batchOf(link, items)
+      let roundBefore = 0
+      const runner = d.runnerFor(link)
+      if (!link.agent.session_name) {
+        const seat = link.seat ?? (await d.selectSeat(link))
+        if (!seat) {
+          await d.alert('no_seat', link.id, '没有可用席位')
+          await onFailure(link, new Error('no_seat'))
+          return 'stop'
+        }
+        const ctx = await d.taskContext(link)
+        const taskText = composeTask(link, ctx.manifest, batch.text, ctx.texts)
+        const taskFile = stores.paths.linkFile(link.id, 'task.md')
+        await mkdir(dirname(taskFile), { recursive: true })
+        await writeFile(taskFile, taskText)
+        let started: RunnerRef
+        try {
+          started = await runner.start(await d.buildSpec(link, { task_text: taskText, task_file: taskFile, seat }))
+        } catch (e) { await onFailure(link, e); return 'stop' }
+        link = await stores.links.update(link.id, (l) => {
+          l.agent.session_name = started.name; l.agent.started_at = iso(); l.agent.start_failures = 0; l.seat = seat
+        })
+      } else {
+        roundBefore = (await safePoll(link)).round
+        try { await runner.send(ref(link), batch.text) } catch (e) { await onFailure(link, e); return 'stop' }
+        link = await stores.links.update(link.id, (l) => { l.agent.resumes += 1; l.agent.start_failures = 0 })
+      }
+      retryAt.delete(link.id)
+      await markItems(link.id, items.map((i) => i.id), ['pending'], { status: 'sent', batch_id: batch.batch_id })
+      await setTurn(link.id, {
+        phase: 'sending', batch_id: batch.batch_id, item_ids: items.map((i) => i.id), deliver_reply: batch.deliver_reply,
+        round_before: roundBefore, sent_at: iso(), verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString(),
+        resend_done: false, delivered_round: t.delivered_round,
+      })
+      return 'again'
+    } finally { starting.delete(link.id) }
+  }
+
+  async function stepSending(link: LinkRecord, t: TurnState): Promise<StepResult> {
+    const s = await safePoll(link)
+    if (s.state === 'running' || s.round > t.round_before) { await setTurn(link.id, { ...t, phase: 'running' }); return 'again' }
+    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail); return 'stop' }
+    if (t.verify_deadline && now().getTime() <= Date.parse(t.verify_deadline)) return 'stop'
+    if (!t.resend_done) {
+      const items = (await stores.queue.read(link.id)).filter((q) => t.item_ids.includes(q.id))
+      const batch = await batchOf(link, items)
+      try { await d.runnerFor(link).send(ref(link), '[批次 ' + t.batch_id + '] ' + batch.text) } catch (e) { await handleRunnerFailure(link, t, e instanceof Error ? e.message : String(e)); return 'stop' }
+      await setTurn(link.id, { ...t, resend_done: true, verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString() })
+      return 'stop'
+    }
+    await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
+    await d.alert('send_unverified', link.id, '批次 ' + t.batch_id + ' 发送后两次核验都没有看到会话在跑')
+    await setTurn(link.id, { ...t, phase: 'idle', blocked: 'runner_failed' }) // 条目保持 sent
+    d.emit({ type: 'link_updated', link_id: link.id })
+    return 'stop'
+  }
+
+  /** 回合中会话失败或消失：本批条目退回 pending、回合回到空闲，再按起会话失败的计数与退避处理。 */
+  async function handleRunnerFailure(link: LinkRecord, t: TurnState, detail?: string): Promise<void> {
+    await markItems(link.id, t.item_ids, ['sent'], { status: 'pending' }, ['batch_id'])
+    await setTurn(link.id, { ...idleTurn(), delivered_round: t.delivered_round })
+    await onFailure(link, new Error(detail ?? 'session failed'))
+  }
+
+  async function stepRunning(link: LinkRecord, t: TurnState): Promise<StepResult> {
+    const s = await safePoll(link)
+    if (s.state === 'idle' && s.round > t.round_before) { await finish(link, t, s); return 'stop' }
+    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail); return 'stop' }
+    const key = link.id + ':' + t.batch_id
+    if (t.sent_at && !timedOut.has(key) && now().getTime() - Date.parse(t.sent_at) > d.config.limits.turn_minutes * 60_000) {
+      timedOut.add(key)
+      await d.alert('turn_timeout', link.id, '回合已超过 ' + d.config.limits.turn_minutes + ' 分钟仍未结束')
+    }
+    return 'stop'
+  }
+
+  /** 回合完成：去重、脱敏、交付或只存档、条目置 done、计数；接管等待则转 manual。 */
+  async function finish(link: LinkRecord, t: TurnState, s: TurnSnapshot): Promise<void> {
+    if (s.round <= t.delivered_round) {
+      await markItems(link.id, t.item_ids, ['sent'], { status: 'done' })
+      await setTurn(link.id, { ...idleTurn(), delivered_round: t.delivered_round })
+      return
+    }
+    const reply = s.reply ?? ''
+    if (reply.trim()) {
+      if (t.deliver_reply) {
+        let text = await d.scanReply(link, reply)
+        const fileIds: string[] = []
+        if (Buffer.byteLength(text) > MAX_REPLY_BYTES) {
+          const fileId = d.ids.fileId(); const name = 'reply-' + s.round + '.md'
+          const w = await stores.files.writeBodyStream(link.id, fileId, name, Readable.from([Buffer.from(text)]), Buffer.byteLength(text))
+          await stores.files.add(link.id, { id: fileId, name, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client' })
+          fileIds.push(fileId)
+          text = [...text].slice(0, REPLY_HEAD_CHARS).join('')
+        }
+        await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
+        d.emit({ type: 'message', link_id: link.id })
+      } else {
+        await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text: reply, file_ids: [], client_visible: false, takeover: false, turn: s.round })
+      }
+    }
+    await markItems(link.id, t.item_ids, ['sent'], { status: 'done' })
+    await setTurn(link.id, { ...idleTurn(), delivered_round: s.round })
+    const elapsed = t.sent_at ? Math.max(0, now().getTime() - Date.parse(t.sent_at)) : 0
+    await stores.links.update(link.id, (l) => {
+      l.agent.turns += 1; l.agent.running_ms += elapsed; l.agent.last_turn_at = iso(); l.agent.start_failures = 0
+      if (l.mode === 'takeover_pending') l.mode = 'manual'
+    })
+    const after = (await stores.links.get(link.id))!
+    if (after.mode === 'manual') {
+      // 接管等待期间到达、尚未发出的条目不再交给代理：标 folded 并以 batch_id=takeover 标记，交还时由接管模块并入同步。
+      const ids = (await pendingItems(link.id)).map((q) => q.id)
+      await markItems(link.id, ids, ['pending'], { status: 'folded', batch_id: 'takeover' })
+    }
+    d.emit({ type: 'link_updated', link_id: link.id })
+  }
+
+  /** 持链接锁的单次调度；返回本次是否完成了一个回合（调用方在锁外做用量检查）。 */
+  async function tickLocked(id: LinkId): Promise<boolean> {
+    for (let guard = 0; guard < 8; guard++) {
+      const link = await stores.links.get(id)
+      if (!link || link.status !== 'active' || link.agent.runner_failed) return false
+      const t = await stores.turn.get(id)
+      let r: StepResult
+      if (t.phase === 'idle') r = await startIdle(link, t)
+      else if (t.phase === 'sending') r = await stepSending(link, t)
+      else {
+        r = await stepRunning(link, t)
+        if ((await stores.turn.get(id)).phase === 'idle' && (await stores.turn.get(id)).delivered_round > t.delivered_round) return true
+      }
+      if (r === 'stop') return false
+    }
+    return false
+  }
+
+  async function tick(id: LinkId): Promise<void> {
+    if (disposed) return
+    const finished = await withLink(id, () => tickLocked(id))
+    if (finished) {
+      const link = await stores.links.get(id)
+      if (link) await d.usage.afterTurn(link)
+      for (const other of [...queued]) if (other !== id) kick(other)
+      await tick(id) // 队列里可能又有新条目
+      return
+    }
+    const t = await stores.turn.get(id)
+    if (t.phase === 'sending') schedule(id, poll.sending)
+    else if (t.phase === 'running') schedule(id, poll.running)
+  }
+
+  return {
+    tick,
+    async onClientMessage(id) {
+      const link = await stores.links.get(id)
+      if (!link) return
+      if (link.paused) {
+        await withLink(id, async () => {
+          const since = Date.parse(link.paused!.at)
+          const told = (await stores.messages.readAll(id)).some((m) => m.text === FIXED_TEXT.T09 && Date.parse(m.ts) >= since)
+          if (!told) await sendVisible(link, FIXED_TEXT.T09)
+        })
+      }
+      await tick(id)
+    },
+    queuedCount: () => queued.size,
+    dispose() { disposed = true; for (const c of timers.values()) c(); timers.clear() },
+    async whenIdle() { while (background.size > 0) await Promise.all([...background]) },
+  }
+}
