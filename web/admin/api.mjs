@@ -11,8 +11,8 @@ export class ApiError extends Error {
 function describe(status, body) {
   if (body && typeof body === 'object') {
     if (Array.isArray(body.errors) && body.errors.length) return body.errors.join('；')
-    if (typeof body.error === 'string') return body.error
     if (typeof body.message === 'string') return body.message
+    if (typeof body.error === 'string') return body.error
   }
   return '请求失败（' + status + '）'
 }
