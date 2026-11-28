@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadConfig, resolveConfigPath } from './config/load.js'
@@ -59,7 +60,8 @@ async function checkFw(path: string): Promise<number> {
 function renderPlist(path: string): number {
   const tpl = readFileSync(join(REPO, 'deploy', 'com.agent-portal.plist.tpl'), 'utf8')
   const nodeDir = dirname(process.execPath)
-  const pathDirs = [...new Set([nodeDir, '/opt/homebrew/bin', '/opt/homebrew/opt/node@22/bin', '/usr/local/bin', '/usr/bin', '/bin'])]
+  // dwc 默认装在 ~/.local/bin，launchd 的默认 PATH 不含它
+  const pathDirs = [...new Set([nodeDir, join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/opt/homebrew/opt/node@22/bin', '/usr/local/bin', '/usr/bin', '/bin'])]
   const vars: Record<string, string> = {
     LABEL: 'com.agent-portal', NODE: process.execPath, REPO, CONFIG: resolve(path), PATH: pathDirs.join(':'), LOG_DIR: join(REPO, 'data', 'logs'),
   }

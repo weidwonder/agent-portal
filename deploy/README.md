@@ -11,7 +11,7 @@
 ## 管理员口令
 
 ```sh
-printf '%s\n' '<口令，至少 8 个字符>' | npm run cli -- init-admin --config config.json
+printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --config config.json
 ```
 
 口令只以 scrypt 哈希写进 `admin.password_hash`，明文不落盘。改口令后必须重启进程才生效（`SIGHUP` 重载会保留旧哈希，并在输出里列出 `admin.password_hash` 被忽略）。
@@ -29,15 +29,15 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run cli -- init-admin --conf
 1. 在 dwc 的 `config.toml` 的 `[sub] allow_inbound` 里声明端口池内每个端口与每个网段，形态 `<端口>@<网段>`（例如 `7310@192.168.0.0/16`，范围与网段取 `config.json` 的 `preview_ports`、`inbound.cidrs`）。
 2. 由管理员本人在终端执行 `dwc install --system`，不在前面加 `sudo`。
 3. 对工作区根做一次 `dwc grant <data_dir>/workspaces`。
-4. 回到仓库根自检：`npm run cli -- check-firewall --config config.json`，退出码 0 才表示放行条齐全。
+4. 回到仓库根自检：`npm run -s cli -- check-firewall --config config.json`，退出码 0 才表示放行条齐全。
 
 端口池或网段变更要重复 1–2，并同步改 `config.json`。自检未通过时服务照常启动，但建链接返回 409 并带上面的步骤，`events.log` 记 `port_pool_missing`；补齐后向进程发 `SIGHUP` 重载即恢复。
 
 ## 检查与常驻
 
 ```sh
-npm run cli -- check-config --config config.json        # 配置、场景目录、核心文本与全局说明的静态检查
-npm run cli -- render-plist --config config.json > ~/Library/LaunchAgents/com.agent-portal.plist
+npm run -s cli -- check-config --config config.json     # 配置、场景目录、核心文本与全局说明的静态检查
+npm run -s cli -- render-plist --config config.json > ~/Library/LaunchAgents/com.agent-portal.plist
 plutil -lint ~/Library/LaunchAgents/com.agent-portal.plist
 mkdir -p data/logs
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.agent-portal.plist
