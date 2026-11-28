@@ -1,0 +1,464 @@
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+import type { AskView, LinkDetail, LinkRow, ScenarioCard } from '../../src/types/api.js'
+import type { MessageRecord } from '../../src/types/message.js'
+import { sampleLink } from '../helpers/sampleLink.js'
+import { FDocument, FElement, FNode } from './fakeDom.js'
+
+// 管理台冒烟（AC-018 AC-019 AC-038 AC-030 界面侧）：
+// 用最小 DOM 替身 + 假 fetch + 假 EventSource 驱动真实的 web/admin 模块，断言结构、事件接线与显隐。
+// 未覆盖：真实浏览器排版（列宽逐列一致、左右布局）——座位沙箱不允许运行浏览器，留给联调。
+
+const WEB = join(import.meta.dirname, '../../web/admin')
+const doc = new FDocument()
+;(globalThis as any).document = doc
+;(globalThis as any).Node = FNode
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const flush = async () => { for (let i = 0; i < 6; i++) await sleep(5) }
+
+// ---------- 假后端 ----------
+interface Call { method: string; path: string; body?: any }
+interface World {
+  authed: boolean; me: Record<string, unknown>; rows: LinkRow[]; detail: LinkDetail; pending: AskView[]; history: AskView[]
+  scenarios: ScenarioCard[]; calls: Call[]; es: FakeES | null; createError?: { status: number; body: unknown }; mergeConflictOnce: boolean
+}
+class FakeES {
+  static last: FakeES | null = null
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  closed = false
+  constructor(public url: string) { FakeES.last = this; queueMicrotask(() => this.onopen?.()) }
+  close() { this.closed = true }
+  emit(ev: unknown) { this.onmessage?.({ data: JSON.stringify(ev) }) }
+}
+
+const msg = (seq: number, role: MessageRecord['role'], text: string, over: Partial<MessageRecord> = {}): MessageRecord =>
+  ({ seq, ts: '2026-11-26T02:05:00.000Z', role, kind: 'chat', text, file_ids: [], client_visible: true, takeover: false, ...over })
+
+const ask = (id: string, over: Partial<AskView> = {}): AskView => ({
+  id, ts: new Date().toISOString(), status: 'pending', origin: 'agent', hold_text: '稍等，因为项目里没写审批级数，我在请管理员确认。',
+  reason: '审批级数没写', verb: '确认', matter: '审批级数', background: '项目文档里没有写审批最多分几级。', tried: ['读了 12 份文档', '搜了代码'],
+  questions: [
+    { header: '审批级数', question: '最多几级？', kind: 'single', options: [{ label: '两级', description: '' }, { label: '三级', description: '' }] },
+    { header: '通知对象', question: '通知谁？', kind: 'multi', options: [{ label: '申请人', description: '' }, { label: '主管', description: '' }] },
+    { header: '补充', question: '还有别的规则吗？', kind: 'free' },
+  ],
+  link_id: 'lk_00000001', link_label: '产品经理乙', ...over,
+})
+
+function makeWorld(): World {
+  const link = sampleLink({ label: '产品经理甲', client: { ip: '192.168.50.31', host_name: '甲的电脑', ips_seen: [] }, params: { project: 'Ace', branch: 'feat/x' } })
+  const row = (id: string, label: string, st: LinkRow['display_status'], over: Partial<LinkRow> = {}): LinkRow => ({
+    id, label, client: { ip: '10.0.0.' + id.length }, ip_lock: { locked: false }, scenario: 'prd', params: { project: 'Ace', branch: 'feat/' + id },
+    display_status: st, expires_in_days: 7, self_test: false, mode: 'auto', last_activity: new Date().toISOString(), ...over,
+  })
+  return {
+    authed: false, me: { admin_name: '管理员' }, calls: [], es: null, mergeConflictOnce: false,
+    rows: [row('a', '产品经理甲', 'work'), row('bb', '产品经理乙', 'help'), row('ccc', '产品经理丙', 'work'), row('dddd', '产品经理丁', 'expired')],
+    detail: {
+      link, display_status: 'work', messages: [msg(1, 'client', '我想给开票加红冲'), msg(2, 'agent', '先确认三件事'), msg(3, 'admin', '金额不能大于原发票'), msg(4, 'system', '代理开始整理 PRD')],
+      session: { name: 'ps-1', turns: 4, resumes: 1, running_ms: 7_200_000, runner_failed: false }, artifacts: [
+        { id: 'art_1', kind: 'preview', title: '原型预览', note: '3 页', registered_at: '', url: 'http://192.168.50.20:7311/', port: 7311, reachable: true }],
+      files: [{ id: 'f_1', name: '流程图.png', bytes: 2048, sha256: 'x', ts: '2026-11-26T02:05:00.000Z', direction: 'client_to_agent' },
+        { id: 'f_2', name: 'PRD.docx', bytes: 4096, sha256: 'y', ts: '2026-11-26T02:06:00.000Z', direction: 'agent_to_client' }],
+      asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, release: false, ip_lock: true, merge_back: true },
+    },
+    pending: [], history: [ask('old_1', { status: 'answered', answers: [{ index: 0, selected: ['保留'] }], answered_at: '2026-11-25T08:00:00.000Z' })],
+    scenarios: [
+      { name: 'prd', title: 'PRD 与原型对话', summary: '写 PRD 与原型', card: { description: '和代理一起写 PRD', artifacts: ['PRD 文件'], notes: ['代理只能接触指定项目'] },
+        params: [{ key: 'project', label: '项目', required: true, type: 'project' }, { key: 'branch', label: '分支', required: true, type: 'branch', depends_on: 'project' }] },
+      { name: 'walk', title: '验收走查', summary: '逐条核对', card: { description: '走查', artifacts: [], notes: [] }, params: [{ key: 'list', label: '清单', required: true, type: 'string' }] },
+    ],
+  }
+}
+
+function backend(w: World) {
+  const json = (status: number, body: unknown) => ({
+    ok: status < 400, status, headers: { get: () => 'application/json' }, text: async () => (body === undefined ? '' : JSON.stringify(body)),
+  })
+  return async (url: string, init: { method: string; body?: string }) => {
+    const path = url.replace('/admin/api', '')
+    const body = init.body ? JSON.parse(init.body) : undefined
+    w.calls.push({ method: init.method, path, body })
+    if (path === '/login') return body.password === 'pw' ? (w.authed = true, json(200, { ok: true })) : json(401, { error: 'bad' })
+    if (!w.authed) return json(401, { error: 'unauthorized' })
+    if (path === '/me') return json(200, w.me)
+    if (path === '/logout') { w.authed = false; return json(200, {}) }
+    if (path === '/links' && init.method === 'GET') return json(200, w.rows)
+    if (path === '/links' && init.method === 'POST') return w.createError ? json(w.createError.status, w.createError.body) : json(200, { link: sampleLink(), url: 'http://192.168.50.20:7300/l/TTTT', words: '请打开此链接：http://192.168.50.20:7300/l/TTTT' })
+    if (path === '/scenarios') return json(200, w.scenarios)
+    if (path.startsWith('/scenarios/prd/options')) return json(200, path.includes('param=project') ? ['Ace', 'Other'] : ['main', 'feat/x'])
+    if (path === '/asks?status=pending') return json(200, w.pending)
+    if (path === '/asks?status=history') return json(200, w.history)
+    const am = /^\/asks\/([^/]+)\/answer$/.exec(path)
+    if (am) {
+      const a = w.pending.find((x) => x.id === am[1])!
+      w.pending = w.pending.filter((x) => x !== a)
+      w.history.unshift({ ...a, status: 'answered', answers: body.answers, answered_at: new Date().toISOString() })
+      return json(200, {})
+    }
+    if (path === '/links/lk_00000001') return json(200, w.detail)
+    if (path === '/notify-test') { queueMicrotask(() => w.es?.emit({ type: 'notify_test' })); return json(200, {}) }
+    if (path === '/settings') return json(200, init.method === 'PUT' ? body : { admin_name: '管理员' })
+    if (path === '/links/lk_00000001/merge-preview') return json(200, {
+      files: [{ path: 'docs/prd.md', status: 'added', is_doc: true }, { path: 'package.json', status: 'modified', is_doc: false }],
+      commits_hint: 2, target_branch: 'portal/lk_00000001', digest: 'D1', merge_hint: '合回前先看 package.json',
+    })
+    if (path === '/links/lk_00000001/merge-back') {
+      if (w.mergeConflictOnce) { w.mergeConflictOnce = false; return json(409, { error: '改动清单已变化' }) }
+      return json(200, { branch: 'portal/lk_00000001' })
+    }
+    return json(200, {})
+  }
+}
+
+// ---------- 浏览器能力替身 ----------
+function browser(permission = 'granted') {
+  const log = { notes: [] as { title: string; body?: string }[], starts: 0, hash: '#/links', hashListeners: [] as (() => void)[] }
+  class Notif {
+    static permission = permission
+    static async requestPermission() { return Notif.permission }
+    constructor(title: string, o?: { body?: string }) { log.notes.push({ title, body: o?.body }) }
+  }
+  class Audio {
+    currentTime = 0; destination = {}
+    createOscillator() { return { frequency: { value: 0 }, connect() {}, start() { log.starts++ }, stop() {} } }
+    createGain() { return { gain: { value: 0 }, connect() {} } }
+  }
+  const store = new Map<string, string>()
+  return {
+    log, Notif,
+    env: {
+      Notification: Notif, AudioContext: Audio, EventSource: FakeES,
+      storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) } },
+      getHash: () => log.hash, setHash: (h: string) => { log.hash = h; for (const f of log.hashListeners) f() },
+      onHashChange: (f: () => void) => { log.hashListeners.push(f) },
+    },
+  }
+}
+
+const apps: { notifier: { stopFlash(): void } }[] = []
+afterEach(() => { for (const a of apps.splice(0)) a.notifier.stopFlash(); doc.body.replaceChildren(); doc.title = '管理台' })
+
+async function boot(opts: { world?: World; permission?: string; authed?: boolean } = {}) {
+  const w = opts.world ?? makeWorld()
+  w.authed = opts.authed ?? true
+  const b = browser(opts.permission)
+  const root = doc.createElement('div')
+  doc.body.append(root)
+  const { startApp } = await import('../../web/admin/app.mjs')
+  const app = startApp({ ...b.env, root, fetchImpl: backend(w) })
+  apps.push(app)
+  await flush()
+  w.es = FakeES.last
+  const q = (sel: string): FElement => { const e = doc.body.querySelector(sel); assert.ok(e, '找不到 ' + sel); return e }
+  const all = (sel: string) => doc.body.querySelectorAll(sel)
+  const go = async (hash: string) => { b.env.setHash(hash); await flush() }
+  return { w, b, app, q, all, go, root }
+}
+
+describe('管理台冒烟', () => {
+  it('静态：入口引用齐全，源码不用 innerHTML 等拼 HTML 的写法', () => {
+    const html = readFileSync(join(WEB, 'index.html'), 'utf8')
+    assert.match(html, /href="style\.css"/)
+    assert.match(html, /from '\.\/app\.mjs'/)
+    const walk = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]))
+    for (const f of walk(WEB).filter((p) => p.endsWith('.mjs'))) {
+      assert.doesNotMatch(readFileSync(f, 'utf8'), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/, f)
+    }
+  })
+
+  it('未登录先见登录页；口令错误提示，正确后进一览', async () => {
+    const t = await boot({ authed: false })
+    assert.ok(t.q('#login-pw'))
+    assert.equal(t.q('.ap-nav').hidden, true)
+    t.q('#login-pw').value = 'bad'
+    t.q('form').dispatch('submit')
+    await flush()
+    assert.match(t.q('.ap-nhint').textContent, /口令不对/)
+    t.q('#login-pw').value = 'pw'
+    t.q('form').dispatch('submit')
+    await flush()
+    assert.equal(t.all('#ap-rows tr').length, 4)
+    assert.equal(t.q('.ap-nav').hidden, false)
+  })
+
+  it('一览（AC-038）：表头、列定义与数据行逐列对应；芯片计数与筛选；对方文字不当 HTML', async () => {
+    const w = makeWorld()
+    w.rows[0].label = '<img src=x onerror=alert(1)>'
+    w.rows[1].ip_lock = { locked: true, ip: '10.0.0.2' }
+    const t = await boot({ world: w })
+    const ths = t.all('table.ap-table th'), cols = t.all('table.ap-table col'), tds = t.all('#ap-rows tr')[0].children
+    assert.equal(ths.length, 8)
+    assert.equal(cols.length, 8)
+    assert.equal(tds.length, 8)
+    const widths = cols.map((c) => Number(/width:(\d+)%/.exec(c.getAttribute('style')!)![1]))
+    assert.equal(widths.reduce((a, b) => a + b, 0), 100)
+    assert.equal(t.all('img').length, 0)
+    assert.match(t.all('#ap-rows tr')[0].textContent, /<img src=x onerror=alert\(1\)>/)
+    const chips = Object.fromEntries(t.all('.ap-chip').map((c) => [c.getAttribute('data-filter'), c.textContent]))
+    assert.equal(chips.all, '全部 4')
+    assert.equal(chips.work, '代理在干活 2')
+    assert.equal(chips.help, '等管理员回答 1')
+    assert.equal(chips.expired, '已过期 1')
+    assert.equal(chips.done, '已完成 0')
+    t.q('.ap-chip[data-filter=work]').click()
+    assert.equal(t.all('#ap-rows tr').length, 2)
+    assert.equal(t.all('#ap-rows tr .ap-lock').length, 0)
+    t.q('.ap-chip[data-filter=help]').click()
+    assert.equal(t.all('#ap-rows tr .ap-lock').length, 1, '锁定的链接带锁')
+  })
+
+  it('没有待处理求助时无红色计数、无横幅，收件箱显示空态但历史仍在（AC-018）', async () => {
+    const t = await boot()
+    assert.equal(t.q('#help-pill').visible, false)
+    assert.equal(t.q('#help-banner').visible, false)
+    assert.equal(t.q('#top-banner').visible, false)
+    await t.go('#/inbox')
+    assert.equal(t.q('#ap-pempty').visible, true)
+    assert.equal(t.all('#ap-pending .ap-help').length, 0)
+    assert.equal(t.all('#ap-hist-body tr').length, 1)
+  })
+
+  it('新求助到达：计数、首页横幅、浏览器通知、三声提示音、标题闪烁与顶部横幅（AC-018 AC-019）', async () => {
+    const t = await boot()
+    t.w.pending = [ask('ask_1')]
+    t.w.es!.emit({ type: 'help_new', link_id: 'lk_00000001', ask_id: 'ask_1' })
+    await flush()
+    assert.equal(t.q('#help-pill').visible, true)
+    assert.equal(t.q('#help-pill').textContent, '1')
+    assert.equal(t.q('#help-banner').visible, true)
+    assert.match(t.q('#help-banner').textContent, /1 条求助等你回答/)
+    assert.equal(t.q('#top-banner').visible, true)
+    assert.deepEqual(t.b.log.notes, [{ title: '代理有事等你回答', body: '产品经理乙：审批级数没写' }])
+    assert.equal(t.b.log.starts, 3)
+    assert.match(doc.title, /^【新求助】/)
+    // 进入收件箱：顶部横幅与标题闪烁停止
+    await t.go('#/inbox')
+    assert.equal(t.q('#top-banner').visible, false)
+    assert.equal(doc.title, '管理台')
+  })
+
+  it('收件箱答题（AC-017 界面侧）：单选自动跳题、多选手动、答完才能发送、答案结构正确、发送后进历史', async () => {
+    const t = await boot()
+    t.w.pending = [ask('ask_1')]
+    await t.go('#/inbox')
+    assert.equal(t.all('.ap-qtab').length, 3)
+    const send = () => t.q('[data-act=answer]')
+    assert.equal(send().disabled, true)
+    assert.match(t.q('.ap-left-n').textContent, /还差 3 题/)
+    t.q('.ap-qb[data-pane=0] .ap-opt[data-opt=三级]').click()
+    assert.ok(t.q('.ap-qtab[data-qtab=0]').classList.contains('is-on'), '约 0.3 秒内仍停在原题')
+    await sleep(380)
+    assert.ok(t.q('.ap-qtab[data-qtab=1]').classList.contains('is-on'), '自动跳到下一未答题')
+    assert.ok(t.q('.ap-qtab[data-qtab=0]').classList.contains('is-done'))
+    t.q('.ap-qb[data-pane=1] .ap-opt[data-opt=主管]').click()
+    assert.ok(t.q('.ap-qtab[data-qtab=1]').classList.contains('is-on'), '多选不自动跳')
+    t.q('.ap-qb[data-pane=1] [data-act=next]').click()
+    assert.ok(t.q('.ap-qtab[data-qtab=2]').classList.contains('is-on'))
+    assert.equal(send().disabled, true, '最后一题没答前不可发送')
+    t.q('[data-free="2"]').type('先写到这')
+    assert.equal(send().disabled, false)
+    t.q('[data-note="0"]').type('备注')
+    send().click()
+    await flush()
+    const call = t.w.calls.find((c) => c.path === '/asks/ask_1/answer')!
+    assert.deepEqual(call.body.answers, [
+      { index: 0, selected: ['三级'], note: '备注' }, { index: 1, selected: ['主管'] }, { index: 2, selected: [], text: '先写到这' },
+    ])
+    assert.equal(t.q('#ap-pempty').visible, true)
+    assert.equal(t.q('#help-pill').visible, false)
+    assert.equal(t.all('#ap-hist-body tr').length, 2)
+  })
+
+  it('单选「其他」：写自己的答案也算答；重绘不冲掉已填内容', async () => {
+    const t = await boot()
+    t.w.pending = [ask('ask_1')]
+    await t.go('#/inbox')
+    t.q('[data-other="0"]').click()
+    t.q('[data-other-in="0"]').type('四级')
+    assert.ok(!t.q('.ap-qtab[data-qtab=0]').classList.contains('is-done') === false)
+    t.w.es!.emit({ type: 'help_answered', link_id: 'x', ask_id: 'other' })
+    await flush()
+    assert.equal(t.q('[data-other-in="0"]').value, '四级')
+  })
+
+  it('提醒控件（AC-019）：测试通知同时演示通知与页内兜底；被拒时给出提示', async () => {
+    const t = await boot()
+    await t.go('#/inbox')
+    t.q('[data-act=test-notify]').click()
+    await flush()
+    assert.equal(t.w.calls.filter((c) => c.path === '/notify-test').length, 1)
+    assert.equal(t.b.log.notes.length, 1)
+    assert.equal(t.b.log.starts, 3)
+    assert.match(t.q('#top-banner').textContent, /测试通知/)
+    t.q('[data-act=preview-sound]').click()
+    assert.equal(t.b.log.starts, 6)
+    t.q('#sw-sound').click()
+    t.q('[data-act=preview-sound]').click()
+    assert.equal(t.b.log.starts, 9, '试听不受提示音开关影响')
+  })
+
+  it('通知被浏览器拒绝：页内兜底仍生效并提示怎么打开', async () => {
+    const t = await boot({ permission: 'denied' })
+    await t.go('#/inbox')
+    t.w.es!.emit({ type: 'notify_test' })
+    await flush()
+    assert.equal(t.b.log.notes.length, 0)
+    assert.equal(t.b.log.starts, 3)
+    assert.match(doc.title, /【新求助】/)
+    assert.equal(t.q('#notify-hint').visible, true)
+    assert.match(t.q('#notify-hint').textContent, /浏览器挡住/)
+  })
+
+  it('详情（AC-038）：对话按角色分左右类名，侧栏四块齐全，产物带可见范围说明', async () => {
+    const t = await boot()
+    await t.go('#/links/lk_00000001')
+    const roles = t.all('.ap-chat .ap-msg').map((m) => m.className.replace('ap-msg ', ''))
+    assert.deepEqual(roles, ['ap-m-user', 'ap-m-agent', 'ap-m-admin', 'ap-m-sys'])
+    const titles = t.all('.ap-side .ap-ct').map((e) => e.textContent)
+    for (const k of ['代理与会话', '代理登记的产物', '往来文件', '操作']) assert.ok(titles.includes(k), k)
+    assert.match(t.q('#ap-vis').textContent, /不带令牌/)
+    assert.match(t.q('.ap-side').textContent, /续用 1 次/)
+    assert.match(t.q('.ap-side').textContent, /2 小时 0 分钟/)
+    assert.match(t.q('.ap-side').textContent, /局域网内可访问/)
+    assert.equal(t.all('.ap-fitem').length, 2)
+    t.q('#ap-say').value = '补充一条'
+    t.q('[data-act=admin-say]').click()
+    await flush()
+    assert.deepEqual(t.w.calls.find((c) => c.path === '/links/lk_00000001/say')!.body, { text: '补充一条' })
+  })
+
+  it('详情：有待答求助时接管按钮变为「取消求助并接管」，确认后带 cancel_ask', async () => {
+    const t = await boot()
+    t.w.detail.asks = [ask('ask_9')]
+    await t.go('#/links/lk_00000001')
+    const b = t.q('[data-act=takeover]')
+    assert.match(b.textContent, /取消求助并接管/)
+    b.click()
+    t.q('.ap-modal [data-act=confirm]').click()
+    await flush()
+    assert.deepEqual(t.w.calls.find((c) => c.path.endsWith('/takeover'))!.body, { cancel_ask: true })
+  })
+
+  it('详情：接管中显示横幅与交还；暂停显示恢复', async () => {
+    const t = await boot()
+    t.w.detail.link.mode = 'manual'
+    t.w.detail.messages.push(msg(5, 'client', '在吗', { takeover: true }), msg(6, 'admin', '在', { takeover: true }))
+    t.w.detail.actions.release = true
+    t.w.detail.link.paused = { reason: 'daily_turns', at: '', ask_id: 'a' }
+    t.w.detail.actions.unpause = true
+    await t.go('#/links/lk_00000001')
+    assert.equal(t.q('#ap-banner').visible, true)
+    assert.equal(t.q('#ap-tk-n').textContent, '2')
+    assert.equal(t.q('#ap-paused').visible, true)
+    t.q('#ap-paused [data-act=unpause]').click()
+    await flush()
+    assert.ok(t.w.calls.some((c) => c.path.endsWith('/unpause')))
+  })
+
+  it('合回：改动清单标出非文档类，确认带 digest；清单变化(409)后重新读取', async () => {
+    const t = await boot()
+    t.w.mergeConflictOnce = true
+    await t.go('#/links/lk_00000001')
+    t.q('[data-act=merge-back]').click()
+    await flush()
+    assert.equal(t.all('#merge-files tbody tr').length, 2)
+    assert.equal(t.all('#merge-files tr[data-doc=false]').length, 1)
+    assert.match(t.q('#merge-nondoc').textContent, /1 个不是文档类/)
+    assert.match(t.q('#merge-hint').textContent, /package\.json/)
+    t.q('[data-act=confirm-merge]').click()
+    await flush()
+    assert.equal(t.w.calls.filter((c) => c.path.endsWith('/merge-preview')).length, 2, '409 后重新读取清单')
+    t.q('[data-act=confirm-merge]').click()
+    await flush()
+    const posts = t.w.calls.filter((c) => c.path.endsWith('/merge-back'))
+    assert.deepEqual(posts.map((c) => c.body), [{ digest: 'D1' }, { digest: 'D1' }])
+  })
+
+  it('延期与收回都先过确认层', async () => {
+    const t = await boot()
+    await t.go('#/links/lk_00000001')
+    t.q('[data-act=extend]').click()
+    assert.equal(t.w.calls.some((c) => c.path.endsWith('/extend')), false)
+    t.q('.ap-modal [data-act=confirm]').click()
+    await flush()
+    assert.deepEqual(t.w.calls.find((c) => c.path.endsWith('/extend'))!.body, { days: 7 })
+    t.q('[data-act=revoke]').click()
+    t.all('.ap-modal .ap-btn').find((b) => b.textContent === '取消')!.click()
+    assert.equal(t.w.calls.some((c) => c.path.endsWith('/revoke')), false)
+  })
+
+  it('自测（AC-030 界面侧）：有自测链接时各页顶部红条与列表自测标；创建界面自测选项仅配置打开时出现', async () => {
+    const w = makeWorld()
+    w.rows[0].self_test = true
+    const t = await boot({ world: w })
+    assert.equal(t.q('#selftest-bar').visible, true)
+    assert.match(t.q('#ap-rows tr').textContent, /自测/)
+    await t.go('#/inbox')
+    assert.equal(t.q('#selftest-bar').visible, true, '红条在所有页面')
+    doc.body.replaceChildren()
+    const t2 = await boot()
+    assert.equal(t2.q('#selftest-bar').visible, false)
+  })
+
+  it('新建链接：自测选项按配置出现；创建后给出链接与可复制的话；校验错误逐条列出', async () => {
+    const t = await boot()
+    t.q('[data-act=open-new]').click()
+    await flush()
+    assert.equal(t.all('#new-selftest').length, 0)
+    assert.equal(t.all('.ap-srow').length, 2)
+    t.q('#scen-q').value = '走查'
+    t.q('#scen-q').dispatch('input')
+    assert.equal(t.all('.ap-srow').length, 1)
+    t.q('#scen-q').value = ''
+    t.q('#scen-q').dispatch('input')
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.match(t.q('#new-errors').textContent, /给谁/)
+    t.q('#new-who').value = '产品经理壬'
+    const proj = t.q('select[data-param=project]')
+    proj.value = 'Ace'; proj.dispatch('change')
+    await flush()
+    t.q('select[data-param=branch]').value = 'main'
+    t.q('select[data-param=branch]').dispatch('change')
+    t.w.createError = { status: 400, body: { errors: ['项目不在白名单', '分支不存在'] } }
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.equal(t.q('#new-errors').textContent, '项目不在白名单\n分支不存在')
+    t.w.createError = undefined
+    t.q('[data-act=create-link]').click()
+    await flush()
+    const post = t.w.calls.find((c) => c.method === 'POST' && c.path === '/links')!
+    assert.equal(post.body.scenario, 'prd')
+    assert.equal(post.body.label, '产品经理壬')
+    assert.equal(post.body.ttl_days, 14)
+    assert.equal(post.body.runner, 'dwc')
+    assert.equal(post.body.params.project, 'Ace')
+    assert.match(t.q('#new-url').textContent, /\/l\/TTTT/)
+    assert.equal(t.q('#new-words').value.includes('请打开此链接'), true)
+  })
+
+  it('新建链接：配置打开自测时出现选项并随请求提交', async () => {
+    const w = makeWorld(); w.me = { admin_name: 'x', allow_unconfined: true }
+    const t = await boot({ world: w })
+    t.q('[data-act=open-new]').click()
+    await flush()
+    t.q('#new-selftest').checked = true
+    t.q('#new-who').value = '我自己'
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.equal(t.w.calls.find((c) => c.method === 'POST' && c.path === '/links')!.body.self_test, true)
+  })
+
+  it('会话过期（401）回到登录页', async () => {
+    const t = await boot()
+    t.w.authed = false
+    t.w.es!.emit({ type: 'link_updated', link_id: 'a' })
+    await flush()
+    assert.ok(t.q('#login-pw'))
+  })
+})
