@@ -1,0 +1,82 @@
+import { randomBytes, scrypt, scryptSync, timingSafeEqual } from 'node:crypto'
+import type { Clock } from '../../util/clock.js'
+
+const WINDOW_MS = 10 * 60_000
+const MAX_FAILURES = 20
+const LOCK_MS = 10 * 60_000
+const MAX_DELAY_S = 30
+
+export type LoginResult = { ok: true; cookie: string } | { ok: false; status: 401 | 429; delayMs: number }
+
+/** 管理台登录与会话。会话只在内存里，进程重启后需重新登录。 */
+export interface LoginGuard {
+  /**
+   * 失败按全局计数（代理从回环来，按来源 IP 计数无效）：近 10 分钟已有 n 次失败时，本次响应先等
+   * min(2^(n-1), 30) 秒；累计 20 次失败即锁定 10 分钟，锁定期间正确口令也返回 429。
+   * 成功清零延迟计数，不解除锁定。
+   */
+  attempt(password: string, clock: Clock): Promise<LoginResult>
+  verify(cookie: string): boolean
+  logout(cookie: string): void
+}
+
+export interface LoginGuardOptions {
+  /** 配置里的 admin.password_hash：scrypt$N$r$p$<salt_b64>$<hash_b64>。 */
+  passwordHash: string
+  /** 进入锁定时调用一次（对应 login_flood 告警）。 */
+  onFlood?: (text: string) => void
+}
+
+function scryptAsync(password: string, salt: Buffer, keylen: number, N: number, r: number, p: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, keylen, { N, r, p, maxmem: 256 * N * r + 1024 * 1024 }, (err, key) => { if (err) reject(err); else resolve(key) })
+  })
+}
+
+/** 生成配置用的口令哈希。N 默认 16384。 */
+export function makePasswordHash(password: string, o: { N?: number; r?: number; p?: number } = {}): string {
+  const N = o.N ?? 16384; const r = o.r ?? 8; const p = o.p ?? 1
+  const salt = randomBytes(16)
+  const key = scryptSync(password, salt, 32, { N, r, p, maxmem: 256 * N * r + 1024 * 1024 })
+  return ['scrypt', N, r, p, salt.toString('base64'), key.toString('base64')].join('$')
+}
+
+async function checkPassword(password: string, stored: string): Promise<boolean> {
+  const [tag, n, r, p, salt, hash] = stored.split('$')
+  if (tag !== 'scrypt' || !hash) return false
+  const want = Buffer.from(hash, 'base64')
+  const got = await scryptAsync(password, Buffer.from(salt, 'base64'), want.length, Number(n), Number(r), Number(p))
+  return got.length === want.length && timingSafeEqual(got, want)
+}
+
+export function createLoginGuard(o: LoginGuardOptions): LoginGuard {
+  let failures: number[] = []
+  let lockedUntil = 0
+  const sessions = new Set<string>()
+  return {
+    async attempt(password, clock) {
+      const now = clock.now().getTime()
+      if (now < lockedUntil) return { ok: false, status: 429, delayMs: 0 }
+      failures = failures.filter((t) => now - t < WINDOW_MS)
+      const delayMs = failures.length === 0 ? 0 : Math.min(2 ** (failures.length - 1), MAX_DELAY_S) * 1000
+      if (delayMs > 0) await clock.sleep(delayMs)
+      const t = clock.now().getTime()
+      if (t < lockedUntil) return { ok: false, status: 429, delayMs }
+      if (await checkPassword(password, o.passwordHash)) {
+        failures = []
+        const cookie = randomBytes(32).toString('base64url')
+        sessions.add(cookie)
+        return { ok: true, cookie }
+      }
+      failures.push(t)
+      if (failures.length >= MAX_FAILURES) {
+        lockedUntil = t + LOCK_MS
+        failures = []
+        o.onFlood?.('管理台登录失败过多，已锁定 10 分钟')
+      }
+      return { ok: false, status: 401, delayMs }
+    },
+    verify: (cookie) => sessions.has(cookie),
+    logout: (cookie) => { sessions.delete(cookie) },
+  }
+}
