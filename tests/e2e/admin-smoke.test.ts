@@ -975,4 +975,22 @@ describe('管理台界面修复（登录页对齐原型、排除目录输入框�
     assert.match(sheet, /\.ap-login\s*\{[^}]*width:\s*100%[^}]*max-width:\s*380px/)
     assert.doesNotMatch(sheet, /\.ap-login\s*\{[^}]*margin:\s*80px auto/)
   })
+
+  it('新建链接的「追加排除目录」：多行输入有最小高度，不再吃 .ap-ta2 的 flex:1（弹层主体是纵向 flex，flex:1 会把高度压成不确定值）', async () => {
+    const t = await boot()
+    t.q('[data-act=open-new]').click()
+    await flush()
+    const excl = t.q('#new-excl')
+    assert.ok(excl.classList.contains('ap-in'))
+    assert.ok(excl.classList.contains('ap-ta-form'))
+    assert.ok(!excl.classList.contains('ap-ta2'))
+    assert.equal(excl.getAttribute('rows'), '3')
+    const rule = /\.ap-ta-form\s*\{([^}]*)\}/.exec(css())
+    assert.ok(rule, '样式表缺 .ap-ta-form')
+    assert.match(rule[1], /flex:\s*none/)
+    assert.match(rule[1], /min-height:\s*\d+px/)
+    assert.doesNotMatch(rule[1], /(^|;)\s*height:\s*\d+px/, '不写死高度，随行数撑开')
+    // 同页单行输入框与它共用 .ap-in 的边框、内边距、字号
+    assert.ok(t.q('#new-who').classList.contains('ap-in'))
+  })
 })

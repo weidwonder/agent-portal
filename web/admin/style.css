@@ -448,6 +448,8 @@ body{min-height:100vh}
 /* 表单内的结果提示（登录失败、改口令成败）：行内文字，不是通知浮层 .ap-nhint */
 .ap-formmsg{font-size:12.5px;line-height:1.5;color:var(--foreground)}
 .ap-formmsg.is-bad{color:var(--destructive)}.ap-formmsg.is-ok{color:var(--success)}
+/* 多行表单输入：弹层主体是纵向 flex，不能带 .ap-ta2 的 flex:1；高度随行数撑开，最小高度保证三行可见 */
+.ap-ta-form{flex:none;min-height:66px;resize:vertical;line-height:1.5}
 .ap-selftest{position:sticky;top:0;z-index:800;padding:8px 16px;background:var(--destructive);color:var(--destructive-foreground);font-weight:600;text-align:center}
 .ap-selftest[hidden],.ap-nav[hidden]{display:none}
 .ap-ptabs{margin-bottom:8px}
