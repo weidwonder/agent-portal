@@ -20,6 +20,7 @@ const DEBOUNCE_MS = 20_000
 const EVENT_TITLE = '页面批注'
 const EVENT_RETRY_MS = 20_000
 const EVENT_MAX_ATTEMPTS = 3
+const ALIVE_CHECK_MS = 30_000
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
@@ -419,6 +420,21 @@ async function main() {
   }
   process.on('SIGINT', bye)
   process.on('SIGTERM', bye)
+  // 链接被收回或过期后，门户停会话不一定能停到这个已转入后台的服务；服务自己定期问门户，
+  // 链接已结束（401/410）就退出，免得收回的链接仍在局域网上提供工作区内容。连不上门户（重启中）不算结束。
+  if (agentConfig) {
+    const timer = setInterval(async () => {
+      if (await linkEnded(agentConfig)) { process.stderr.write('链接已结束，预览服务退出\n'); clearInterval(timer); bye() }
+    }, Number(process.env.PREVIEW_ALIVE_CHECK_MS) || ALIVE_CHECK_MS)
+  }
+}
+
+/** 问门户链接是否已结束：401（密钥失效）或 410（链接已结束）为结束；其他状态与网络错误都不算。 */
+export async function linkEnded(agent, doFetch = globalThis.fetch) {
+  try {
+    const r = await doFetch(agent.api.replace(/\/+$/, '') + '/agent/whoami', { headers: { authorization: 'Bearer ' + agent.key } })
+    return r.status === 401 || r.status === 410
+  } catch { return false }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) await main()

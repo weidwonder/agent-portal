@@ -335,6 +335,27 @@ describe('serve.mjs 命令行', () => {
     } finally { await t.cleanup() }
   })
 
+  test('链接结束（门户对 whoami 回 410）后服务自行退出；门户回 200 或连不上时继续服务', async () => {
+    const t = await makeTmp('serve-alive')
+    let status = 200
+    const api = http.createServer((req, res) => { res.writeHead(req.url === '/agent/whoami' && req.headers.authorization === 'Bearer k1' ? status : 404).end('{}') })
+    await new Promise<void>((r) => api.listen(0, '127.0.0.1', r))
+    try {
+      const cfgFile = path.join(t.dir, 'agent.json')
+      await writeFile(cfgFile, JSON.stringify({ api: 'http://127.0.0.1:' + (api.address() as net.AddressInfo).port, key: 'k1' }))
+      const probe = net.createServer()
+      await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
+      const port = (probe.address() as net.AddressInfo).port
+      await new Promise<void>((r) => { probe.close(() => { r() }) })
+      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8', '--agent-config', cfgFile, '--foreground'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PREVIEW_ALIVE_CHECK_MS: '150' } })
+      let exited = false; const done = new Promise<number | null>((r) => child.on('exit', (c) => { exited = true; r(c) }))
+      await new Promise((r) => setTimeout(r, 700))
+      assert.equal(exited, false, '门户回 200 时继续服务')
+      status = 410
+      assert.equal(await done, 0)
+    } finally { await new Promise<void>((r) => { api.close(() => { r() }) }); await t.cleanup() }
+  })
+
   test('默认后台常驻：启动命令在服务开始监听后自行退出 0（代理的回合不会被它挂住）；端口已有服务时沿用；进程号写在上一级目录', async () => {
     const t = await makeTmp('serve-daemon')
     let pid = 0
