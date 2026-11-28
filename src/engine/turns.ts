@@ -229,6 +229,10 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
   async function handleRunnerFailure(link: LinkRecord, t: TurnState, detail?: string): Promise<void> {
     await markItems(link.id, t.item_ids, ['sent'], { status: 'pending' }, ['batch_id'])
     await setTurn(link.id, { ...idleTurn(), delivered_round: t.delivered_round })
+    // 会话一启动就失败（没有拿到会话 id）且从未完成过回合：这个会话名无法续聊，丢掉它，下次重新起会话
+    if (detail === 'failed_to_start' && link.agent.turns === 0) {
+      link = await stores.links.update(link.id, (l) => { delete l.agent.session_name; delete l.agent.started_at; delete l.agent.log_path })
+    }
     await onFailure(link, new Error(detail ?? 'session failed'))
   }
 

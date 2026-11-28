@@ -394,6 +394,20 @@ test('场景级回合时限覆盖全局：全局 30 分钟、场景 1 分钟，1
   assert.equal(w.events.filter((e) => e.type === 'alert' && e.code === 'turn_timeout').length, 1)
 }, { turnMinutes: 30, scenarioTurnMinutes: 1 }))
 
+test('会话启动即失败（failed_to_start、未拿到会话 id）：重试重新起会话，而不是向失败的会话续聊（端测发现）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.failToStart(1)
+  await say(w, id, '你好')
+  assert.equal(w.startCalls, 1)
+  await w.engine.tick(id)
+  assert.equal((await w.link(id)).agent.start_failures, 1)
+  await w.drive(id, 6)
+  assert.equal(w.startCalls, 2, '第二次是新起会话')
+  assert.equal(w.runner.received.filter((r) => r.kind === 'send').length, 0, '没有向启动失败的会话续聊')
+  const link = await w.link(id)
+  assert.equal(link.agent.session_name, 'fake-2'); assert.equal(link.agent.runner_failed, false)
+}))
+
 test('会话在回合中消失：条目回到 pending，回合回到 idle，按失败计数重试', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   w.runner.reply('不会交付', { afterMs: 60_000 })

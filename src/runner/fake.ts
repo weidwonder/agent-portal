@@ -18,6 +18,8 @@ interface Session {
   state: TurnSnapshot['state']; round: number; reply: string | null; detail?: string
   /** 被 stop 停掉（区别于崩溃）：与真实 dwc 一致，之后的 send 在原会话上续聊。 */
   stopped?: boolean
+  /** 启动即失败、没有会话 id：之后不能续聊。 */
+  neverStarted?: boolean
   running: Promise<void>
 }
 
@@ -39,6 +41,7 @@ export class FakeRunner implements Runner {
   private pending: Step[] = []
   private dropNext = false
   private failStarts = 0
+  private startFailedSessions = 0
   private failStops = 0
   private refusal: RunnerRefusedCode | null = null
   private counter = 0
@@ -57,6 +60,8 @@ export class FakeRunner implements Runner {
   writeFile(path: string, content: string): this { this.pending.push({ t: 'write', path, content }); return this }
   dropNextSend(): this { this.dropNext = true; return this }
   failStart(n: number): this { this.failStarts = n; return this }
+  /** 接下来 n 次 start 返回会话名，但会话启动失败（poll 为 failed/failed_to_start；之后 send 抛错）：与真实 dwc 起会话后未拿到会话 id 一致。 */
+  failToStart(n: number): this { this.startFailedSessions = n; return this }
   /** 接下来 n 次 stop 抛错（会话保持原状）。 */
   failStop(n: number): this { this.failStops = n; return this }
   refuse(code: RunnerRefusedCode): this { this.refusal = code; return this }
@@ -85,6 +90,7 @@ export class FakeRunner implements Runner {
     const s: Session = { spec, ref, state: 'idle', round: 0, reply: null, running: Promise.resolve() }
     this.sessions.set(ref.name, s)
     this.received.push({ kind: 'start', text: spec.task_text, spec, dropped: false })
+    if (this.startFailedSessions > 0) { this.startFailedSessions--; s.state = 'failed'; s.detail = 'failed_to_start'; s.neverStarted = true; return ref }
     this.runTurn(s, spec.task_text)
     return ref
   }
@@ -93,6 +99,7 @@ export class FakeRunner implements Runner {
     const s = this.sessions.get(ref.name)
     if (s?.stopped) { s.stopped = false; s.state = 'idle' }
     if (!s || s.state === 'gone') throw new Error('fake runner: session gone: ' + ref.name)
+    if (s.neverStarted) throw new Error('send_undelivered 目标 ' + ref.name + ' 已结束且未捕获会话 id（启动失败态），无法送达')
     if (s.state === 'running') throw new Error('fake runner: send while turn running (核心只应在空闲时发送)')
     const dropped = this.dropNext
     this.dropNext = false
