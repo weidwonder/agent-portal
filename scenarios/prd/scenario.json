@@ -53,5 +53,6 @@
   "runner": {
     "model": "sonnet"
   },
+  "deliverables": ["docs/spec/**", "docs/index.md"],
   "merge_hint": "代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认"
 }

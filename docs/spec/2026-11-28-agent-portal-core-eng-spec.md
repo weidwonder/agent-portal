@@ -124,7 +124,7 @@ flowchart TD
 | FR-038 | 用量上限（每链接，默认值在 `link_limits`，建链接可覆盖）：每日回合数、工作区磁盘占用、单文件大小、往来文件总量；超限即暂停该链接（不起新回合）并自动向管理员发一条系统求助，答复「恢复并提高上限」后恢复。 |
 | FR-039 | 信封防伪：每链接一个对方不知道的随机暗号，管理员与系统信封都带它；对方消息与外部事件文字中模仿信封的行被改写；任务书说明只认带暗号的信封；暗号进出站扫描集。 |
 | FR-040 | 克隆排除：克隆后立即删除默认敏感模式（`.env*` `.secrets/` `*.pem` `*.key` `id_rsa*` `credentials*` `*.p12` 等，可配）与建链接时追加的排除目录，被删路径记入链接记录，合回时不参与提交。 |
-| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户在自己的目录里新建临时仓库、复制克隆里的普通文件后提交（排除路径不进提交，克隆的 .git 不被读取）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员。 |
+| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户在自己的目录里新建临时仓库、复制克隆里的普通文件后提交（排除路径不进提交，克隆的 .git 不被读取）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员；场景用 `deliverables`（glob 列表）声明交付物路径，这些路径下被源仓库 `.gitignore` 忽略的文件也进清单与提交（清单里标注），敏感模式、被清除路径与追加排除目录仍优先隐藏。 |
 | FR-042 | 往来文件删除与保留：管理员可删除单个往来文件或整链接往来文件（本体清除，记录保留名称与删除时间）；对话存档与往来文件默认长期保留，不提供对话存档删除入口。 |
 | FR-043 | 多台电脑同时在线：不限制同一链接的并发客户端；各客户端各自维护游标；回复对所有客户端可见；他机发话以 `peer` 角色出现；代理收到的信封只标「对方」。「不同电脑」按来源 IP 区分；同一台电脑上的多个 AI 窗口来源 IP 相同，互相看不到对方的发话，该情形不在支持范围内。 |
 | FR-044 | 端口池与防火墙自检：启动与建链接前核对 `preview_ports` 池内全部端口对 `inbound.cidrs` 全部网段已装进防火墙锚点；未装则禁止建链接并提示管理员一次性执行安装（§8.4）；运行中派发被 dwc 以「放行未装入」拒绝时置同样状态。 |
@@ -407,6 +407,7 @@ export interface ScenarioManifest {
   runner?: { seat?: string; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' };
   limits?: { turn_minutes?: number } & Partial<LinkLimits>;      // 覆盖该场景链接的默认用量上限
   hosted_service?: { command: string[] };                       // 门户在宿主侧托管的常驻服务（预览等）；命令是参数数组模板，不经 shell，加载时校验变量名
+  deliverables?: string[];                                      // 交付物路径（glob，相对仓库根）：被源仓库 .gitignore 忽略也进合回快照；加载时校验（不得含 ..、绝对路径、指向 .git）
   merge_hint?: string;                                          // 是否建议合回源仓库、合回前看什么：显示在合回确认层（核心不自动合）
 }
 ```
@@ -581,7 +582,7 @@ export interface AdminFacade {
   asks(status: 'pending' | 'history'): Promise<AskView[]>; answerAsk(askId: string, answers: AskAnswer[]): Promise<void>;
   restore(id: LinkId): Promise<void>;                                         // 撤销收回
   deleteFile(id: LinkId, fileId: string): Promise<void>; deleteAllFiles(id: LinkId): Promise<void>;
-  mergePreview(id: LinkId): Promise<MergePreview>; mergeBack(id: LinkId, digest: string): Promise<{ branch: string }>;   // MergePreview = { files: {path,status,is_doc}[]; commits_hint; target_branch; digest; merge_hint? }
+  mergePreview(id: LinkId): Promise<MergePreview>; mergeBack(id: LinkId, digest: string): Promise<{ branch: string }>;   // MergePreview = { files: {path,status,is_doc,link_to?,ignored_by_source?}[]; commits_hint; target_branch; digest; merge_hint? }
   settings(): Promise<Settings>; updateSettings(s: Partial<Settings>): Promise<Settings>;
   subscribe(fn: (e: PortalEvent) => void): () => void;
 }
@@ -832,11 +833,12 @@ buildCandidate(link):                                             # 预览与合
   把克隆工作树里「不隐藏」的普通文件复制进 tmp                     # 不进任何层级的 .git；符号链接只复制目标文字、不跟随；
                                                                    # 管道、套接字等特殊文件跳过并列入 skipped；读取用 O_NOFOLLOW 并核对 dev/ino，
                                                                    # 读目录前与读文件前后核对真实路径仍在工作区内；总字节超过 link_limits.disk_mb 则 422
-  git add -A in tmp
+  git add -A in tmp                                                # 受 tmp 里基线 .gitignore 约束：被忽略的文件不进
+  对场景 deliverables 命中、又被忽略的文件（git ls-files --others --ignored）且不隐藏者：git add -f   # 隐藏规则优先于交付物声明；其余被忽略文件（bin/obj/node_modules）不进；声明为空时本行不执行
   changes = git diff --cached --raw --no-renames <base_commit>    # 清单与 digest 的唯一来源
   digest = sha256(sorted(status:mode:blob_id:path))
 mergePreview(link):
-  c = buildCandidate(link); return {files(is_doc: ext in doc_extensions；符号链接条目 is_doc=false 并带 link_to=目标文字，确认层标「链接」), commits_hint, target_branch, digest, merge_hint, skipped}; rm tmp
+  c = buildCandidate(link); return {files(is_doc: ext in doc_extensions；符号链接条目 is_doc=false 并带 link_to=目标文字，确认层标「链接」), commits_hint, target_branch, digest, merge_hint, skipped；被源仓库忽略、按交付物声明带入的条目带 ignored_by_source=true，确认层标「源仓库默认不收录，按交付物带入」}; rm tmp
 mergeBack(link, digest):
   c = buildCandidate(link); if c.digest != digest: 409            # 清单变过要求重看
   if no changes: 报「没有可合回的改动」
@@ -1092,7 +1094,7 @@ stateDiagram-v2
 | AC-029 | fail-closed：缺任一限定或入站能力、守则或全局说明缺失、二者位于可写根内、run 输出 confined 或 guarded 不为真，均拒绝启动（已启动的立即 stop），链接停在 runner_failed；allow_unconfined 关闭时自测链接也不能无限定启动；dwc 以「放行未装入」拒绝派发时置端口池未装状态并禁止建链接。 | FR-022、FR-044 |
 | AC-030 | 自测：allow_unconfined 打开且链接为管理员建的自测链接时可无限定启动；自测链接只接受本机地址（回环与本机网卡地址）的请求，其他来源 403 T11；建链接响应不含发给对方的话；管理台所有页面顶部出现红条、列表带「自测」标；非自测链接不受影响；创建界面仅在配置打开时出现自测选项。 | FR-022 |
 | AC-031 | 独立克隆：克隆目录是普通 git 仓库、无 origin、记录了基线提交、没有 portal 工作分支、对象库无硬链接（对象文件 link count 为 1）；在克隆里改写对象文件不影响源仓库；代理命令与任务书里没有任何 git 提交的要求。 | FR-023 |
-| AC-032 | 合回源仓库：merge-preview 列出相对基线的改动文件（含新增、修改、删除），非文档类标出，被排除与敏感路径不出现；merge-back 须带 digest，清单变化则 409；成功后源仓库出现新分支（重名加序号）、提交内容与清单一致；源仓库已有分支、工作树、HEAD 不变；克隆里放恶意 .git/config（fsmonitor、filter、include）、钩子、.gitattributes 过滤器夹具，合回后标记文件不存在（配置先被重写）。 | FR-023、FR-041 |
+| AC-032 | 合回源仓库（含场景交付物声明：夹具仓库 `.gitignore` 忽略 `/docs/` 且强制收录 `docs/index.md`，声明 `docs/spec/**` 后 `docs/spec` 下新文件进预览、标 `ignored_by_source` 并进合回提交，`bin/x.dll` 与声明之外的忽略文件、敏感与排除路径不进；声明缺省或为空行为不变；加载时拒绝含 `..`、绝对路径、指向 `.git` 的模式）：merge-preview 列出相对基线的改动文件（含新增、修改、删除），非文档类标出，被排除与敏感路径不出现；merge-back 须带 digest，清单变化则 409；成功后源仓库出现新分支（重名加序号）、提交内容与清单一致；源仓库已有分支、工作树、HEAD 不变；克隆里放恶意 .git/config（fsmonitor、filter、include）、钩子、.gitattributes 过滤器夹具，合回后标记文件不存在（配置先被重写）。 | FR-023、FR-041 |
 | AC-033 | 到期：会话被 stop、客户端 410、工作区保留；保留期内延期恢复（累计不超过上限，超限拒绝）、下一条消息原会话续聊；收回立即生效，保留期内可撤销收回；期满清理工作区并释放端口（会话确认 stop 之后），存档对话与往来文件仍可读，清理后不可恢复。 | FR-024 |
 | AC-034 | 出站脱敏：构造含任一链接令牌、本链接代理密钥或暗号、管理员口令哈希串的代理回复，对方收不到原文，改收 T07，events.log 一行告警。 | FR-025 |
 | AC-035 | 管理台：未登录访问管理接口 401；登录后写接口校验 Origin 与 Host（伪造 Origin 403）；监听地址为 127.0.0.1；客户端端口上的管理与代理路由 404；使用不存在令牌的请求同 IP 一分钟内 20 次后 429，持有有效令牌的请求不受影响；登录失败的延迟递增，10 分钟内 20 次失败后锁定登录并告警（AC-059）。 | FR-026、FR-030 |
@@ -1197,7 +1199,7 @@ PowerShell 里把 %COMPUTERNAME% 换成 $env:COMPUTERNAME，其余不变。
 
 ## 附录 D：首个场景 prd 的内容清单
 
-- `scenario.json`：`title: PRD 与原型对话`、`summary: 产品经理和代理对话，写出 PRD 与可点击原型`、卡片文案取自原型（说明、产物：PRD 文档、可点击原型、批注与处理记录；注意事项：求助收件箱、对方只能通过链接里的指引对话、有效期内可隔天续用）、参数 `project`（项目，选项取自配置）与 `branch`（分支，依赖 project）、工作区 `git-clone`、`runner.model: sonnet`、`access.ro: ["{scenario_dir}/tools"]`、`merge_hint`：「代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认」。
+- `scenario.json`：`title: PRD 与原型对话`、`summary: 产品经理和代理对话，写出 PRD 与可点击原型`、卡片文案取自原型（说明、产物：PRD 文档、可点击原型、批注与处理记录；注意事项：求助收件箱、对方只能通过链接里的指引对话、有效期内可隔天续用）、参数 `project`（项目，选项取自配置）与 `branch`（分支，依赖 project）、工作区 `git-clone`、`runner.model: sonnet`、`access.ro: ["{scenario_dir}/tools"]`、`deliverables: ["docs/spec/**", "docs/index.md"]`、`merge_hint`：「代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认」。
 - `instruction.md`：代理的工作——在 `{repo}` 用技能 `/dw-prd` 澄清需求、成稿、出 HTML 原型；技能的绝对路径取自 `{skills_dir}`（读 `SKILL.md` 按路径执行，不依赖座位的技能挂载）；**覆盖技能里与本场景冲突的两句**：预览不用 `preview.mjs serve`（它只听回环），代理也不自己起预览服务——把原型写到 `{preview_dir}` 后 `register` 登记，由门户按场景 `hosted_service` 托管并在 `{preview_url}` 提供；评审门期间**不停预览**（对方需要持续看到当前版本）。PRD 在落盘确认门之前只放预览副本目录 `{preview_dir}`，不写进 `docs/`；定稿后写入 `docs/spec/`。每个回合开始先确认预览可访问，不可访问则重新 `register`，仍不可访问用 `ask` 请管理员处理；先用技能检查有无未回复的批注并处理；PRD 定稿后 `send-file` 发给对方；**不使用 git，不提交**；联网调研与否（允许读公开资料，不上传项目内容）；边界一节逐条重述守则的项目相关含义；是否建议管理员合回在回复里告诉对方「成果会由管理员确认后合入」，不承诺时间。
 - `client.md`：「用户是产品经理，说业务话；原型链接给用户请他在浏览器里打开并直接在页面上写批注」。
 - `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用接口地址与密钥调用 `POST /agent/events`（托管运行时取环境变量 `PORTAL_AGENT_API` 与 `PORTAL_AGENT_KEY`，且不再读任何 agent.json；手工运行时才按 `--agent-config`、`PORTAL_AGENT_CONFIG`、向上查找 `.portal/agent.json` 的顺序找）（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤由门户以 `--foreground` 前台托管运行（`hosted_service`），收到终止信号时干净退出；链接结束后也会自己退出（定期问门户，401/410 即退）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。

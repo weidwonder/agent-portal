@@ -112,7 +112,7 @@ function backend(w: World) {
     }
     if (path === '/settings') return json(200, init.method === 'PUT' ? body : { admin_name: '管理员' })
     if (path === '/links/lk_00000001/merge-preview') return json(200, {
-      files: [{ path: 'docs/prd.md', status: 'added', is_doc: true }, { path: 'package.json', status: 'modified', is_doc: false }],
+      files: [{ path: 'docs/prd.md', status: 'added', is_doc: true }, { path: 'package.json', status: 'modified', is_doc: false }, { path: 'docs/spec/x.md', status: 'added', is_doc: true, ignored_by_source: true }],
       commits_hint: 2, target_branch: 'portal/lk_00000001', digest: 'D1', merge_hint: '合回前先看 package.json',
     })
     if (path === '/links/lk_00000001/merge-back') {
@@ -432,7 +432,9 @@ describe('管理台冒烟', () => {
     await t.go('#/links/lk_00000001')
     t.q('[data-act=merge-back]').click()
     await flush()
-    assert.equal(t.all('#merge-files tbody tr').length, 2)
+    assert.equal(t.all('#merge-files tbody tr').length, 3)
+    assert.equal(t.all('#merge-files [data-ignored=true]').length, 1, '只有被忽略、按交付物带入的文件带小标注')
+    assert.match(t.q('#merge-files [data-ignored=true]').textContent, /源仓库默认不收录，按交付物带入/)
     assert.equal(t.all('#merge-files tr[data-doc=false]').length, 1)
     assert.match(t.q('#merge-nondoc').textContent, /1 个不是文档类/)
     assert.match(t.q('#merge-hint').textContent, /package\.json/)
