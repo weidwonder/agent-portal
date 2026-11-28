@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { ValidationError } from '../util/errors.js'
 import { TEMPLATE_VAR_NAMES } from '../core/vars.js'
+import { deliverablePatternProblem } from '../workspace/deliverables.js'
 
 const REQUIRED_FILES = ['scenario.json', 'instruction.md', 'client.md']
 const PARAM_TYPES = ['project', 'branch', 'string', 'select']
@@ -30,6 +31,11 @@ function checkManifest(dirName: string, raw: unknown): string[] {
     for (const f of ['project_param', 'branch_param']) {
       if (!isStr(ws[f]) || !keys.has(ws[f])) errs.push('workspace.' + f + ' must name a declared param')
     }
+  }
+  const dl = raw.deliverables
+  if (dl !== undefined) {
+    if (!Array.isArray(dl)) errs.push('deliverables must be an array of glob patterns')
+    else for (const p of dl) { const why = deliverablePatternProblem(p); if (why) errs.push('deliverables: ' + JSON.stringify(p) + ' ' + why) }
   }
   const hs = raw.hosted_service
   if (hs !== undefined) {

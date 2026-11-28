@@ -19,5 +19,10 @@ export interface ScenarioManifest {
    * 不经 shell；单独成项的 {allow_cidrs} 展开成多项。代理登记预览时启动，链接收回、到期或门户退出时停止。
    */
   hosted_service?: { command: string[] }
+  /**
+   * 交付物路径（glob，相对仓库根）：这些路径下的文件即使被源仓库 .gitignore 忽略，也进合回快照、预览与合回提交；
+   * 敏感模式、被清除路径与追加排除目录照样优先隐藏。缺省或为空时合回只含源仓库不忽略的文件。语法见 workspace/deliverables.ts。
+   */
+  deliverables?: string[]
   merge_hint?: string // 是否建议合回源仓库、合回前看什么：显示在合回确认层（核心不自动合）
 }

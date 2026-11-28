@@ -146,20 +146,38 @@ async function cleanupLink(core: Core, link: LinkRecord): Promise<void> {
 
 /** 一次性的提醒记录：同一链接同一阶段只告警一次（以链接事件为准，重启后仍有效）。 */
 async function notifyOnce(core: Core, link: LinkRecord, phase: string, text: string): Promise<void> {
-  const seen = (await core.stores.events.read(link.id)).some((e) => e.kind === 'expiring_notified' && e.data?.phase === phase)
-  if (seen) return
-  await core.stores.events.append(link.id, { kind: 'expiring_notified', text: phase, data: { phase } })
-  await core.alert('expiring', link.id, text)
+  // 检查与记录在链接锁内完成：定时器与手动触发的两轮检查重叠时，同一阶段也只记一次。
+  const first = await withLink(link.id, async () => {
+    const seen = (await core.stores.events.read(link.id)).some((e) => e.kind === 'expiring_notified' && e.data?.phase === phase)
+    if (seen) return false
+    await core.stores.events.append(link.id, { kind: 'expiring_notified', text: phase, data: { phase } })
+    return true
+  })
+  if (first) await core.alert('expiring', link.id, text)
 }
 
-/** 兜底定时器的生命周期检查：到期、到期前 24 小时与保留期末告警、保留期满清理。 */
+/**
+ * 到期提醒的提前量：min(24 小时, 总有效期的 25%)。总有效期取创建时间到当前到期时间，延期后随新到期时间重算；
+ * 固定 24 小时会让一天有效期的链接创建后立刻告警。
+ */
+function expiryNoticeMs(l: LinkRecord): number {
+  const total = Date.parse(l.expires_at) - Date.parse(l.created_at)
+  return Number.isFinite(total) ? Math.min(DAY, total * 0.25) : DAY
+}
+
+function formatLeft(ms: number): string {
+  const h = Math.ceil(ms / 3_600_000)
+  return h > 1 ? '约 ' + h + ' 小时' : '不到 1 小时'
+}
+
+/** 兜底定时器的生命周期检查：到期、到期前（min(24 小时, 总有效期 25%)）与保留期末告警、保留期满清理。 */
 export async function lifecyclePass(core: Core): Promise<void> {
   const now = core.clock.now().getTime()
   for (const l of await core.stores.links.list()) {
     if (l.status === 'active') {
       const left = Date.parse(l.expires_at) - now
       if (left <= 0) await endLink(core, l.id, 'expired')
-      else if (left <= DAY) await notifyOnce(core, l, 'ttl:' + l.expires_at, '链接将在 24 小时内到期：' + l.label)
+      else if (left <= expiryNoticeMs(l)) await notifyOnce(core, l, 'ttl:' + l.expires_at, '链接即将到期（' + formatLeft(left) + '后）：' + l.label)
     } else if ((l.status === 'expired' || l.status === 'revoked') && l.cleanup_at) {
       if (l.stop_pending) await retryStop(core, l)
       const left = Date.parse(l.cleanup_at) - now

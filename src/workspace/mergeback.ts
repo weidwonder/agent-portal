@@ -7,6 +7,7 @@ import type { PortalConfig } from '../types/config.js'
 import type { LinkRecord } from '../types/link.js'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { HttpError, ValidationError } from '../util/errors.js'
+import { matchesDeliverable } from './deliverables.js'
 import { runGit } from './gitclone.js'
 import { matchesSensitive } from './sensitive.js'
 
@@ -171,6 +172,8 @@ interface Candidate {
   skipped: string[]
   digest: string
   source: string
+  /** 被源仓库 .gitignore 忽略、按场景交付物声明带入快照的路径。 */
+  ignoredByDeliverable: Set<string>
 }
 
 /**
@@ -203,17 +206,30 @@ async function buildCandidate(deps: MergeDeps, link: LinkRecord): Promise<Candid
     }
     const skipped = await copyWorkspaceFiles(repo, dir, hidden, cfg.link_limits.disk_mb * MiB)
     await runGit(dir, ['add', '-A'])
+    const ignoredByDeliverable = await addDeliverables(dir, deps.scenario(link.scenario)?.deliverables ?? [], hidden)
     const raw = await runGit(dir, ['diff', '--cached', '--raw', '-z', '--no-renames', '--no-abbrev', baseCommit])
     const changes = parseRaw(raw)
     for (const c of changes) {
       if (c.mode === '120000' && c.status !== 'deleted') c.linkTo = (await runGit(dir, ['cat-file', 'blob', c.blob])).slice(0, 300)
     }
     const digest = sha256(changes.map((c) => c.status + ':' + c.mode + ':' + c.blob + ':' + c.path).join('\n'))
-    return { dir, changes, skipped, digest, source }
+    return { dir, changes, skipped, digest, source, ignoredByDeliverable }
   } catch (e) {
     await rm(dir, { recursive: true, force: true })
     throw e
   }
+}
+
+/**
+ * 把命中交付物声明、却被临时仓库的 .gitignore 挡在 add -A 之外的文件强制暂存，返回这些路径。
+ * 复制阶段已经跳过隐藏路径，这里再核一次，隐藏规则的优先级因此不依赖复制阶段的实现。
+ */
+async function addDeliverables(dir: string, patterns: string[], hidden: (rel: string) => boolean): Promise<Set<string>> {
+  if (patterns.length === 0) return new Set()
+  const ignored = (await runGit(dir, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard'])).split('\0').filter(Boolean)
+  const picked = ignored.filter((p) => matchesDeliverable(p, patterns) && !hidden(p))
+  for (let i = 0; i < picked.length; i += 200) await runGit(dir, ['add', '-f', '--', ...picked.slice(i, i + 200)])
+  return new Set(picked)
 }
 
 function previewOf(deps: MergeDeps, link: LinkRecord, c: Candidate, branch: string): MergePreview {
@@ -222,8 +238,9 @@ function previewOf(deps: MergeDeps, link: LinkRecord, c: Candidate, branch: stri
     const base = ch.path.slice(ch.path.lastIndexOf('/') + 1)
     const dot = base.lastIndexOf('.')
     // 符号链接按「非文档」标出并带上目标文字：合并后跟随它会读到链接指向的文件。
-    if (ch.linkTo !== undefined) return { path: ch.path, status: ch.status, is_doc: false, link_to: ch.linkTo }
-    return { path: ch.path, status: ch.status, is_doc: dot > 0 && docExt.has(base.slice(dot + 1).toLowerCase()) }
+    const ignored = c.ignoredByDeliverable.has(ch.path) ? { ignored_by_source: true as const } : {}
+    if (ch.linkTo !== undefined) return { path: ch.path, status: ch.status, is_doc: false, link_to: ch.linkTo, ...ignored }
+    return { path: ch.path, status: ch.status, is_doc: dot > 0 && docExt.has(base.slice(dot + 1).toLowerCase()), ...ignored }
   })
   return {
     files, commits_hint: files.length > 0 ? 1 : 0, target_branch: branch, digest: c.digest,
