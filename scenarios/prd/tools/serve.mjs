@@ -9,7 +9,8 @@
 import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile, rename, rm, realpath, stat } from 'node:fs/promises'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, openSync, closeSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import path from 'node:path'
 import net from 'node:net'
 import { fileURLToPath } from 'node:url'
@@ -344,12 +345,52 @@ function parseArgs(argv) {
     else if (a === '--host') o.host = v()
     else if (a === '--allow-cidr') { o.allowCidrs.push(v()); while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) o.allowCidrs.push(argv[++i]) }
     else if (a === '--agent-config') o.agentConfig = v()
+    else if (a === '--foreground') o.foreground = true
     else throw new Error('未知参数 ' + a)
   }
   if (!o.root) throw new Error('缺少 --root')
   if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) throw new Error('--port 无效')
   if (o.allowCidrs.length === 0) throw new Error('缺少 --allow-cidr')
   return o
+}
+
+/**
+ * 默认以后台常驻方式启动：派生一个脱离当前进程组的子进程（--foreground）承载服务，等它开始监听后本进程退出。
+ * 原因：代理在一个回合里起预览后，回合要能结束；若服务挂在代理的后台任务下，代理进程会一直等它，回合永远交不了差。
+ * 日志与进程号写在预览目录的上一级（工作区根）：.preview-server.log、.preview-server.pid。
+ */
+async function daemonize(argv, args) {
+  const dir = path.dirname(path.resolve(args.root))
+  const logFile = path.join(dir, '.preview-server.log')
+  const pidFile = path.join(dir, '.preview-server.pid')
+  const probe = () => new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port: args.port, method: 'HEAD', path: '/', timeout: 1000 }, (res) => { res.resume(); resolve(true) })
+    req.on('error', () => resolve(false)); req.on('timeout', () => { req.destroy(); resolve(false) })
+    req.end()
+  })
+  const fd = openSync(logFile, 'a')
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv, '--foreground'], { detached: true, stdio: ['ignore', fd, fd] })
+  closeSync(fd)
+  let exited = null
+  child.on('exit', (code) => { exited = code ?? 1 })
+  child.unref()
+  for (let i = 0; i < 50; i++) {
+    await new Promise((r) => setTimeout(r, 100))
+    if (exited !== null) break
+    if (await probe()) {
+      await writeFile(pidFile, String(child.pid) + '\n')
+      process.stdout.write('原型预览服务已在后台启动：端口 ' + args.port + '（进程 ' + child.pid + '，日志 ' + logFile + '）\n')
+      process.exit(0)
+    }
+  }
+  if (await probe()) {
+    process.stdout.write('端口 ' + args.port + ' 上已有预览服务在运行，沿用它。\n')
+    process.exit(0)
+  }
+  let tail = ''
+  try { tail = readFileSync(logFile, 'utf8').split('\n').slice(-5).join('\n') } catch { /* 无日志 */ }
+  process.stderr.write('预览服务启动失败' + (exited !== null ? '（退出码 ' + exited + '）' : '（5 秒内未开始监听）') + '：\n' + tail + '\n')
+  process.exit(1)
 }
 
 async function main() {
@@ -359,9 +400,10 @@ async function main() {
     args = parseArgs(process.argv.slice(2))
     agentConfig = findAgentConfig(args.root, args.agentConfig)
   } catch (e) {
-    process.stderr.write('用法：node serve.mjs --root <目录> --port <端口> --allow-cidr <网段>... [--agent-config <.portal/agent.json>]\n' + (e && e.message) + '\n')
+    process.stderr.write('用法：node serve.mjs --root <目录> --port <端口> --allow-cidr <网段>... [--agent-config <.portal/agent.json>] [--foreground]\n' + (e && e.message) + '\n')
     process.exit(2)
   }
+  if (!args.foreground) { await daemonize(process.argv.slice(2), args); return }
   const svc = createPreviewServer({ ...args, agentConfig })
   try { await svc.listen() } catch (e) {
     process.stderr.write('预览服务启动失败：' + (e && e.message) + '\n')

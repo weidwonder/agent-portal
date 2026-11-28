@@ -323,7 +323,7 @@ describe('serve.mjs 命令行', () => {
       await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
       const port = (probe.address() as net.AddressInfo).port
       await new Promise<void>((r) => { probe.close(() => { r() }) })
-      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8'], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8', '--foreground'], { stdio: ['ignore', 'pipe', 'pipe'] })
       await new Promise<void>((resolve, reject) => {
         child.stdout.on('data', (d: Buffer) => { if (d.toString().includes('已启动')) resolve() })
         child.on('exit', (c) => { reject(new Error('exited ' + c)) })
@@ -333,6 +333,36 @@ describe('serve.mjs 命令行', () => {
       child.kill('SIGTERM')
       assert.deepEqual(await exited, [0, null])
     } finally { await t.cleanup() }
+  })
+
+  test('默认后台常驻：启动命令在服务开始监听后自行退出 0（代理的回合不会被它挂住）；端口已有服务时沿用；进程号写在上一级目录', async () => {
+    const t = await makeTmp('serve-daemon')
+    let pid = 0
+    try {
+      const root = path.join(t.dir, 'preview'); await mkdir(root)
+      await copyFile(path.join(FIXTURES, 'proto.html'), path.join(root, 'proto.html'))
+      const probe = net.createServer()
+      await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
+      const port = (probe.address() as net.AddressInfo).port
+      await new Promise<void>((r) => { probe.close(() => { r() }) })
+      const run = async (): Promise<{ code: number | null; out: string }> => {
+        const c = spawn(process.execPath, [SERVE, '--root', root, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8'], { stdio: ['ignore', 'pipe', 'pipe'] })
+        let out = ''; c.stdout.on('data', (d: Buffer) => { out += d.toString() }); c.stderr.on('data', (d: Buffer) => { out += d.toString() })
+        const code = await new Promise<number | null>((r) => c.on('exit', (x) => { r(x) }))
+        return { code, out }
+      }
+      const first = await run()
+      assert.equal(first.code, 0, first.out); assert.match(first.out, /后台启动/)
+      pid = Number((await readFile(path.join(t.dir, '.preview-server.pid'), 'utf8')).trim())
+      assert.ok(pid > 0)
+      assert.equal((await httpRequest('HEAD', 'http://127.0.0.1:' + port + '/proto.html')).status, 200, '启动命令退出后服务仍在')
+      const second = await run()
+      assert.equal(second.code, 0, second.out); assert.match(second.out, /已有预览服务/)
+    } finally {
+      if (pid) { try { process.kill(pid, 'SIGTERM') } catch { /* 已退出 */ } }
+      await new Promise((r) => setTimeout(r, 300))
+      await t.cleanup()
+    }
   })
 })
 

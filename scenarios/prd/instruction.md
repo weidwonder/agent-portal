@@ -10,7 +10,7 @@
 
 ## 与技能冲突时以本节为准
 
-- **预览不用 `preview.mjs serve`**（它只监听回环，对方打不开）。改用下面这条命令后台启动，起好后用 `{agent_cli} register --kind preview --title <标题> --note <说明>` 登记，对方才能拿到链接：
+- **预览不用 `preview.mjs serve`**（它只监听回环，对方打不开）。改用下面这条命令启动：直接运行即可，它会自己转入后台、服务就绪后立即返回；不要用后台任务方式运行它（否则本回合结束不了）。起好后用 `{agent_cli} register --kind preview --title <标题> --note <说明>` 登记，对方才能拿到链接：
 
   `node {scenario_dir}/tools/serve.mjs --root {preview_dir} --port {preview_port} --allow-cidr {allow_cidrs}`
 
