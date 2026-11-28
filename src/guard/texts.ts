@@ -35,6 +35,9 @@ export const A = {
   /** kinds 取自 secretKinds：token、agent_key、envelope_tag、admin_hash。 */
   outboundBlocked: (label: string, kinds: string[], length: number): string =>
     '链接「' + label + '」的一条回复含机密内容（' + kinds.join('、') + '，长度 ' + length + '），已拦截并改发固定文字',
+  /** 管理员复制给对方 AI 的话（只在建链接响应里给管理员看，对方侧的同句在入口提示页模板里）。 */
+  clientWords: (url: string): string => '请打开此链接，按照其中的指导帮助我完成任务：' + url,
+  quotaUnreadable: (seat: string): string => '读不到 dwc 额度输出，按座位列表顺序选了 ' + seat,
   /** 端口池未装进防火墙时给管理员的安装步骤（eng-spec §8.4）。 */
   firewallSteps: (cfg: Pick<PortalConfig, 'preview_ports' | 'inbound'>, missing: string[]): string => {
     const pool = cfg.preview_ports.from + '-' + cfg.preview_ports.to

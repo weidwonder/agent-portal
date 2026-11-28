@@ -7,6 +7,8 @@
     "node": ">=22"
   },
   "scripts": {
+    "start": "tsx src/main.ts",
+    "cli": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"tests/unit/**/*.test.ts\" \"tests/integration/**/*.test.ts\"",
     "test:e2e": "tsx --test \"tests/e2e/**/*.test.ts\"",

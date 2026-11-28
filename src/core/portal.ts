@@ -1,0 +1,302 @@
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { createLoginGuard, type LoginGuard } from '../http/admin/login.js'
+import { type AdminDeps } from '../http/admin/routes.js'
+import { systemOpener } from '../http/admin/files.js'
+import { createAskEngine, raiseAlert, SYSTEM_RESTORE, type EngineDeps } from '../engine/asks.js'
+import { createExternalEvents } from '../engine/external.js'
+import { createIpGuard } from '../engine/ipguard.js'
+import { createAlerter, recoverActiveLinks } from '../engine/lifecycle.js'
+import { startEscalationTimer } from '../engine/escalation.js'
+import { scanOutbound, secretKinds } from '../engine/outbound.js'
+import { createTakeoverEngine, noteAdminActivity } from '../engine/takeover.js'
+import { createTurnEngine } from '../engine/turns.js'
+import { createUsageGuard } from '../engine/usage.js'
+import { checkFirewall } from '../guard/firewall.js'
+import { A, ensureGuardFiles, loadCoreTexts, verifyGuardFiles, type CoreTexts } from '../guard/texts.js'
+import { createRunnerRegistry, type RunnerRegistry } from '../runner/registry.js'
+import { nodeExec, type Exec } from '../runner/dwc.js'
+import { parseQuota, type SeatQuota } from '../runner/dwc-parse.js'
+import { selectSeat } from '../runner/seats.js'
+import { renderTemplate } from '../scenario/render.js'
+import { loadScenarios } from '../scenario/registry.js'
+import { createStores } from '../store/index.js'
+import type { AdminFacade, AgentFacade, ClientFacade } from '../types/api.js'
+import type { PortalConfig } from '../types/config.js'
+import type { PortalEvent } from '../types/events.js'
+import type { LinkRecord } from '../types/link.js'
+import { RunnerRefused, type Runner, type RunnerRef } from '../types/runner.js'
+import type { ScenarioManifest } from '../types/scenario.js'
+import { systemClock, type Clock } from '../util/clock.js'
+import { createIds, type Ids } from '../util/ids.js'
+import { createPortAllocator } from '../workspace/ports.js'
+import { createWorkspaceManager } from '../workspace/manager.js'
+import { reloadConfig } from '../config/load.js'
+import { createAdminFacade } from './admin.js'
+import { createAgentFacade } from './agent.js'
+import { createClientFacade } from './client.js'
+import type { Core, PortPoolState } from './context.js'
+import { lifecyclePass, previewProbePass } from './lifecycle.js'
+import { templateVars } from './vars.js'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+export interface PortalOptions {
+  config: PortalConfig
+  /** 配置文件路径；给了才能 reload。 */
+  configPath?: string
+  repoRoot?: string
+  clock?: Clock
+  ids?: Ids
+  /** 执行 dwc 与 claude 命令；测试换成替身。 */
+  exec?: Exec
+  /** 假运行器（测试与装配）；给了就能选 runner=fake。 */
+  fakeRunner?: Runner
+  coreTextDir?: string
+  scenariosDir?: string
+  webRoot?: string
+  nodePath?: string
+}
+
+export interface Portal {
+  core: Core
+  client: ClientFacade
+  agent: AgentFacade
+  admin: AdminFacade
+  login: LoginGuard
+  /** 管理接口的装配依赖（日志、访问记录、通知测试、恢复暂停、能力开关）。 */
+  adminDeps(over?: Partial<AdminDeps>): AdminDeps
+  webRoot: string
+  /** 守则文件就绪、端口池自检、恢复在跑的链接、启动兜底定时器。 */
+  start(): Promise<void>
+  /** SIGHUP：重读配置与场景；失败保留上一份并告警。 */
+  reload(): Promise<{ ok: boolean; errors?: string[]; ignored?: string[] }>
+  stop(): Promise<void>
+}
+
+/** 装配核心：把存储、引擎、运行器与三个门面接在一起。 */
+export async function createPortal(opts: PortalOptions): Promise<Portal> {
+  let config = opts.config
+  const cfg = (): PortalConfig => config
+  const repoRoot = opts.repoRoot ?? REPO_ROOT
+  const clock = opts.clock ?? systemClock
+  const ids = opts.ids ?? createIds()
+  const exec = opts.exec ?? nodeExec
+  const coreTextDir = opts.coreTextDir ?? join(repoRoot, 'core-text')
+  const scenariosDir = opts.scenariosDir ?? join(repoRoot, 'scenarios')
+  const webRoot = opts.webRoot ?? join(repoRoot, 'web')
+  const stores = createStores(config.data_dir, clock)
+
+  const listeners = new Set<(e: PortalEvent) => void>()
+  const emit = (e: PortalEvent): void => { for (const fn of [...listeners]) { try { fn(e) } catch { /* 订阅者出错不影响主流程 */ } } }
+  const subscribe = (fn: (e: PortalEvent) => void): (() => void) => { listeners.add(fn); return () => { listeners.delete(fn) } }
+  const alert = createAlerter({ stores, emit })
+
+  const coreTexts: CoreTexts = await loadCoreTexts(coreTextDir)
+  let scenarios = await loadScenarios(scenariosDir)
+  const ports = createPortAllocator(config.data_dir, config.preview_ports)
+  const workspace = createWorkspaceManager({ dataDir: config.data_dir, config: cfg, ports, scenario: (n) => scenarios.get(n) })
+
+  let pool: PortPoolState = { ready: false, missing: [] }
+  /** 端口池未装的告警只在进入该状态时发一次；自检通过后复位。 */
+  let poolAlerted = false
+  async function refreshPortPool(): Promise<PortPoolState> {
+    const r = await checkFirewall(cfg())
+    pool = { ready: r.ok, missing: r.missing }
+    if (r.ok) poolAlerted = false
+    else if (!poolAlerted) { poolAlerted = true; await alert('port_pool_missing', undefined, A.firewallSteps(cfg(), r.missing)) }
+    return pool
+  }
+
+  // 运行器：包一层，派发被 dwc 以「放行未装入」拒绝时置端口池未装状态。
+  let inner: RunnerRegistry
+  const wrappers = new WeakMap<Runner, Runner>()
+  function guardInbound(r: Runner): Runner {
+    return {
+      kind: r.kind,
+      get capabilities() { return r.capabilities },
+      start: async (spec) => {
+        try { return await r.start(spec) } catch (e) {
+          if (e instanceof RunnerRefused && e.code === 'inbound_unavailable') {
+            pool = { ready: false, missing: [e.message] }
+            poolAlerted = true
+            await alert('port_pool_missing', spec.link_id, A.firewallSteps(cfg(), [e.message]))
+          }
+          throw e
+        }
+      },
+      send: (ref, text) => r.send(ref, text),
+      poll: (ref) => r.poll(ref),
+      stop: (ref) => r.stop(ref),
+    }
+  }
+  function buildRegistry(): RunnerRegistry {
+    inner = createRunnerRegistry(cfg().runner, { exec, ...(opts.fakeRunner ? { fake: opts.fakeRunner } : {}) })
+    return {
+      kinds: () => inner.kinds(),
+      get(kind) {
+        const r = inner.get(kind)
+        let w = wrappers.get(r)
+        if (!w) { w = guardInbound(r); wrappers.set(r, w) }
+        return w
+      },
+    }
+  }
+  let registry = buildRegistry()
+
+  const adminName = async (): Promise<string> => (await stores.settings.get()).admin_name ?? cfg().admin.display_name
+
+  const deps: EngineDeps = {
+    stores, clock, ids, emit, tick: (id) => turns.tick(id), adminName, scanText: (l, t) => scanText(l, t),
+    get limits() { return cfg().limits },
+  }
+  const asks = createAskEngine(deps)
+  const takeover = createTakeoverEngine(deps, asks)
+  const external = createExternalEvents(deps)
+  const usage = createUsageGuard({
+    stores, clock, alert, get config() { return { limits: cfg().limits } },
+    createSystemAsk: (l, a) => asks.createSystem(l, a),
+  })
+  const ipguard = createIpGuard({ links: stores.links, clock, alert: (code, link, text) => alert(code, link.id, text) })
+
+  async function scanText(link: LinkRecord, text: string): Promise<string> {
+    const c = cfg()
+    const tokens = new Set((await stores.links.list()).map((l) => l.token))
+    const ctx = {
+      allTokens: tokens, adminHash: c.admin.password_hash,
+      privatePaths: [c.data_dir, join(c.data_dir, 'workspaces'), ...Object.values(c.projects).map((p) => p.path), homedir()],
+    }
+    const r = scanOutbound(link, text, ctx)
+    if (r.blocked) {
+      await alert('outbound_blocked', link.id, A.outboundBlocked(link.label, secretKinds(link, text, ctx), Array.from(text).length))
+    } else if (r.masked > 0) {
+      await stores.events.append(link.id, { kind: 'path_masked', text: '遮蔽了 ' + r.masked + ' 处内部路径' })
+    }
+    return r.text
+  }
+
+  async function pickSeat(link: LinkRecord): Promise<string | null> {
+    const m = scenarios.get(link.scenario)
+    const fixed = m?.runner?.seat
+    if (link.runner !== 'dwc') return fixed ?? link.runner
+    const c = cfg().runner.dwc
+    let quota: SeatQuota[] | null = null
+    if (!fixed) {
+      try { quota = parseQuota((await exec(c.quota_command)).stdout) } catch { quota = null }
+    }
+    const pick = selectSeat(fixed, c.seats, quota)
+    if (!pick) return null
+    if (pick.reason.startsWith('额度读不到')) await alert('quota_unreadable', link.id, A.quotaUnreadable(pick.seat))
+    return pick.seat
+  }
+
+  const scenarioText = (name: string, file: 'instruction.md' | 'client.md'): Promise<string> => readFile(join(scenariosDir, name, file), 'utf8')
+
+  const turns = createTurnEngine({
+    stores, clock, ids, get config() { return { limits: cfg().limits } }, usage, alert, emit,
+    runnerFor: (l) => registry.get(l.runner),
+    selectSeat: pickSeat,
+    async taskContext(link) {
+      const m = scenarios.get(link.scenario)
+      if (!m) throw new Error('scenario not found: ' + link.scenario)
+      const vars = templateVars(core, link, m)
+      return { manifest: m, texts: { preamble: renderTemplate(coreTexts.preamble, vars), instruction: renderTemplate(await scenarioText(m.name, 'instruction.md'), vars) } }
+    },
+    async buildSpec(link, a) {
+      const m = scenarios.get(link.scenario) as ScenarioManifest
+      const c = cfg()
+      const ws = link.workspace
+      if (!ws) throw new Error('link has no workspace: ' + link.id)
+      const rw = [ws.root]
+      let guard
+      try { guard = await verifyGuardFiles(c.data_dir, rw) } catch (e) { throw new RunnerRefused('guard_unavailable', e instanceof Error ? e.message : String(e)) }
+      const vars = templateVars(core, link, m)
+      const ro = new Set<string>([c.skills_dir, join(core.scenarioDir(m.name), 'tools'), join(repoRoot, 'agent-cli')])
+      for (const p of m.access?.ro ?? []) ro.add(renderTemplate(p, vars))
+      const unconfined = link.self_test && c.allow_unconfined
+      return {
+        link_id: link.id, task_text: a.task_text, task_file: a.task_file,
+        cwd: ws.repo ?? ws.root, confine_rw: rw, confine_ro: [...ro], guard_file: guard.guardFile, global_file: guard.globalFile,
+        allow_inbound: link.self_test ? [] : c.inbound.cidrs.map((cidr) => link.preview_port + '@' + cidr),
+        seat: a.seat, model: m.runner?.model ?? 'sonnet', ...(m.runner?.effort ? { effort: m.runner.effort } : {}),
+        ...(unconfined ? { unconfined: true } : {}),
+      }
+    },
+    scanReply: scanText,
+  })
+
+  const core: Core = {
+    cfg, stores, clock, ids, repoRoot, nodePath: opts.nodePath ?? process.execPath, coreTexts,
+    scenarios: () => scenarios, scenarioDir: (n) => join(scenariosDir, n), scenarioText,
+    workspace, runners: () => registry, asks, takeover, external, turns, usage, ipguard, alert, emit, subscribe,
+    adminName, noteAdminActivity: (id) => noteAdminActivity(deps, id), scanText,
+    portPool: () => pool, refreshPortPool,
+    async stopSession(link) {
+      if (!link.agent.session_name) return true
+      const ref: RunnerRef = { kind: link.runner, name: link.agent.session_name, ...(link.agent.log_path ? { log_path: link.agent.log_path } : {}) }
+      try { await registry.get(link.runner).stop(ref); return true } catch (e) {
+        await alert('stop_failed', link.id, '停止会话失败：' + (e instanceof Error ? e.message : String(e)))
+        return false
+      }
+    },
+  }
+
+  const client = createClientFacade(core)
+  const agent = createAgentFacade(core)
+  const admin = createAdminFacade(core)
+  const login = createLoginGuard({ passwordHash: config.admin.password_hash, onFlood: (t) => { void alert('login_flood', undefined, t) } })
+  let stopTimer: (() => void) | null = null
+
+  return {
+    core, client, agent, admin, login, webRoot,
+    adminDeps(over = {}) {
+      return {
+        clock, dataDir: cfg().data_dir, webRoot: join(webRoot, 'admin'), opener: systemOpener,
+        notifyTest: () => { emit({ type: 'notify_test' }) },
+        readLog: (id, tail) => admin.logTail(id, tail),
+        requests: (id) => stores.requests.readAll(id),
+        unpause: async (id) => {
+          const l = await stores.links.get(id)
+          if (!l?.paused) return
+          await asks.answer(l.paused.ask_id, [{ index: 0, selected: [SYSTEM_RESTORE] }])
+        },
+        capabilities: () => ({ allow_unconfined: cfg().allow_unconfined, claude_enabled: cfg().runner.claude.enabled }),
+        ...over,
+      }
+    },
+    async start() {
+      await ensureGuardFiles(cfg().data_dir, coreTextDir)
+      await refreshPortPool()
+      await recoverActiveLinks({ stores, engine: turns })
+      stopTimer = startEscalationTimer({
+        stores, clock, emit, limits: cfg().limits,
+        extra: [() => lifecyclePass(core), () => previewProbePass(core)],
+      })
+    },
+    async reload() {
+      if (!opts.configPath) return { ok: false, errors: ['没有配置文件路径'] }
+      const r = reloadConfig(opts.configPath, config)
+      if (r.error) {
+        await raiseAlert({ stores, emit }, 'config_reload_failed', undefined, r.error.join('；'))
+        return { ok: false, errors: r.error }
+      }
+      try { scenarios = await loadScenarios(scenariosDir) } catch (e) {
+        const errors = e instanceof Error ? [e.message] : [String(e)]
+        await raiseAlert({ stores, emit }, 'config_reload_failed', undefined, '场景目录重载失败：' + errors.join('；'))
+        return { ok: false, errors }
+      }
+      config = r.config
+      registry = buildRegistry()
+      await ensureGuardFiles(config.data_dir, coreTextDir)
+      await refreshPortPool()
+      return { ok: true, ignored: r.ignored }
+    },
+    async stop() {
+      stopTimer?.(); stopTimer = null
+      turns.dispose()
+      await turns.whenIdle()
+    },
+  }
+}
