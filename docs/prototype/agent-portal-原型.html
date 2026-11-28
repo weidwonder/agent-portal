@@ -445,6 +445,20 @@
 .ap-topbanner{position:fixed;top:0;left:0;right:0;z-index:700;display:flex;align-items:center;gap:12px;justify-content:center;padding:10px 16px;background:var(--warning);color:var(--warning-foreground);font-size:14px;font-weight:600}
 .ap-topbanner[hidden]{display:none}.ap-topbanner button{border:1px solid var(--warning-foreground);background:transparent;color:var(--warning-foreground);border-radius:6px;padding:3px 10px;cursor:pointer;font-family:inherit}
 .ap-nextrow{display:flex;justify-content:flex-end}
+
+.ap-ctrlwrap{position:relative;display:flex}
+.ap-ctrls{display:flex;align-items:center;gap:10px;font-size:12px}
+.ap-ctrls .ap-sw{font-size:12px}
+.ap-nhint{position:absolute;top:100%;right:0;margin-top:6px;width:380px;padding:8px 10px;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.15);font-size:12px;z-index:90;line-height:1.5}
+.ap-nhint[hidden]{display:none}
+.ap-lock{border:0;background:transparent;cursor:pointer;padding:0 0 0 6px;vertical-align:middle;color:var(--muted-foreground)}
+.ap-lock .ap-lk{width:15px;height:15px}.ap-lock .ap-lk-on{display:none}.ap-lock.is-locked .ap-lk-on{display:inline}.ap-lock.is-locked .ap-lk-off{display:none}.ap-lock.is-locked{color:var(--foreground)}
+.lk-o{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}.lk-s{fill:currentColor;stroke:currentColor;stroke-width:2}
+.ap-fname{border:0;background:transparent;padding:0;font:inherit;font-weight:600;color:var(--foreground);text-decoration:underline;text-underline-offset:2px;cursor:pointer;text-align:left;word-break:break-all}
+.ap-fname:hover{color:var(--success)}
+.ap-facts{display:flex;gap:12px;margin-top:2px}.ap-fcol{margin-top:0;flex-direction:column;gap:2px;align-items:flex-end}
+.ap-lnk{border:0;background:transparent;padding:0;font-family:inherit;font-size:12px;color:var(--muted-foreground);text-decoration:underline;cursor:pointer}.ap-lnk:hover{color:var(--foreground)}
+.ap-thumb[data-act]{cursor:pointer}.ap-thumb[data-act]:hover{background:var(--muted)}
   </style>
   <!-- CUSTOM-CSS:END -->
 
@@ -803,7 +817,7 @@
   <header class="prototype-meta">
     <!-- TITLE:BEGIN 插槽：标题用 preview.mjs slot --set title 写（一次写 <title> 与下面的 <h1>），副标题用 --set subtitle -->
     <h1 id="proto-title">agent-portal 管理台与访客页</h1>
-    <p id="proto-subtitle">视觉为临时假设（参照 remote-testing 看板的浅色风格）；覆盖：链接一览、新建链接、链接详情、求助收件箱、看原型页、链接说明页</p>
+    <p id="proto-subtitle">视觉为临时假设（参照 remote-testing 看板的浅色风格）；覆盖：agent 一览、新建链接、链接详情、求助收件箱、链接说明页</p>
     <!-- TITLE:END -->
   </header>
 
@@ -811,7 +825,7 @@
     <div class="anno-notes-panel__inner">
       <!-- NOTES:BEGIN 插槽：用 slot --set notes 写入；外壳由本区提供，片段只写内容 -->
         <div class="anno-notes-body notes-body" id="proto-notes">
-<div class="notes-body"><div><strong>样式依据</strong>视觉为临时假设：沿用 remote-testing 带测看板（gt/board.py）的浅色底、白卡片、绿/红/琥珀状态色；开发前需替换为真实样式依据。</div><div><strong>覆盖范围</strong>管理台（链接一览、新建链接、链接详情含管理员侧导出、求助收件箱）与链接说明页，共 5 项，顶部切换条用于跳转。产品经理看到的原型长什么样由代理所用技能决定，代理在本机另开端口展示，不在本原型设计。</div><div><strong>开放问题</strong>链接过期后原型预览是否仍可只读查看；导出是否包含对话全文；多位管理员时求助由谁回答。</div></div>
+<div class="notes-body"><div><strong>样式依据</strong>视觉为临时假设：沿用 remote-testing 带测看板（gt/board.py）的浅色底、白卡片、绿/红/琥珀状态色；开发前需替换为真实样式依据。</div><div><strong>覆盖范围</strong>管理台（agent 一览、新建链接、链接详情含管理员侧导出、求助收件箱）与链接说明页，共 5 项，顶部切换条用于跳转。产品经理看到的原型长什么样由代理所用技能决定，代理在本机另开端口展示，不在本原型设计。</div><div><strong>开放问题</strong>链接过期后原型预览是否仍可只读查看；导出是否包含对话全文；多位管理员时求助由谁回答。</div></div>
         </div>
         <!-- NOTES:END -->
     </div>
@@ -821,16 +835,16 @@
     <!-- SCREENS:BEGIN 插槽：本次要画的界面。用 preview.mjs slot --set screens 写入，本区内容整体被替换；外壳由本区提供，片段里 MUST NOT 再包一层 .devices。
          结构约定与可用 class 见 references/UI原型纪律.md §8——不必读本文件。 -->    <div class="devices" data-anno-canvas>
 <section class="device-wrap is-desktop">
-<p class="device-name">管理台首页：链接一览（含新建链接弹窗）</p>
+<p class="device-name">管理台首页：agent 一览（含新建链接弹窗）</p>
 <div class="device">
  <div class="app-bar"><span class="app-title"><svg class="icon "><use href="#i-inbox"></use></svg> agent-portal 管理台</span>
-  <nav class="ap-nav"><button class="ap-navbtn is-on" data-go="s1">链接一览</button><button class="ap-navbtn" data-go="s4">求助收件箱 <span class="ap-pill ap-helpcount">2</span></button></nav>
+  <nav class="ap-nav"><button class="ap-navbtn is-on" data-go="s1" data-anno-user="u33">agent 一览</button><button class="ap-navbtn" data-go="s4">求助收件箱 <span class="ap-pill ap-helpcount">2</span></button></nav>
   <button class="ap-btn ap-primary" data-act="open-new" data-anno="新建后会立刻为这条链接准备好项目工作区"><svg class="icon "><use href="#i-plus"></use></svg> 新建链接</button></div>
  <div class="screen"><div class="status is-default">
   <div class="ap-alert ap-alert-help" data-go="s4"><svg class="icon "><use href="#i-alert-triangle"></use></svg><div><b><span class="ap-helpcount">2</span> 条求助等你回答</b><span class="ap-muted">　产品经理乙、产品经理丁的代理在等你拿主意，对方此刻看到的是「稍等」。</span></div><button class="ap-btn ap-sm">去回答</button></div>
   <div class="ap-chips" id="ap-chips"><button class="ap-chip is-on" data-filter="all">全部 8</button><button class="ap-chip" data-filter="help">等管理员回答 2</button><button class="ap-chip" data-filter="work">代理在干活 1</button><button class="ap-chip" data-filter="talk">对话中 1</button><button class="ap-chip" data-filter="wait">等待对方打开 1</button><button class="ap-chip" data-filter="done">已完成 1</button><button class="ap-chip" data-filter="end">已过期 / 已收回 2</button></div>
   <div class="ap-card ap-flush"><table class="ap-table"><colgroup><col style="width:13%"><col style="width:12%"><col style="width:11%"><col style="width:22%"><col style="width:12%"><col style="width:11%"><col style="width:9%"><col style="width:10%"></colgroup>
-   <thead><tr><th data-anno-user="u25">给谁</th><th>对方 IP</th><th>场景</th><th>项目与分支</th><th>状态</th><th>最后活动</th><th>有效期</th><th></th></tr></thead><tbody id="ap-rows"><tr data-st="work" data-go="s3" class="ap-clickrow"><td><span class="ap-avatar">甲</span>产品经理甲</td><td><span class="ap-ip" title="电脑名：PM-A-LAPTOP">192.168.50.31</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/billing-v2</span></td><td><span class="ap-badge ap-b-work">代理在干活</span></td><td class="ap-muted">刚刚</td><td class="">剩 12 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="help"><td><span class="ap-avatar">乙</span>产品经理乙</td><td><span class="ap-ip" title="电脑名：PM-B-LAPTOP">192.168.50.45</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/contract-approval</span></td><td><span class="ap-badge ap-b-help">等管理员回答</span></td><td class="ap-muted">3 分钟前</td><td class="">剩 9 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="talk"><td><span class="ap-avatar">丙</span>产品经理丙</td><td><span class="ap-ip" title="电脑名：PM-C-DESKTOP">192.168.50.52</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">main</span></td><td><span class="ap-badge ap-b-talk">对话中</span></td><td class="ap-muted">25 分钟前</td><td class="">剩 13 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="help"><td><span class="ap-avatar">丁</span>产品经理丁</td><td><span class="ap-ip" title="电脑名：PM-D-LAPTOP">192.168.50.38</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/report-export</span></td><td><span class="ap-badge ap-b-help">等管理员回答</span></td><td class="ap-muted">18 分钟前</td><td class="">剩 6 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="wait"><td><span class="ap-avatar">戊</span>产品经理戊</td><td><span class="ap-muted">—</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/invoice-reissue</span></td><td><span class="ap-badge ap-b-wait">等待对方打开</span></td><td class="ap-muted">昨天 17:40 创建</td><td class="">剩 14 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="done"><td><span class="ap-avatar">己</span>产品经理己</td><td><span class="ap-ip" title="电脑名：PM-F-LAPTOP">192.168.50.60</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/dunning-notice</span></td><td><span class="ap-badge ap-b-done">已完成</span></td><td class="ap-muted">2 天前</td><td class="">剩 3 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="exp"><td><span class="ap-avatar">庚</span>产品经理庚</td><td><span class="ap-ip" title="电脑名：PM-G-DESKTOP">192.168.50.27</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/refund-flow</span></td><td><span class="ap-badge ap-b-exp">已过期</span></td><td class="ap-muted">5 天前</td><td class="ap-muted">已过期</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="rev"><td><span class="ap-avatar">辛</span>产品经理辛</td><td><span class="ap-ip" title="电脑名：PM-H-LAPTOP">192.168.50.41</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">main</span></td><td><span class="ap-badge ap-b-rev">已收回</span></td><td class="ap-muted">8 天前</td><td class="ap-muted">已收回</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr></tbody></table></div>
+   <thead><tr><th data-anno-user="u25">给谁</th><th>对方 IP</th><th>场景</th><th>项目与分支</th><th>状态</th><th>最后活动</th><th>有效期</th><th></th></tr></thead><tbody id="ap-rows"><tr data-st="work" data-go="s3" class="ap-clickrow"><td><span class="ap-avatar">甲</span>产品经理甲</td><td><span class="ap-ip" title="电脑名：PM-A-LAPTOP" data-anno-user="u32">192.168.50.31</span><button class="ap-lock" data-act="toggle-lock" data-who="甲" data-ip="192.168.50.31" title="点一下锁定：只允许这个 IP 访问此链接" aria-label="锁定 IP"><svg class="ap-lk ap-lk-off" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-o"></rect><path d="M8 11V8a4 4 0 0 1 7.5-1.5" class="lk-o"></path></svg><svg class="ap-lk ap-lk-on" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-s"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3" class="lk-o"></path></svg></button></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/billing-v2</span></td><td><span class="ap-badge ap-b-work">代理在干活</span></td><td class="ap-muted">刚刚</td><td class="">剩 12 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="help"><td><span class="ap-avatar">乙</span>产品经理乙</td><td><span class="ap-ip" title="电脑名：PM-B-LAPTOP">192.168.50.45</span><button class="ap-lock" data-act="toggle-lock" data-who="乙" data-ip="192.168.50.45" title="点一下锁定：只允许这个 IP 访问此链接" aria-label="锁定 IP"><svg class="ap-lk ap-lk-off" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-o"></rect><path d="M8 11V8a4 4 0 0 1 7.5-1.5" class="lk-o"></path></svg><svg class="ap-lk ap-lk-on" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-s"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3" class="lk-o"></path></svg></button></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/contract-approval</span></td><td><span class="ap-badge ap-b-help">等管理员回答</span></td><td class="ap-muted">3 分钟前</td><td class="">剩 9 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="talk"><td><span class="ap-avatar">丙</span>产品经理丙</td><td><span class="ap-ip" title="电脑名：PM-C-DESKTOP">192.168.50.52</span><button class="ap-lock" data-act="toggle-lock" data-who="丙" data-ip="192.168.50.52" title="点一下锁定：只允许这个 IP 访问此链接" aria-label="锁定 IP"><svg class="ap-lk ap-lk-off" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-o"></rect><path d="M8 11V8a4 4 0 0 1 7.5-1.5" class="lk-o"></path></svg><svg class="ap-lk ap-lk-on" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-s"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3" class="lk-o"></path></svg></button></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">main</span></td><td><span class="ap-badge ap-b-talk">对话中</span></td><td class="ap-muted">25 分钟前</td><td class="">剩 13 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="help"><td><span class="ap-avatar">丁</span>产品经理丁</td><td><span class="ap-ip" title="电脑名：PM-D-LAPTOP">192.168.50.38</span><button class="ap-lock" data-act="toggle-lock" data-who="丁" data-ip="192.168.50.38" title="点一下锁定：只允许这个 IP 访问此链接" aria-label="锁定 IP"><svg class="ap-lk ap-lk-off" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-o"></rect><path d="M8 11V8a4 4 0 0 1 7.5-1.5" class="lk-o"></path></svg><svg class="ap-lk ap-lk-on" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-s"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3" class="lk-o"></path></svg></button></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/report-export</span></td><td><span class="ap-badge ap-b-help">等管理员回答</span></td><td class="ap-muted">18 分钟前</td><td class="">剩 6 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="wait"><td><span class="ap-avatar">戊</span>产品经理戊</td><td><span class="ap-muted">—</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/invoice-reissue</span></td><td><span class="ap-badge ap-b-wait">等待对方打开</span></td><td class="ap-muted">昨天 17:40 创建</td><td class="">剩 14 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="done"><td><span class="ap-avatar">己</span>产品经理己</td><td><span class="ap-ip" title="电脑名：PM-F-LAPTOP">192.168.50.60</span><button class="ap-lock" data-act="toggle-lock" data-who="己" data-ip="192.168.50.60" title="点一下锁定：只允许这个 IP 访问此链接" aria-label="锁定 IP"><svg class="ap-lk ap-lk-off" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-o"></rect><path d="M8 11V8a4 4 0 0 1 7.5-1.5" class="lk-o"></path></svg><svg class="ap-lk ap-lk-on" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-s"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3" class="lk-o"></path></svg></button></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/dunning-notice</span></td><td><span class="ap-badge ap-b-done">已完成</span></td><td class="ap-muted">2 天前</td><td class="">剩 3 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="exp"><td><span class="ap-avatar">庚</span>产品经理庚</td><td><span class="ap-ip" title="电脑名：PM-G-DESKTOP">192.168.50.27</span><button class="ap-lock" data-act="toggle-lock" data-who="庚" data-ip="192.168.50.27" title="点一下锁定：只允许这个 IP 访问此链接" aria-label="锁定 IP"><svg class="ap-lk ap-lk-off" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-o"></rect><path d="M8 11V8a4 4 0 0 1 7.5-1.5" class="lk-o"></path></svg><svg class="ap-lk ap-lk-on" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-s"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3" class="lk-o"></path></svg></button></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/refund-flow</span></td><td><span class="ap-badge ap-b-exp">已过期</span></td><td class="ap-muted">5 天前</td><td class="ap-muted">已过期</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr><tr data-st="rev"><td><span class="ap-avatar">辛</span>产品经理辛</td><td><span class="ap-ip" title="电脑名：PM-H-LAPTOP">192.168.50.41</span><button class="ap-lock" data-act="toggle-lock" data-who="辛" data-ip="192.168.50.41" title="点一下锁定：只允许这个 IP 访问此链接" aria-label="锁定 IP"><svg class="ap-lk ap-lk-off" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-o"></rect><path d="M8 11V8a4 4 0 0 1 7.5-1.5" class="lk-o"></path></svg><svg class="ap-lk ap-lk-on" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-s"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3" class="lk-o"></path></svg></button></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">main</span></td><td><span class="ap-badge ap-b-rev">已收回</span></td><td class="ap-muted">8 天前</td><td class="ap-muted">已收回</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3">查看</button></td></tr></tbody></table></div>
   <p class="ap-muted ap-xs">已过期和已收回的链接保留 30 天，对话存档不会删除。</p>
  </div></div>
  <div class="ap-modal" id="ap-newmodal" hidden=""><div class="ap-dialog">
@@ -866,7 +880,7 @@
   <div class="ap-dfoot" id="ap-newfoot2" hidden=""><button class="ap-btn" data-act="copy-words"><svg class="icon "><use href="#i-copy"></use></svg> 复制这段话</button><button class="ap-btn ap-primary" data-act="close-new">完成</button></div>
  </div></div>
 </div>
-<div class="screen-notes"><p class="screen-notes__title">这一屏的注解 · 不属于用户界面</p><div class="screen-notes__body">点上方「新建链接」可演示创建流程（切换条第 2 项）；点状态筛选可过滤；点产品经理甲一行进入详情。</div><div class="screen-notes__acts"></div></div>
+<div class="screen-notes"><p class="screen-notes__title">这一屏的注解 · 不属于用户界面</p><div class="screen-notes__body">对方 IP 旁的小锁：点一下锁定（实心锁，只允许这个 IP 访问此链接），再点解锁；锁定后其他 IP 打开链接会看到「这个链接已绑定到另一台电脑」，同时通知管理员；还没上报 IP 的行不显示锁。点上方「新建链接」可演示创建流程（切换条第 2 项）；点状态筛选可过滤；点产品经理甲一行进入详情。</div><div class="screen-notes__acts"></div></div>
 </section>
 <section class="device-wrap is-desktop">
 <p class="device-name">链接详情</p>
@@ -874,37 +888,37 @@
  <div class="app-bar"><span class="app-title" id="ap-d-title"><button class="ap-btn ap-sm" data-go="s1"><svg class="icon "><use href="#i-arrow-left"></use></svg> 返回</button>　产品经理甲 · feature/billing-v2</span><span id="ap-detail-badge"><span class="ap-badge ap-b-work">代理在干活</span></span></div>
  <div class="screen"><div class="status is-default"><div class="ap-split">
   <div class="ap-chatcol">
-   <div class="ap-banner" id="ap-takeover-banner" hidden=""><svg class="icon "><use href="#i-lock"></use></svg> 你已接管对话：代理暂停自动回复，你写的内容会直接发给产品经理甲。<button class="ap-btn ap-sm" data-act="release">交还给代理</button></div>
+   <div class="ap-banner" id="ap-takeover-banner" hidden=""><svg class="icon "><use href="#i-lock"></use></svg> 你已接管对话：代理暂停自动回复，你写的内容会直接发给产品经理甲。接管期间已往来 <b id="ap-tk-n">0</b> 条。<button class="ap-btn ap-sm" data-act="release">交还给代理</button></div>
    <div class="ap-chat" id="ap-chat">
     <div class="ap-msg ap-m-sys"><div class="ap-mhead"><b>系统</b><span class="ap-muted">11-26 10:02</span></div><div class="ap-mbody">链接已创建（有效期 14 天）；产品经理甲首次打开了链接，代理已就绪</div></div>
     <div class="ap-msg ap-m-user"><div class="ap-mhead"><b>产品经理甲</b><span class="ap-muted">11-26 10:05</span></div><div class="ap-mbody">我想给开票模块加「红冲」功能。现在财务都是先手工作废再重开，月底经常对不上。</div></div>
     <div class="ap-msg ap-m-agent" data-anno-user="u19"><div class="ap-mhead"><b>代理</b><span class="ap-muted">11-26 10:06</span></div><div class="ap-mbody">明白。先确认三件事：1. 开票多久之内允许红冲？2. 红冲要不要财务主管审批？3. 红冲之后能不能在原发票上直接重开？</div></div>
-    <div class="ap-msg ap-m-user"><div class="ap-mhead"><b>产品经理甲</b><span class="ap-muted">11-26 10:12</span></div><div class="ap-mbody">当月内可以直接红冲，跨月要主管审批。重开的话生成一张新发票，不动原单。这是我画的大概流程：<span class="ap-thumb"><svg viewBox="0 0 120 80" class="ap-thsvg"><rect x="6" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="78" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="42" y="50" width="36" height="22" rx="3" class="th-b"></rect><path d="M40 19h38M95 30v12l-17 14M25 30v12l17 14" class="th-l"></path></svg><span>红冲流程草图.png</span></span></div></div>
+    <div class="ap-msg ap-m-user"><div class="ap-mhead"><b>产品经理甲</b><span class="ap-muted">11-26 10:12</span></div><div class="ap-mbody">当月内可以直接红冲，跨月要主管审批。重开的话生成一张新发票，不动原单。这是我画的大概流程：<span class="ap-thumb" data-anno-user="u28" data-act="open-file" data-name="红冲流程草图.png"><svg viewBox="0 0 120 80" class="ap-thsvg"><rect x="6" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="78" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="42" y="50" width="36" height="22" rx="3" class="th-b"></rect><path d="M40 19h38M95 30v12l-17 14M25 30v12l17 14" class="th-l"></path></svg><span>红冲流程草图.png</span></span></div></div>
     <div class="ap-msg ap-m-sys"><div class="ap-mhead"><b>系统</b><span class="ap-muted">11-26 10:30</span></div><div class="ap-mbody">代理开始整理 PRD 草稿</div></div>
     <div class="ap-msg ap-m-agent"><div class="ap-mhead"><b>代理</b><span class="ap-muted">11-26 11:40</span></div><div class="ap-mbody">PRD 草稿第 1 版和 3 页可点击的原型已经准备好了，你可以在浏览器里打开右侧给你的原型链接看一遍，直接在页面上点选想改的地方写批注就行。</div></div>
     <div class="ap-msg ap-m-admin"><div class="ap-mhead"><b>管理员插话</b><span class="ap-muted">11-27 09:15</span></div><div class="ap-mbody">补充一条：红冲金额不能大于原发票金额，这条请写进规则里。</div></div>
-    <div class="ap-msg ap-m-user"><div class="ap-mhead"><b>产品经理甲</b><span class="ap-muted">11-27 14:02</span></div><div class="ap-mbody">看了原型，「红冲原因」想改成必填的下拉选项。 <span class="ap-thumb"><svg viewBox="0 0 120 80" class="ap-thsvg"><rect x="6" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="78" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="42" y="50" width="36" height="22" rx="3" class="th-b"></rect><path d="M40 19h38M95 30v12l-17 14M25 30v12l17 14" class="th-l"></path></svg><span>原型截图-红冲申请.png</span></span></div></div>
+    <div class="ap-msg ap-m-user"><div class="ap-mhead"><b>产品经理甲</b><span class="ap-muted">11-27 14:02</span></div><div class="ap-mbody">看了原型，「红冲原因」想改成必填的下拉选项。 <span class="ap-thumb" data-act="open-file" data-name="原型截图-红冲申请.png"><svg viewBox="0 0 120 80" class="ap-thsvg"><rect x="6" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="78" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="42" y="50" width="36" height="22" rx="3" class="th-b"></rect><path d="M40 19h38M95 30v12l-17 14M25 30v12l17 14" class="th-l"></path></svg><span>原型截图-红冲申请.png</span></span></div></div>
     <div class="ap-msg ap-m-sys"><div class="ap-mhead"><b>系统</b><span class="ap-muted">11-27 14:18</span></div><div class="ap-mbody">产品经理甲在原型上写了 2 条批注，已发给代理</div></div>
     <div class="ap-msg ap-m-agent"><div class="ap-mhead"><b>代理</b><span class="ap-muted">刚刚</span></div><div class="ap-mbody">收到。正在把「红冲原因」改为必填下拉，并同步更新 PRD 里的规则条目……</div></div>
    </div>
    <div class="ap-composer"><textarea class="ap-in ap-ta2" id="ap-say" placeholder="以管理员身份插话，对方和代理都会看到"></textarea><button class="ap-btn ap-primary" data-act="admin-say"><svg class="icon "><use href="#i-arrow-right"></use></svg> 发送</button></div>
   </div>
   <aside class="ap-side">
-   <div class="ap-card"><div class="ap-ct">代理与会话</div><dl class="ap-kv"><div><dt>代理状态</dt><dd id="ap-agent-st"><span class="ap-badge ap-b-work">在干活</span>　修改原型中</dd></div><div><dt>运行方式</dt><dd>dwc</dd></div><div><dt>对方电脑</dt><dd id="ap-ip">192.168.50.31 · PM-A-LAPTOP</dd></div><div><dt>会话</dt><dd>已续用 2 次，累计 3 小时 10 分</dd></div><div><dt>链接有效期</dt><dd id="ap-left">剩 12 天（12-09 到期）</dd></div><div><dt>工作区</dt><dd class="ap-mono ap-sm2">~/agent-portal/work/k7Qx2mPd/DemoProject</dd></div></dl></div>
+   <div class="ap-card"><div class="ap-ct">代理与会话</div><dl class="ap-kv"><div><dt>代理状态</dt><dd id="ap-agent-st"><span class="ap-badge ap-b-work">在干活</span>　修改原型中</dd></div><div><dt>运行方式</dt><dd>dwc</dd></div><div><dt>对方电脑</dt><dd><span id="ap-ip">192.168.50.31 · PM-A-LAPTOP</span> <span id="ap-detail-lock"><button class="ap-lock" data-act="toggle-lock" data-who="甲" data-ip="192.168.50.31" title="点一下锁定：只允许这个 IP 访问此链接" aria-label="锁定 IP"><svg class="ap-lk ap-lk-off" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-o"></rect><path d="M8 11V8a4 4 0 0 1 7.5-1.5" class="lk-o"></path></svg><svg class="ap-lk ap-lk-on" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" class="lk-s"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3" class="lk-o"></path></svg></button></span></dd></div><div><dt>会话</dt><dd>已续用 2 次，累计 3 小时 10 分</dd></div><div><dt>链接有效期</dt><dd id="ap-left">剩 12 天（12-09 到期）</dd></div><div><dt>工作区</dt><dd class="ap-mono ap-sm2">~/agent-portal/work/k7Qx2mPd/DemoProject</dd></div></dl></div>
    <div class="ap-card" data-anno-user="u20"><div class="ap-ct">代理登记的产物</div>
     <div class="ap-prods"><div class="ap-item ap-prod"><svg class="icon"><use href="#i-eye"></use></svg><div><b>原型预览</b><div class="ap-muted ap-xs">开票红冲 3 页可点击原型（第 3 版）</div><div class="ap-muted ap-xs ap-mono">192.168.50.20:7311/</div><div class="ap-muted ap-xs">登记于 今天 14:21 · 端口 7311 由服务分配给这条链接</div></div><button class="ap-btn ap-sm" data-act="toast" data-msg="已在新窗口打开原型预览（示意）">打开</button></div>
-    <div class="ap-item ap-prod"><svg class="icon"><use href="#i-file"></use></svg><div><b>PRD：开票红冲</b><div class="ap-muted ap-xs">第 3 版，含 12 条业务规则</div><div class="ap-muted ap-xs">登记于 今天 14:30</div></div><button class="ap-btn ap-sm" data-act="toast" data-msg="已在本机打开 PRD 文档">查看</button></div></div>
+    <div class="ap-item ap-prod"><svg class="icon"><use href="#i-file"></use></svg><div><button class="ap-fname" data-act="open-file" data-name="开票红冲-PRD-第3版.md">开票红冲-PRD-第3版.md</button><div class="ap-muted ap-xs">第 3 版，含 12 条业务规则</div><div class="ap-muted ap-xs">登记于 今天 14:30</div></div><div class="ap-facts ap-fcol"><button class="ap-lnk" data-act="reveal-file" data-name="开票红冲-PRD-第3版.md">在访达中显示</button><button class="ap-lnk" data-act="toast" data-msg="开始下载 开票红冲-PRD-第3版.md">下载</button></div></div></div>
     <div class="ap-noprod" hidden>代理还没登记产物</div>
    </div>
    <div class="ap-card" data-anno-user="u21"><div class="ap-prow"><div class="ap-ct">往来文件</div><button class="ap-btn ap-sm" data-act="toast" data-msg="开始下载 5 个文件的压缩包"><svg class="icon"><use href="#i-download"></use></svg> 全部下载</button></div>
     <div class="ap-muted ap-xs ap-gap">双向传过的文件都在这里存档</div>
     <div class="ap-files"><div class="ap-fl">
-    <div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><b>开票红冲-PRD-第3版.md</b><div class="ap-muted ap-xs"><span class="ap-dir ap-out">代理 → 对方</span>　48 KB · 今天 14:30</div></div><button class="ap-btn ap-sm" data-act="toast" data-msg="开始下载 开票红冲-PRD-第3版.md">下载</button></div><div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><b>开票红冲-原型-第3版.html</b><div class="ap-muted ap-xs"><span class="ap-dir ap-out">代理 → 对方</span>　212 KB · 今天 14:21</div></div><button class="ap-btn ap-sm" data-act="toast" data-msg="开始下载 开票红冲-原型-第3版.html">下载</button></div><div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><b>原型截图-红冲申请.png</b><div class="ap-muted ap-xs"><span class="ap-dir ap-in2">对方 → 代理</span>　356 KB · 11-27 14:02</div></div><button class="ap-btn ap-sm" data-act="toast" data-msg="开始下载 原型截图-红冲申请.png">下载</button></div><div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><b>开票红冲-PRD-第1版.md</b><div class="ap-muted ap-xs"><span class="ap-dir ap-out">代理 → 对方</span>　31 KB · 11-26 11:40</div></div><button class="ap-btn ap-sm" data-act="toast" data-msg="开始下载 开票红冲-PRD-第1版.md">下载</button></div><div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><b>红冲流程草图.png</b><div class="ap-muted ap-xs"><span class="ap-dir ap-in2">对方 → 代理</span>　512 KB · 11-26 10:12</div></div><button class="ap-btn ap-sm" data-act="toast" data-msg="开始下载 红冲流程草图.png">下载</button></div></div>
+    <div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><button class="ap-fname" data-act="open-file" data-name="开票红冲-PRD-第3版.md">开票红冲-PRD-第3版.md</button><div class="ap-muted ap-xs"><span class="ap-dir ap-out">代理 → 对方</span>　48 KB · 今天 14:30</div><div class="ap-facts"><button class="ap-lnk" data-act="reveal-file" data-name="开票红冲-PRD-第3版.md">在访达中显示</button><button class="ap-lnk" data-act="toast" data-msg="开始下载 开票红冲-PRD-第3版.md">下载</button></div></div></div><div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><button class="ap-fname" data-act="open-file" data-name="开票红冲-原型-第3版.html">开票红冲-原型-第3版.html</button><div class="ap-muted ap-xs"><span class="ap-dir ap-out">代理 → 对方</span>　212 KB · 今天 14:21</div><div class="ap-facts"><button class="ap-lnk" data-act="reveal-file" data-name="开票红冲-原型-第3版.html">在访达中显示</button><button class="ap-lnk" data-act="toast" data-msg="开始下载 开票红冲-原型-第3版.html">下载</button></div></div></div><div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><button class="ap-fname" data-act="open-file" data-name="原型截图-红冲申请.png">原型截图-红冲申请.png</button><div class="ap-muted ap-xs"><span class="ap-dir ap-in2">对方 → 代理</span>　356 KB · 11-27 14:02</div><div class="ap-facts"><button class="ap-lnk" data-act="reveal-file" data-name="原型截图-红冲申请.png">在访达中显示</button><button class="ap-lnk" data-act="toast" data-msg="开始下载 原型截图-红冲申请.png">下载</button></div></div></div><div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><button class="ap-fname" data-act="open-file" data-name="开票红冲-PRD-第1版.md">开票红冲-PRD-第1版.md</button><div class="ap-muted ap-xs"><span class="ap-dir ap-out">代理 → 对方</span>　31 KB · 11-26 11:40</div><div class="ap-facts"><button class="ap-lnk" data-act="reveal-file" data-name="开票红冲-PRD-第1版.md">在访达中显示</button><button class="ap-lnk" data-act="toast" data-msg="开始下载 开票红冲-PRD-第1版.md">下载</button></div></div></div><div class="ap-item ap-fitem"><svg class="icon"><use href="#i-file"></use></svg><div><button class="ap-fname" data-act="open-file" data-name="红冲流程草图.png">红冲流程草图.png</button><div class="ap-muted ap-xs"><span class="ap-dir ap-in2">对方 → 代理</span>　512 KB · 11-26 10:12</div><div class="ap-facts"><button class="ap-lnk" data-act="reveal-file" data-name="红冲流程草图.png">在访达中显示</button><button class="ap-lnk" data-act="toast" data-msg="开始下载 红冲流程草图.png">下载</button></div></div></div></div>
     <div class="ap-noprod" hidden>还没有往来文件</div></div>
    </div>
    <div class="ap-card"><div class="ap-ct">操作</div><div class="ap-acts">
     <button class="ap-btn" data-act="open-log"><svg class="icon "><use href="#i-file"></use></svg> 查看代理运行日志</button>
-    <button class="ap-btn" data-act="takeover"><svg class="icon "><use href="#i-user"></use></svg> 接管对话</button>
+    <button class="ap-btn" data-act="takeover" data-anno-user="u29"><svg class="icon "><use href="#i-user"></use></svg> 接管对话</button>
     <button class="ap-btn" data-act="extend"><svg class="icon "><use href="#i-calendar"></use></svg> 延期 7 天</button>
     <button class="ap-btn ap-danger" data-act="revoke"><svg class="icon "><use href="#i-lock"></use></svg> 收回链接</button></div></div>
   </aside></div></div>
@@ -912,20 +926,15 @@
  <div class="ap-drawer" id="ap-log" hidden=""><div class="ap-dhead"><b>代理运行日志</b><button class="ap-x" data-act="close-log" aria-label="关闭"><svg class="icon "><use href="#i-x"></use></svg></button></div><div class="ap-logbody ap-mono">
 14:18:02  收到产品经理甲的 2 条批注<br>14:18:05  读取原型「红冲申请」页，定位到「红冲原因」输入框<br>14:18:41  把「红冲原因」改为下拉选项：开错金额 / 开错客户 / 商品退回 / 其他<br>14:19:10  在 PRD 第 4 节补充「红冲原因必填」<br>14:19:52  重新生成原型第 3 版<br>14:20:30  校验原型文件通过，发布到局域网链接<br>14:21:03  向产品经理甲回复修改说明</div></div>
 </div>
-<div class="screen-notes"><p class="screen-notes__title">这一屏的注解 · 不属于用户界面</p><div class="screen-notes__body">可演示：往来文件下载、插话（发送后出现在对话里）、接管对话、延期、收回链接、查看运行日志。</div><div class="screen-notes__acts"></div></div>
+<div class="screen-notes"><p class="screen-notes__title">这一屏的注解 · 不属于用户界面</p><div class="screen-notes__body">管理台只在本机打开，所以文件名可以直接点开，用本机默认软件打开存档文件，也能在访达中显示。接管对话后可以随时交还给代理，交还时会把接管期间的往来同步给代理。对方电脑的 IP 旁的锁：锁定后，其他 IP 打开链接会看到「这个链接已绑定到另一台电脑」，同时通知管理员。可演示：往来文件打开、接管与交还、锁定 IP、插话（发送后出现在对话里）、接管对话、延期、收回链接、查看运行日志。</div><div class="screen-notes__acts"></div></div>
 </section>
 <section class="device-wrap is-desktop">
 <p class="device-name">求助收件箱</p>
 <div class="device">
  <div class="app-bar"><span class="app-title"><svg class="icon"><use href="#i-inbox"></use></svg> agent-portal 管理台</span>
-  <nav class="ap-nav"><button class="ap-navbtn" data-go="s1">链接一览</button><button class="ap-navbtn is-on" data-go="s4" data-anno-user="u10">求助收件箱 <span class="ap-pill ap-helpcount">2</span></button></nav>
-  <span class="ap-muted ap-xs">&nbsp;</span></div>
+  <nav class="ap-nav"><button class="ap-navbtn" data-go="s1">agent 一览</button><button class="ap-navbtn is-on" data-go="s4" data-anno-user="u10">求助收件箱 <span class="ap-pill ap-helpcount">2</span></button></nav>
+  <div class="ap-ctrlwrap"><div class="ap-ctrls" data-anno-user="u31"><label class="ap-sw" data-anno-user="u23"><button class="ap-switch is-on" role="switch" aria-checked="true" data-sw></button>浏览器通知</label><button class="ap-btn ap-sm" data-act="test-notify" data-anno-user="u26">发一条测试通知</button><label class="ap-sw"><button class="ap-switch is-on" role="switch" aria-checked="true" data-sw></button>提示音</label><button class="ap-btn ap-sm" data-act="play-beep" data-anno-user="u22">试听</button></div><div class="ap-nhint" id="ap-nhint" hidden><span id="ap-nhint-t"></span> <button class="ap-btn ap-sm" data-act="open-tab" id="ap-opentab" hidden>在新标签页打开</button></div></div></div>
  <div class="screen"><div class="status is-default">
-  <div class="ap-card ap-notif"><svg class="icon"><use href="#i-bell"></use></svg><div class="grow"><b>新求助提醒</b><div class="ap-muted ap-xs">有代理需要你回答时，在浏览器弹出通知并响铃，直到你处理为止。系统通知被挡时，标签页标题会闪烁「新求助」、页面顶部会出横幅。</div><div class="ap-muted ap-xs ap-nhint" id="ap-nhint" hidden></div><button class="ap-btn ap-sm" data-act="open-tab" id="ap-opentab" hidden>在新标签页打开</button></div>
-   <label class="ap-sw" data-anno-user="u23"><button class="ap-switch is-on" role="switch" aria-checked="true" data-sw></button>浏览器通知</label>
-   <button class="ap-btn ap-sm" data-act="test-notify" data-anno-user="u26">发一条测试通知</button>
-   <label class="ap-sw"><button class="ap-switch is-on" role="switch" aria-checked="true" data-sw></button>提示音</label>
-   <button class="ap-btn ap-sm" data-act="play-beep" data-anno-user="u22">试听</button></div>
   <div class="ap-ct">待处理</div>
   <div id="ap-pending">
    <div class="ap-card ap-help" data-help="b">
@@ -933,14 +942,14 @@
  <div class="ap-q"><div class="ap-lab">代理写的背景</div>产品经理乙在写「合同审批」的需求。项目文档和代码里都没有写审批最多分几级，也没有说审批结果通知谁，我不想自己猜。</div>
  <div class="ap-cols"><div><div class="ap-lab">它已经尝试过</div><ul class="ap-ul"><li>读了项目里的 12 份需求文档</li><li>在代码里查找审批级数相关内容</li><li>查看了本分支此前的 PRD 修改记录</li></ul></div>
  <div><div class="ap-lab">对方现在看到的</div><div class="ap-wait" data-anno-user="u9"><svg class="icon"><use href="#i-clock"></use></svg> 稍等，因为项目里没有写合同审批最多分几级，我在请管理员确认审批级数的规则。</div></div></div>
- <div class="ap-qtabs" role="tablist" data-anno-user="u14"><button class="ap-qtab is-on" role="tab" aria-selected="true" data-qtab="0"><span class="ap-tick"><svg class="icon"><use href="#i-check"></use></svg></span>审批级数</button><button class="ap-qtab" role="tab" aria-selected="false" data-qtab="1"><span class="ap-tick"><svg class="icon"><use href="#i-check"></use></svg></span>通知对象</button></div><div class="ap-qpanes"><div class="ap-qb is-on" data-qtype="single" data-hd="审批级数"><div class="ap-qh"><b>合同审批最多可以分几级？</b><span class="ap-muted ap-xs">单选</span></div><div class="ap-opts" data-anno-user="u8"><button class="ap-opt" data-type="single"><span class="ap-ind ap-ci" data-anno-user="u16"></span><span><b>最多三级</b><span class="ap-muted ap-xs ap-d">金额再大也不超过三级，超出的并入第三级</span></span></button><button class="ap-opt" data-type="single"><span class="ap-ind ap-ci"></span><span><b>不设上限</b><span class="ap-muted ap-xs ap-d" data-anno-user="u27">由流程配置决定，需求里只写规则</span></span></button><div class="ap-opt-wrap"><button class="ap-opt ap-other" data-type="single"><span class="ap-ind ap-ci"></span><span><b>其他（自己写）</b><span class="ap-muted ap-xs ap-d">选项里没有合适的，直接写答案</span></span></button><input class="ap-in ap-otherin" placeholder="写下你的答案" hidden></div></div><input class="ap-in ap-note-in" placeholder="补充说明（可选，可以和选项同时填）"></div><div class="ap-qb" data-qtype="multi" data-hd="通知对象"><div class="ap-qh"><b>审批结果要通知哪些人？</b><span class="ap-muted ap-xs">可多选</span></div><div class="ap-opts"><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>申请人</b><span class="ap-muted ap-xs ap-d">审批通过或驳回都通知</span></span></button><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>部门负责人</b><span class="ap-muted ap-xs ap-d">只通知所在部门的负责人</span></span></button><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>法务</b><span class="ap-muted ap-xs ap-d">涉及法务审核的合同才通知</span></span></button></div><input class="ap-in ap-note-in" placeholder="补充说明（可选，可以和选项同时填）" data-anno-user="u15"><div class="ap-nextrow"><button class="ap-btn ap-sm" data-act="next-q">完成本题</button></div></div></div>
+ <div class="ap-qtabs" role="tablist" data-anno-user="u14"><button class="ap-qtab is-on" role="tab" aria-selected="true" data-qtab="0"><span class="ap-tick"><svg class="icon"><use href="#i-check"></use></svg></span>审批级数</button><button class="ap-qtab" role="tab" aria-selected="false" data-qtab="1"><span class="ap-tick"><svg class="icon"><use href="#i-check"></use></svg></span>通知对象</button></div><div class="ap-qpanes"><div class="ap-qb is-on" data-qtype="single" data-hd="审批级数"><div class="ap-qh"><b>合同审批最多可以分几级？</b><span class="ap-muted ap-xs">单选</span></div><div class="ap-opts" data-anno-user="u8"><button class="ap-opt" data-type="single"><span class="ap-ind ap-ci" data-anno-user="u16"></span><span><b>最多三级</b><span class="ap-muted ap-xs ap-d">金额再大也不超过三级，超出的并入第三级</span></span></button><button class="ap-opt" data-type="single"><span class="ap-ind ap-ci"></span><span><b>不设上限</b><span class="ap-muted ap-xs ap-d" data-anno-user="u27">由流程配置决定，需求里只写规则</span></span></button><div class="ap-opt-wrap"><button class="ap-opt ap-other" data-type="single"><span class="ap-ind ap-ci"></span><span><b>其他（自己写）</b><span class="ap-muted ap-xs ap-d">选项里没有合适的，直接写答案</span></span></button><input class="ap-in ap-otherin" placeholder="写下你的答案" hidden></div></div><input class="ap-in ap-note-in" placeholder="补充说明（可选，可以和选项同时填）"></div><div class="ap-qb" data-qtype="multi" data-hd="通知对象"><div class="ap-qh"><b>审批结果要通知哪些人？</b><span class="ap-muted ap-xs">可多选</span></div><div class="ap-opts"><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>申请人</b><span class="ap-muted ap-xs ap-d">审批通过或驳回都通知</span></span></button><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>部门负责人</b><span class="ap-muted ap-xs ap-d">只通知所在部门的负责人</span></span></button><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>法务</b><span class="ap-muted ap-xs ap-d">涉及法务审核的合同才通知</span></span></button></div><input class="ap-in ap-note-in" placeholder="补充说明（可选，可以和选项同时填）" data-anno-user="u15"></div></div>
  <div class="ap-prow"><span class="ap-muted ap-xs ap-left-n">还差 2 题没答</span><button class="ap-btn ap-primary" data-act="answer"><svg class="icon"><use href="#i-arrow-right"></use></svg> 发送回答</button></div></div>
    <div class="ap-card ap-help" data-help="d">
  <div class="ap-hh"><span class="ap-avatar">丁</span><b>产品经理丁</b><span class="ap-mono ap-muted">DemoProject · feature/report-export</span><span class="ap-muted ap-right2">18 分钟前</span></div>
  <div class="ap-q"><div class="ap-lab">代理写的背景</div>产品经理丁在写「报表导出」。现有导出功能没有处理过超过 5 万行的情况，两种做法我都画进了原型，需要你定。</div>
  <div class="ap-cols"><div><div class="ap-lab">它已经尝试过</div><ul class="ap-ul"><li>查看现有导出功能的限制</li><li>在已有文档里搜索「行数」「拆分」</li><li>把两种做法都画进了原型</li></ul></div>
  <div><div class="ap-lab">对方现在看到的</div><div class="ap-wait"><svg class="icon"><use href="#i-clock"></use></svg> 稍等，因为现有导出功能没有处理过特别大的报表，我在请管理员处理「超过 5 万行怎么导出」这件事。</div></div></div>
- <div class="ap-qpanes"><div class="ap-qb is-on" data-qtype="text" data-hd="大报表"><div class="ap-qh"><b>报表超过 5 万行时，导出应该怎么处理？请写下你的想法。</b><span class="ap-muted ap-xs">自由回答</span></div><textarea class="ap-in ap-ta2 ap-free" placeholder="直接写下你的想法，代理会原话转述给对方并继续工作"></textarea><div class="ap-nextrow"><button class="ap-btn ap-sm" data-act="next-q">完成本题</button></div></div></div>
+ <div class="ap-qpanes"><div class="ap-qb is-on" data-qtype="text" data-hd="大报表"><div class="ap-qh"><b>报表超过 5 万行时，导出应该怎么处理？请写下你的想法。</b><span class="ap-muted ap-xs">自由回答</span></div><textarea class="ap-in ap-ta2 ap-free" placeholder="直接写下你的想法，代理会原话转述给对方并继续工作"></textarea></div></div>
  <div class="ap-prow"><span class="ap-muted ap-xs ap-left-n">答完即可发送</span><button class="ap-btn ap-primary" data-act="answer"><svg class="icon"><use href="#i-arrow-right"></use></svg> 发送回答</button></div></div>
   </div>
   <div class="ap-pempty" id="ap-pempty" hidden data-anno-user="u11"><svg class="icon"><use href="#i-check-circle"></use></svg><div><b>没有待处理的求助</b><div class="ap-muted ap-xs">代理遇到处理不了的事时，会出现在这里。</div></div></div>
@@ -1078,7 +1087,7 @@ curl -s 192.168.50.20:7300/l/k7Qx2mPd/upload -F file=@/path/to/截图.png</pre><
 
 (function(){
 var q=function(s,r){return (r||document).querySelector(s)},qa=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
-var order=['s1','new','s3','s4','s6'];var labels={s1:'1 链接一览',"new":'2 新建链接',s3:'3 链接详情',s4:'4 求助收件箱',s6:'5 链接说明页'};
+var order=['s1','new','s3','s4','s6'];var labels={s1:'1 agent 一览',"new":'2 新建链接',s3:'3 链接详情',s4:'4 求助收件箱',s6:'5 链接说明页'};
 var keys=['s1','s3','s4','s6'];function W(k){return qa('.device-wrap')[keys.indexOf(k)]}
 var devs=q('.devices');var bar=document.createElement('div');bar.className='ap-switch-bar';
 order.forEach(function(k){var b=document.createElement('button');b.className='ap-swbtn';b.textContent=labels[k];b.setAttribute('data-sw',k);bar.appendChild(b)});
@@ -1092,6 +1101,18 @@ function openNew(){q('#ap-newform').hidden=false;q('#ap-newdone').hidden=true;q(
 var help=2;function setHelp(){qa('.ap-helpcount').forEach(function(e){e.textContent=help;if(e.classList.contains('ap-pill'))e.classList.toggle('ap-zero',help===0)});
  var al=q('.ap-alert-help');if(al)al.style.display=help?'':'none';q('#ap-pempty').hidden=help!==0}
 document.addEventListener('input',function(e){if(e.target.id==='ap-scen-q'){var v=e.target.value.trim();var n=0;qa('.ap-srow').forEach(function(r){var hit=!v||r.textContent.indexOf(v)>=0;r.hidden=!hit;if(hit)n++});q('#ap-sempty').hidden=n!==0}});
+var tk={on:false,user:0,admin:0,file:0,lines:[],timer:null};var locks={};
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+function ask(title,body,ok,fn){var dev=q('.device-wrap:not([hidden]) .device');var m=document.createElement('div');m.className='ap-modal';m.style.zIndex=250;m.innerHTML='<div class="ap-dialog ap-narrow"><div class="ap-dhead"><b>'+esc(title)+'</b></div><div class="ap-dbody">'+body+'</div><div class="ap-dfoot"><button class="ap-btn" data-ask="no">取消</button><button class="ap-btn ap-primary" data-ask="yes">'+esc(ok)+'</button></div></div>';m._fn=fn;dev.appendChild(m)}
+function setLock(who,on){locks[who]=on;qa('.ap-lock[data-who="'+who+'"]').forEach(function(b){b.classList.toggle('is-locked',on);b.title=on?'只允许这个 IP 访问此链接':'点一下锁定：只允许这个 IP 访问此链接'})}
+function updTk(){q('#ap-tk-n').textContent=tk.user+tk.admin+tk.file}
+function addChat(cls,who,text){var d=document.createElement('div');d.className='ap-msg '+cls;d.innerHTML='<div class="ap-mhead"><b></b><span class="ap-muted">刚刚</span></div><div class="ap-mbody"></div>';q('b',d).textContent=who;q('.ap-mbody',d).textContent=text;var ch=q('#ap-chat');ch.appendChild(d);ch.scrollTop=ch.scrollHeight}
+function startTakeover(){tk={on:true,user:0,admin:0,file:0,lines:[],timer:null};updTk();q('#ap-takeover-banner').hidden=false;q('#ap-detail-badge').innerHTML='<span class="ap-badge ap-b-help">管理员接管中</span>';q('#ap-agent-st').innerHTML='<span class="ap-badge ap-b-wait">已暂停</span>　等待管理员交还';
+ tk.timer=setTimeout(function(){if(!tk.on)return;addChat('ap-m-user','产品经理甲','我先把红冲原因的选项整理成表发你。');tk.user++;tk.lines.push('对方说：我先把红冲原因的选项整理成表发你。');
+  tk.file++;tk.lines.push('对方发来文件：红冲原因选项.xlsx');var fl=q('.ap-fl');if(fl){var n='红冲原因选项.xlsx';var it=document.createElement('div');it.className='ap-item ap-fitem';it.innerHTML='<svg class="icon"><use href="#i-file"></use></svg><div><button class="ap-fname" data-act="open-file" data-name="'+n+'">'+n+'</button><div class="ap-muted ap-xs"><span class="ap-dir ap-in2">对方 → 代理</span>　18 KB · 刚刚</div><div class="ap-facts"><button class="ap-lnk" data-act="reveal-file" data-name="'+n+'">在访达中显示</button><button class="ap-lnk" data-act="toast" data-msg="开始下载 '+n+'">下载</button></div></div>';fl.insertBefore(it,fl.firstChild)}
+  updTk()},3500)}
+function askRelease(){var N=tk.user+tk.admin+tk.file;var body=N?'<div>将同步给代理的内容：对方说了 '+tk.user+' 条、你回了 '+tk.admin+' 条、传了 '+tk.file+' 个文件，共 '+N+' 条往来。</div><ul class="ap-ul">'+tk.lines.map(function(l){return '<li>'+esc(l)+'</li>'}).join('')+'</ul><div class="ap-muted ap-xs">代理会据此接着干。</div>':'<div>接管期间没有新的往来，代理直接接着干。</div>';
+ ask('交还给代理',body,'确认交还',function(){clearTimeout(tk.timer);tk.on=false;q('#ap-takeover-banner').hidden=true;addChat('ap-m-sys','系统','已把接管期间 '+N+' 条往来同步给代理');q('#ap-detail-badge').innerHTML='<span class="ap-badge ap-b-work">代理在干活</span>';q('#ap-agent-st').innerHTML='<span class="ap-badge ap-b-work">在干活</span>　已收到接管期间的往来，继续处理'})}
 function paneDone(b){var t=b.getAttribute('data-qtype');if(t==='text')return !!q('.ap-free',b).value.trim();
  var sel=qa('.ap-opt.is-on',b);var note=q('.ap-note-in',b);var nv=note&&note.value.trim();
  if(t==='multi')return sel.length>0||!!nv;
@@ -1109,13 +1130,13 @@ function setFresh(on){var ch=q('#ap-chat');if(chatHtml===null)chatHtml=ch.innerH
  var ti=q('#ap-d-title');ti.lastChild.textContent=on?'　产品经理戊 · feature/invoice-reissue':'　产品经理甲 · feature/billing-v2';
  q('#ap-detail-badge').innerHTML=on?'<span class="ap-badge ap-b-wait">等待对方打开</span>':'<span class="ap-badge ap-b-work">代理在干活</span>';
  q('#ap-agent-st').innerHTML=on?'<span class="ap-badge ap-b-wait">尚未启动</span>　对方打开链接后启动':'<span class="ap-badge ap-b-work">在干活</span>　修改原型中';
- q('#ap-ip').textContent=on?'—（对方还没打开）':'192.168.50.31 · PM-A-LAPTOP';var pr=q('.ap-prods');pr.hidden=on;pr.nextElementSibling.hidden=!on;var fl=q('.ap-fl');fl.hidden=on;fl.nextElementSibling.hidden=!on}
+ q('#ap-detail-lock').hidden=on;q('#ap-ip').textContent=on?'—（对方还没打开）':'192.168.50.31 · PM-A-LAPTOP';var pr=q('.ap-prods');pr.hidden=on;pr.nextElementSibling.hidden=!on;var fl=q('.ap-fl');fl.hidden=on;fl.nextElementSibling.hidden=!on}
 function beep(){var AC=window.AudioContext||window.webkitAudioContext;if(!AC){toast('这个浏览器不支持播放提示音');return}var c=new AC();c.resume();var t0=c.currentTime;[0,0.35,0.7].forEach(function(dt){var o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.setValueAtTime(0.25,t0+dt);g.gain.exponentialRampToValueAtTime(0.001,t0+dt+0.3);o.connect(g);g.connect(c.destination);o.start(t0+dt);o.stop(t0+dt+0.3)})}
-var flashT=null,oldTitle=document.title;
+var hideT=null,flashT=null,oldTitle=document.title;
 function banner(){var b=q('#ap-topbanner');if(!b){b=document.createElement('div');b.id='ap-topbanner';b.className='ap-topbanner';b.innerHTML='<span>\u3010新求助\u3011产品经理乙的代理在等你回答</span><button data-act="banner-go">去看看</button><button data-act="banner-close">知道了</button>';document.body.appendChild(b)}b.hidden=false;
  if(!flashT){var on=false;flashT=setInterval(function(){on=!on;document.title=on?'\u3010新求助\u3011':oldTitle},900)}}
 function unbanner(){var b=q('#ap-topbanner');if(b)b.hidden=true;if(flashT){clearInterval(flashT);flashT=null;document.title=oldTitle}}
-function testNotify(){var h=q('#ap-nhint'),ob=q('#ap-opentab');function say(m,bad){h.hidden=false;h.textContent=m;h.classList.toggle('ap-bad',!!bad)}
+function testNotify(){var h=q('#ap-nhint'),ob=q('#ap-opentab');function say(m,bad){h.hidden=false;q('#ap-nhint-t').textContent=m;h.classList.toggle('ap-bad',!!bad);clearTimeout(hideT);hideT=setTimeout(function(){h.hidden=true},12000)}
  ob.hidden=true;banner();
  try{var framed=false;try{framed=window.top!==window}catch(e0){framed=true}
   if(framed){say('页面在预览框里，浏览器多半不让它弹通知：请在新标签页单独打开管理台再试。',true);ob.hidden=false;return}
@@ -1127,7 +1148,8 @@ function testNotify(){var h=q('#ap-nhint'),ob=q('#ap-opentab');function say(m,ba
    try{var pr=Notification.requestPermission(done);if(pr&&pr.then)pr.then(done,function(e2){say('申请权限出错：'+(e2&&e2.message?e2.message:e2),true)})}catch(e3){say('申请权限出错：'+(e3&&e3.message?e3.message:e3),true)}}
  }catch(e){say('出错：'+(e&&e.message?e.message:e),true)}}
 document.addEventListener('click',function(e){
- var t=e.target;var sw=t.closest('[data-sw]');if(sw&&sw.classList.contains('ap-swbtn')){go(sw.getAttribute('data-sw'));return}
+ var t=e.target;var ak=t.closest('[data-ask]');if(ak){var mm=ak.closest('.ap-modal');var yes=ak.getAttribute('data-ask')==='yes';mm.remove();if(yes)mm._fn();return}
+ var sw=t.closest('[data-sw]');if(sw&&sw.classList.contains('ap-swbtn')){go(sw.getAttribute('data-sw'));return}
  if(sw&&sw.classList.contains('ap-switch')){var on=sw.classList.toggle('is-on');sw.setAttribute('aria-checked',on);return}
  var sr=t.closest('.ap-srow');if(sr){pickScen(sr.getAttribute('data-scen'));return}
  var op=t.closest('.ap-opt');if(op){var grp=op.closest('.ap-opts');if(op.getAttribute('data-type')==='single'){qa('.ap-opt',grp).forEach(function(o){o.classList.toggle('is-on',o===op);if(o.classList.contains('ap-other'))q('.ap-otherin',o.parentNode).hidden=o!==op});if(!op.classList.contains('ap-other')){var cd=op.closest('.ap-help');setTimeout(function(){advance(cd)},300)}else{q('.ap-otherin',op.parentNode).focus()}}else{op.classList.toggle('is-on')}refresh(op.closest('.ap-help'));return}
@@ -1141,9 +1163,12 @@ document.addEventListener('click',function(e){
   var who=q('#ap-who').value||'新对象';var tr=document.createElement('tr');tr.setAttribute('data-st','wait');tr.innerHTML='<td><span class="ap-avatar">'+who.slice(-1)+'</span>'+who+'</td><td><span class="ap-muted">—</span></td><td>PRD 与原型对话</td><td><span class="ap-mono">DemoProject</span> · <span class="ap-mono">feature/billing-v2</span></td><td><span class="ap-badge ap-b-wait">等待对方打开</span></td><td class="ap-muted">刚刚创建</td><td>剩 14 天</td><td class="ap-right"><button class="ap-btn ap-sm" data-go="s3" data-fresh="1">查看</button></td>';q('#ap-rows').insertBefore(tr,q('#ap-rows').firstChild)}
  else if(k==='copy-words')toast('已复制，可直接粘贴发给对方',q('#ap-newmodal').parentNode);
  else if(k==='toast')toast(a.getAttribute('data-msg'));
- else if(k==='admin-say'){var ta=q('#ap-say');if(!ta.value.trim())return;var d=document.createElement('div');d.className='ap-msg ap-m-admin';d.innerHTML='<div class="ap-mhead"><b>'+(q('#ap-takeover-banner').hidden?'管理员插话':'管理员（已接管）')+'</b><span class="ap-muted">刚刚</span></div><div class="ap-mbody"></div>';q('.ap-mbody',d).textContent=ta.value;var ch=q('#ap-chat');ch.appendChild(d);ch.scrollTop=ch.scrollHeight;ta.value=''}
- else if(k==='takeover'){q('#ap-takeover-banner').hidden=false;q('#ap-detail-badge').innerHTML='<span class="ap-badge ap-b-help">管理员接管中</span>';q('#ap-agent-st').innerHTML='<span class="ap-badge ap-b-wait">已暂停</span>　等待管理员交还'}
- else if(k==='release'){q('#ap-takeover-banner').hidden=true;q('#ap-detail-badge').innerHTML='<span class="ap-badge ap-b-work">代理在干活</span>';q('#ap-agent-st').innerHTML='<span class="ap-badge ap-b-work">在干活</span>　继续处理对话'}
+ else if(k==='admin-say'){var ta=q('#ap-say');if(!ta.value.trim())return;var d=document.createElement('div');d.className='ap-msg ap-m-admin';d.innerHTML='<div class="ap-mhead"><b>'+(q('#ap-takeover-banner').hidden?'管理员插话':'管理员（已接管）')+'</b><span class="ap-muted">刚刚</span></div><div class="ap-mbody"></div>';q('.ap-mbody',d).textContent=ta.value;var ch=q('#ap-chat');ch.appendChild(d);ch.scrollTop=ch.scrollHeight;if(tk.on){tk.admin++;tk.lines.push('你回：'+ta.value.trim().slice(0,30));updTk()}ta.value=''}
+ else if(k==='takeover')startTakeover();
+ else if(k==='release')askRelease();
+ else if(k==='toggle-lock'){var who=a.getAttribute('data-who'),ip=a.getAttribute('data-ip');if(locks[who]){setLock(who,false);toast('已解锁，任何电脑都可以打开这个链接')}else ask('锁定对方 IP','<div>锁定后，只有 '+esc(ip)+' 能打开这个链接，其他电脑会看到「这个链接已绑定到另一台电脑」，同时通知你。</div>','锁定',function(){setLock(who,true);toast('已锁定到 '+ip)})}
+ else if(k==='open-file')toast('已用本机默认软件打开 '+a.getAttribute('data-name')+'（示意）');
+ else if(k==='reveal-file')toast('已在访达中显示 '+a.getAttribute('data-name')+'（示意）');
  else if(k==='extend'){q('#ap-left').textContent='剩 19 天（12-16 到期）';toast('已延期 7 天')}
  else if(k==='revoke'){if(a.getAttribute('data-sure')){q('#ap-detail-badge').innerHTML='<span class="ap-badge ap-b-rev">已收回</span>';q('#ap-left').textContent='已收回';q('#ap-agent-st').innerHTML='<span class="ap-badge ap-b-rev">已停止</span>';a.removeAttribute('data-sure');a.lastChild.textContent=' 收回链接';toast('链接已收回，对方再打开会看到「链接已失效」')}else{a.setAttribute('data-sure','1');a.lastChild.textContent=' 再点一次确认收回'}}
  else if(k==='open-log')q('#ap-log').hidden=false;
@@ -1170,7 +1195,7 @@ qa('.ap-help').forEach(refresh);var hs=location.hash.slice(1);go(order.indexOf(h
   <script type="application/json" id="anno-data">
 {
   "schema": "prd-annotations@1",
-  "updatedAt": "2026-11-28T01:56:46.939Z",
+  "updatedAt": "2026-11-28T02:05:54.717Z",
   "global": [],
   "items": [
     {
@@ -1635,6 +1660,109 @@ qa('.ap-help').forEach(refresh);var hs=location.hash.slice(1);go(order.indexOf(h
           "by": "ai",
           "text": "单选题点中后约 0.3 秒自动切到下一个未答的标签；多选题和自由填写题底部加了「下一题」，最后一题答完焦点落到「发送回答」。",
           "at": "2026-11-28T01:56:46.939Z"
+        }
+      ]
+    },
+    {
+      "id": "u28",
+      "screen": "链接详情",
+      "tag": "span",
+      "label": "红冲流程草图.png",
+      "path": "#ap-chat > div.ap-msg:nth-of-type(4) > div.ap-mbody:nth-of-type(2) > span.ap-thumb",
+      "text": "这个图是不是可以点击直接用文件系统的软件打开。我理解应该是。",
+      "at": "2026-11-28T01:59:30.112Z",
+      "thread": [
+        {
+          "id": "ai1",
+          "by": "ai",
+          "text": "往来文件和产物里的文件名可点击，用本机默认软件打开，旁边有「在访达中显示」和「下载」；说明区注明管理台只在本机打开，所以能直接调用本机软件。",
+          "at": "2026-11-28T02:05:53.318Z"
+        }
+      ]
+    },
+    {
+      "id": "u29",
+      "screen": "链接详情",
+      "tag": "button",
+      "label": "接管对话",
+      "path": "div.status > div.ap-split > aside.ap-side > div.ap-card:nth-of-type(4) > div.ap-acts:nth-of-type(2) > button.ap-btn:nth-of-type(2)",
+      "text": "这个接管对话接管后，应该可以重新撒手，然后将中间的全部过程重新同步给 agent",
+      "at": "2026-11-28T02:00:08.436Z",
+      "thread": [
+        {
+          "id": "ai1",
+          "by": "ai",
+          "text": "接管横幅显示「接管期间已往来 N 条」；点「交还给代理」弹确认层列出将同步的摘要和条数，确认后对话插入系统事件，代理状态恢复。",
+          "at": "2026-11-28T02:05:53.513Z"
+        }
+      ]
+    },
+    {
+      "id": "u30",
+      "screen": "求助收件箱",
+      "tag": "button",
+      "label": "完成本题",
+      "path": "#ap-pending > div.ap-card:nth-of-type(1) > div.ap-qpanes:nth-of-type(5) > div.ap-qb:nth-of-type(2) > div.ap-nextrow:nth-of-type(3) > button.ap-btn",
+      "text": "这是啥？应该删掉？",
+      "at": "2026-11-28T02:00:25.510Z",
+      "thread": [
+        {
+          "id": "ai1",
+          "by": "ai",
+          "text": "「完成本题」已删，最后一题答好后「发送回答」直接可点，前面的题保留「下一题」。",
+          "at": "2026-11-28T02:05:53.710Z"
+        }
+      ],
+      "released": "done"
+    },
+    {
+      "id": "u31",
+      "screen": "求助收件箱",
+      "tag": "div",
+      "label": "新求助提醒 有代理需要你回答时，在浏览器弹出通知并响铃，直到你处理为止。系统通知被挡时，标签页标题会闪烁「新求助」、页面",
+      "path": "section.device-wrap:nth-of-type(3) > div.device:nth-of-type(1) > div.screen:nth-of-type(2) > div.status > div.ap-card:nth-of-type(1)",
+      "text": "我觉得这个栏目应删掉，将右侧的按钮直接抬升到标题栏就行了。",
+      "at": "2026-11-28T02:01:15.284Z",
+      "thread": [
+        {
+          "id": "ai1",
+          "by": "ai",
+          "text": "「新求助提醒」整栏已删，通知开关、测试通知、提示音、试听收进标题栏右侧一排，状态提示在下方临时出现，页内兜底说明挪到屏注解区。",
+          "at": "2026-11-28T02:05:53.908Z"
+        }
+      ]
+    },
+    {
+      "id": "u32",
+      "screen": "管理台首页：链接一览（含新建链接弹窗）",
+      "tag": "span",
+      "label": "192.168.50.31",
+      "path": "#ap-rows > tr.ap-clickrow:nth-of-type(1) > td:nth-of-type(2) > span.ap-ip",
+      "text": "刚不说可以锁定ip吗？这个右边我理解应该有一个小🔒的图案。点击可以锁定，其他ip无法再访问这个链接。",
+      "at": "2026-11-28T02:02:28.308Z",
+      "thread": [
+        {
+          "id": "ai1",
+          "by": "ai",
+          "text": "对方 IP 右边加了小锁（空心未锁、实心已锁，锁定前有确认，悬停显示提示），链接详情的「对方电脑」同步；没上报 IP 的行不显示，说明区写明锁定后其他 IP 的效果。",
+          "at": "2026-11-28T02:05:54.099Z"
+        }
+      ]
+    },
+    {
+      "id": "u33",
+      "screen": "管理台首页：链接一览（含新建链接弹窗）",
+      "tag": "button",
+      "label": "链接一览",
+      "path": "section.device-wrap:nth-of-type(1) > div.device:nth-of-type(1) > div.app-bar:nth-of-type(1) > nav.ap-nav > button.ap-navbtn:nth-of-type(1)",
+      "text": "这个应该叫“agent一览”",
+      "at": "2026-11-28T02:03:09.840Z",
+      "thread": [
+        {
+          "id": "ai1",
+          "by": "ai",
+          "text": "导航、屏标题和相关文案已统一改为「agent 一览」，「新建链接」按钮名不变。",
+          "at": "2026-11-28T02:05:54.292Z"
         }
       ]
     }
@@ -2608,6 +2736,7 @@ qa('.ap-help').forEach(refresh);var hs=location.hash.slice(1);go(order.indexOf(h
   })();
   </script>
   <!-- ANNO-FRAMEWORK:JS:END -->
+
 
 
 
