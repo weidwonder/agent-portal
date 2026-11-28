@@ -501,6 +501,28 @@ describe('管理台冒烟', () => {
     assert.equal(t.q('#new-words').value.includes('请打开此链接'), true)
   })
 
+  it('新建链接：可选填四项用量上限，留空不带，填了随请求提交，非正整数拒绝（FR-001）', async () => {
+    const w = makeWorld(); w.me = { admin_name: '管理员', link_limits: { daily_turns: 50, disk_mb: 2048, file_mb: 50, exchange_mb: 500 } }
+    const t = await boot({ world: w })
+    t.q('[data-act=open-new]').click()
+    await flush()
+    assert.equal(t.all('[data-limit]').length, 4)
+    assert.equal(t.q('[data-limit=daily_turns]').getAttribute('placeholder'), '默认 50')
+    t.q('#new-who').value = '丙'
+    t.q('select[data-param=project]').value = 'Ace'; t.q('select[data-param=project]').dispatch('change')
+    await flush()
+    t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
+    t.q('[data-limit=daily_turns]').value = 'abc'
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.match(t.q('#new-errors').textContent, /每日回合数必须是正整数/)
+    assert.equal(t.w.calls.some((c) => c.method === 'POST' && c.path === '/links'), false)
+    t.q('[data-limit=daily_turns]').value = '5'; t.q('[data-limit=file_mb]').value = '10'
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.deepEqual(t.w.calls.find((c) => c.method === 'POST' && c.path === '/links')!.body.limits, { daily_turns: 5, file_mb: 10 })
+  })
+
   it('新建链接：配置打开自测时出现选项并随请求提交', async () => {
     const w = makeWorld(); w.me = { admin_name: 'x', allow_unconfined: true }
     const t = await boot({ world: w })

@@ -290,7 +290,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
         unpause: async (id) => {
           await asks.restoreUsage(id)
         },
-        capabilities: () => ({ allow_unconfined: cfg().allow_unconfined, claude_enabled: cfg().runner.claude.enabled }),
+        capabilities: () => ({ allow_unconfined: cfg().allow_unconfined, claude_enabled: cfg().runner.claude.enabled, link_limits: cfg().link_limits }),
         ...over,
       }
     },

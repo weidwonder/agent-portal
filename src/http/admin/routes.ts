@@ -32,7 +32,7 @@ export interface AdminDeps {
   /** 覆盖「恢复暂停」的默认实现（答复暂停求助「恢复并提高上限」）。 */
   unpause?: (id: LinkId) => Promise<void>
   /** GET /me 返回给管理台的能力开关：是否允许建自测链接、直接 claude 运行器是否可选；缺省都为 false。 */
-  capabilities?: () => { allow_unconfined: boolean; claude_enabled: boolean }
+  capabilities?: () => { allow_unconfined: boolean; claude_enabled: boolean; link_limits?: { daily_turns: number; disk_mb: number; file_mb: number; exchange_mb: number } }
   /** 允许的 Host 主机名；默认只放行回环名，挡 DNS 重绑定。 */
   allowedHosts?: string[]
 }
