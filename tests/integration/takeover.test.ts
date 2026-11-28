@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createAskEngine, EngineError } from '../../src/engine/asks.js'
+import { createAskEngine } from '../../src/engine/asks.js'
+import { EngineError } from '../../src/util/errors.js'
 import { createTakeoverEngine } from '../../src/engine/takeover.js'
 import { makeEnv, sampleRequest } from '../helpers/s3Env.js'
 

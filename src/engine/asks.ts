@@ -1,5 +1,6 @@
 import { withLink } from '../util/mutex.js'
-import { ValidationError } from '../util/errors.js'
+import { renderT04 } from '../guard/texts.js'
+import { EngineError, ValidationError } from '../util/errors.js'
 import type { Clock } from '../util/clock.js'
 import type { Ids } from '../util/ids.js'
 import type { Stores } from '../store/index.js'
@@ -19,26 +20,14 @@ export interface EngineDeps {
   limits: { ask_reminder_minutes: number; ask_escalate_minutes: number; takeover_idle_minutes: number }
 }
 
-/** 对应 HTTP 状态的业务拒绝：404 不存在、409 状态冲突、410 链接已失效、429 过频。 */
-export class EngineError extends Error {
-  readonly status: 404 | 409 | 410 | 429
-  constructor(status: 404 | 409 | 410 | 429, message: string) {
-    super(message)
-    this.name = 'EngineError'
-    this.status = status
-  }
-}
-
-/** 对方可见固定文字 T05、T06（eng-spec §3.6）。 */
-export const T05 = '还在处理，请再稍等'
-export const T06 = '管理员暂时不在，有答复后我会马上告诉你'
 /** 系统求助的两个固定选项。 */
 export const SYSTEM_RESTORE = '恢复并提高上限'
 export const SYSTEM_KEEP = '保持暂停'
 
-/** 告警：先追加 events.log，再发 alert 事件。 */
+/** 告警的唯一实现：追加全局 events.log，属于某个链接的再追加该链接的 events.jsonl，最后发 alert 事件。 */
 export async function raiseAlert(deps: Pick<EngineDeps, 'stores' | 'emit'>, code: AlertCode, linkId: LinkId | undefined, text: string): Promise<void> {
   await deps.stores.events.log('[' + code + '] ' + (linkId ? linkId + ' ' : '') + text)
+  if (linkId) await deps.stores.events.append(linkId, { kind: 'alert:' + code, text })
   deps.emit({ type: 'alert', code, link_id: linkId, text })
 }
 
@@ -91,10 +80,6 @@ export function validateAsk(req: AskRequest): { reason: string; matter: string }
   if (errors.length > 0) throw new ValidationError(errors)
   return { reason, matter }
 }
-
-/** T04 等待语。 */
-export const holdText = (adminName: string, reason: string, verb: AskRequest['verb'], matter: string): string =>
-  '稍等，因为' + reason + '，我在请' + adminName + verb + matter + '。'
 
 /** 校验答复与题目一一对应，返回按题号排序的答复；失败抛 ValidationError。 */
 export function validateAnswers(req: AskRequest, answers: AskAnswer[]): AskAnswer[] {
@@ -201,7 +186,7 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
       return withLink(link.id, async () => {
         const cur = await stores.links.get(link.id)
         if (!cur || cur.status !== 'active') throw new EngineError(410, 'link not active')
-        const text = holdText(await deps.adminName(), norm.reason, req.verb, norm.matter)
+        const text = renderT04({ reason: norm.reason, admin_name: await deps.adminName(), verb: req.verb, matter: norm.matter })
         const holdNeeded = !(await stores.asks.list(cur.id)).some((a) => a.status === 'pending' && a.origin === 'agent')
         const ts = nowIso()
         const rec: AskRecord = { ...req, reason: norm.reason, matter: norm.matter, id: ids.generic('ask'), ts, status: 'pending', hold_text: text, origin: 'agent' }

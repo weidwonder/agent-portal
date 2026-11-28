@@ -1,11 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isHuman, renderEntry, type CoreTexts } from '../../src/http/client/entry.js'
+import { isHuman, renderEntry, type EntryTexts } from '../../src/http/client/entry.js'
 import { sampleLink } from '../helpers/sampleLink.js'
 import type { PortalConfig } from '../../src/types/config.js'
 
 const cfg = { public_base: 'https://p.example.com' } as PortalConfig
-const texts: CoreTexts = {
+const texts: EntryTexts = {
   humanPage: '<h1>{{title}}</h1><input value="{{prompt}}"><small>{{md_url}}</small>',
   protocol: '# 任务：{{title_line}}\n{{scenario_hints}}\n到 {{expires_date}}\ncurl.exe "{{base}}/hello"\n',
   humanPrompt: '请打开此链接，按照其中的指导帮助我完成任务：{{url}}',

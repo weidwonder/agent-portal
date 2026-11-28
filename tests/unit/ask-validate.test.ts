@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { holdText, validateAnswers, validateAsk } from '../../src/engine/asks.js'
+import { validateAnswers, validateAsk } from '../../src/engine/asks.js'
+import { renderT04 } from '../../src/guard/texts.js'
 import { ValidationError } from '../../src/util/errors.js'
 import { sampleRequest } from '../helpers/s3Env.js'
 
@@ -13,7 +14,7 @@ const bad = (mut: (r: ReturnType<typeof sampleRequest>) => void): ValidationErro
 test('AC-016 等待语：槽值去掉首尾空白与结尾标点，按模板拼接', () => {
   const n = validateAsk({ ...sampleRequest(), reason: '  数据库连不上。 ', matter: '要不要重建索引！' })
   assert.equal(n.reason, '数据库连不上'); assert.equal(n.matter, '要不要重建索引')
-  assert.equal(holdText('小王', n.reason, '确认', n.matter), '稍等，因为数据库连不上，我在请小王确认要不要重建索引。')
+  assert.equal(renderT04({ reason: n.reason, admin_name: '小王', verb: '确认', matter: n.matter }), '稍等，因为数据库连不上，我在请小王确认要不要重建索引。')
 })
 
 test('AC-016 槽值非法整条拒绝：超长、换行、反引号、URL、空', () => {

@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createAskEngine, T05, T06 } from '../../src/engine/asks.js'
+import { createAskEngine } from '../../src/engine/asks.js'
+import { T } from '../../src/guard/texts.js'
+const { T05, T06 } = T
 import { escalationPass, startEscalationTimer } from '../../src/engine/escalation.js'
 import { createTakeoverEngine, noteAdminActivity } from '../../src/engine/takeover.js'
 import { makeEnv, sampleRequest } from '../helpers/s3Env.js'

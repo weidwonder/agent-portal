@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { EngineError } from '../../src/engine/asks.js'
+import { EngineError } from '../../src/util/errors.js'
 import { createExternalEvents } from '../../src/engine/external.js'
 import { makeEnv } from '../helpers/s3Env.js'
 

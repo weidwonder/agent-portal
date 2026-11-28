@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs'
+import { T } from '../../guard/texts.js'
 import { TooLargeError } from '../../util/errors.js'
 import type { ClientFacade } from '../../types/api.js'
 import type { LinkRecord } from '../../types/link.js'
@@ -7,19 +8,10 @@ import { isHuman } from './entry.js'
 import { handleUpload } from './upload.js'
 import { handleWait, withUrls } from './wait.js'
 
-/** 对方可见固定文字（eng-spec §3.6）；这里是客户端口唯一允许出现的中文字面量。 */
-export const FIXED = {
-  T01: '准备中，请稍后再试',
-  T02: '这个链接已绑定到另一台电脑',
-  T03: '这个链接已失效，如需继续请联系邀请你的人',
-  T10: '请求过于频繁，请稍后再试',
-  T11: '这个链接不可用',
-} as const
-
 export interface ClientRouteOptions {
   /** 长轮询单次上限，默认 25 秒。 */
   waitMs?: number
-  /** /chat 页面提供者（浏览器对话页）；未装配时 /chat 为 404。 */
+  /** 浏览器对话页提供者：/chat 是页面（req.params.file 缺省），/chat/<文件> 是同目录静态资源；未装配时都是 404。 */
   chatPage?: (link: LinkRecord, req: RouteRequest) => RouteResponse | Promise<RouteResponse>
 }
 
@@ -29,10 +21,10 @@ const NOT_FOUND = json(404, { error: 'not_found' })
 
 function errorResponse(e: { error: number; self_test?: boolean }): RouteResponse {
   switch (e.error) {
-    case 403: return text(403, e.self_test ? FIXED.T11 : FIXED.T02)
-    case 410: return text(410, FIXED.T03)
-    case 429: return text(429, FIXED.T10)
-    case 503: return text(503, FIXED.T01)
+    case 403: return text(403, e.self_test ? T.T11 : T.T02)
+    case 410: return text(410, T.T03)
+    case 429: return text(429, T.T10)
+    case 503: return text(503, T.T01)
     default: return json(401, { error: 'unauthorized' })
   }
 }
@@ -100,15 +92,15 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
       return { status: 200, headers: { 'content-type': 'application/octet-stream', 'content-length': String(file.bytes), 'content-disposition': disp, 'x-content-type-options': 'nosniff' }, body: createReadStream(file.path) }
     } catch (e) {
       const st = (e as { status?: number }).status
-      if (st === 410) return text(410, FIXED.T03)
+      if (st === 410) return text(410, T.T03)
       if (st === 404 || (e as NodeJS.ErrnoException).code === 'ENOENT') return NOT_FOUND
       throw e
     }
   })
 
-  const chat = route('GET', '/chat', false, async (link, req) => (opts.chatPage ? opts.chatPage(link, req) : NOT_FOUND))
+  const chat = (pattern: string): Route => route('GET', pattern, false, async (link, req) => (opts.chatPage ? opts.chatPage(link, req) : NOT_FOUND))
 
-  const table = [entryRoute, hello, say, wait, upload('PUT'), upload('POST'), messages, files, chat]
+  const table = [entryRoute, hello, say, wait, upload('PUT'), upload('POST'), messages, files, chat('/chat'), chat('/chat/*file')]
   // 请求体异常统一在路由层映射：超限 413，其余交给 serve 的 500。
   return table.map((r) => ({
     ...r,

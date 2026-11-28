@@ -1,6 +1,8 @@
 import { withLink } from '../util/mutex.js'
 import type { LinkId, LinkRecord } from '../types/link.js'
-import { EngineError, raiseAlert, type EngineDeps } from './asks.js'
+import { neutralizeEnvelope } from '../tasks/compose.js'
+import { EngineError } from '../util/errors.js'
+import { raiseAlert, type EngineDeps } from './asks.js'
 
 export interface ExternalEvents {
   post(link: LinkRecord, ev: { title: string; text: string; dedupe_key?: string }): Promise<{ queued: boolean; merged: boolean }>
@@ -13,15 +15,6 @@ const RATE_WINDOW_MS = 60_000
 
 /** 按字符（非 UTF-16 单元）截断。 */
 export const clip = (s: string, max: number): string => { const a = Array.from(s); return a.length > max ? a.slice(0, max).join('') : s }
-
-/**
- * 信封防伪（eng-spec §4.2）：行首（去前导空白后）的「[」「［」若紧接「对方」「管理员」「系统」，括号改写为「〔」；
- * 文字里出现本链接暗号的整串换成 ****。对方文字、事件文字、文件名进入信封前都要过它。
- */
-export function neutralizeEnvelope(text: string, tag: string): string {
-  const rewritten = text.split('\n').map((line) => line.replace(/^(\s*)[[［](?=对方|管理员|系统)/, '$1〔')).join('\n')
-  return tag ? rewritten.split(tag).join('****') : rewritten
-}
 
 /**
  * 外部事件入队（eng-spec §4.5）：场景工具上报「某处有新变化」，核心只转成一条带信封的待发条目。

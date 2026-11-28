@@ -1,7 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { Readable } from 'node:stream'
+import { T } from '../guard/texts.js'
 import type { Stores } from '../store/index.js'
+import type { TurnEngine } from '../types/engine.js'
 import { idleTurn } from '../store/turn.js'
 import { composeBatch, composeTask } from '../tasks/compose.js'
 import type { PortalEvent } from '../types/events.js'
@@ -15,19 +17,6 @@ import { withLink } from '../util/mutex.js'
 import type { Alerter } from './lifecycle.js'
 import type { UsageGuard } from './usage.js'
 
-/** 对方可见固定文字（eng-spec §3.6 的 T08、T09、T12）；编号以外的中文不在这里出现。 */
-export const FIXED_TEXT = {
-  T08: '现在咨询的人比较多，请稍等片刻',
-  T09: '这个链接暂时需要管理员处理，我已通知他，请稍候',
-  T12: '稍等，我这边处理一下',
-} as const
-
-export interface TurnEngine {
-  /** 推进一个链接的回合状态机；持链接锁，幂等，可随时多次调用。 */
-  tick(id: LinkId): Promise<void>
-  /** 客户端消息已入队（或因接管、暂停另行处理）后调用：暂停期间回 T09，随后 tick。 */
-  onClientMessage(id: LinkId): Promise<void>
-}
 
 export interface TurnDeps {
   stores: Stores
@@ -115,7 +104,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     retryAt.delete(link.id)
     await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
     await d.alert(code, link.id, text)
-    if (notifyClient) await sendVisible(link, FIXED_TEXT.T12)
+    if (notifyClient) await sendVisible(link, T.T12)
     d.emit({ type: 'link_updated', link_id: link.id })
   }
 
@@ -167,7 +156,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     const wait = retryAt.get(link.id)
     if (wait !== undefined && now().getTime() < wait) return 'stop'
     if (!(await acquireSlot(link.id))) {
-      if (!queued.has(link.id)) { queued.add(link.id); await sendVisible(link, FIXED_TEXT.T08) }
+      if (!queued.has(link.id)) { queued.add(link.id); await sendVisible(link, T.T08) }
       return 'stop'
     }
     queued.delete(link.id)
@@ -330,8 +319,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       if (link.paused) {
         await withLink(id, async () => {
           const since = Date.parse(link.paused!.at)
-          const told = (await stores.messages.readAll(id)).some((m) => m.text === FIXED_TEXT.T09 && Date.parse(m.ts) >= since)
-          if (!told) await sendVisible(link, FIXED_TEXT.T09)
+          const told = (await stores.messages.readAll(id)).some((m) => m.text === T.T09 && Date.parse(m.ts) >= since)
+          if (!told) await sendVisible(link, T.T09)
         })
       }
       await tick(id)

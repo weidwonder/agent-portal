@@ -1,7 +1,8 @@
 import { withLink } from '../util/mutex.js'
 import type { AskRecord } from '../types/ask.js'
 import type { LinkRecord } from '../types/link.js'
-import { raiseAlert, T05, T06, type EngineDeps } from './asks.js'
+import { T } from '../guard/texts.js'
+import { raiseAlert, type EngineDeps } from './asks.js'
 
 export type EscalationDeps = Pick<EngineDeps, 'stores' | 'clock' | 'emit' | 'limits'> & {
   /** 同一个每分钟定时器上挂的其他检查（预览复测、到期执行等），由各自模块提供。 */
@@ -23,14 +24,14 @@ async function checkAsks(deps: EscalationDeps, link: LinkRecord, now: number): P
     if (!ask.escalated_at && now - Date.parse(ask.ts) >= limits.ask_escalate_minutes * MIN) {
       await stores.asks.update(link.id, ask.id, (a) => { a.escalated_at = nowIso })
       await raiseAlert(deps, 'ask_unanswered', link.id, '求助超过 ' + limits.ask_escalate_minutes + ' 分钟无人答复：' + ask.reason)
-      if (ask.origin === 'agent') await sayHold(deps, link, ask, T06)
+      if (ask.origin === 'agent') await sayHold(deps, link, ask, T.T06)
       continue
     }
     if (ask.origin === 'agent' && ask.hold_sent_at && !ask.escalated_at) {
       const base = Date.parse(ask.reminder_sent_at ?? ask.hold_sent_at)
       if (now - base >= limits.ask_reminder_minutes * MIN) {
         await stores.asks.update(link.id, ask.id, (a) => { a.reminder_sent_at = nowIso })
-        await sayHold(deps, link, ask, T05)
+        await sayHold(deps, link, ask, T.T05)
       }
     }
   }

@@ -5,6 +5,7 @@ import type { MergePreview } from '../types/api.js'
 import type { PortalConfig } from '../types/config.js'
 import type { LinkRecord } from '../types/link.js'
 import type { ScenarioManifest } from '../types/scenario.js'
+import { HttpError, ValidationError } from '../util/errors.js'
 import { runGit } from './gitclone.js'
 import { matchesSensitive } from './sensitive.js'
 
@@ -14,15 +15,15 @@ export interface MergeDeps {
 }
 
 /** merge-back 带的 digest 与当前清单不一致：清单变过，需要重新预览（对应 HTTP 409）。 */
-export class MergeConflictError extends Error {
+export class MergeConflictError extends HttpError {
   readonly code = 'digest_changed'
-  constructor() { super('merge preview changed, review the file list again') }
+  constructor() { super(409, 'merge preview changed, review the file list again') }
 }
 
 /** 没有可合回的改动（对应 HTTP 422，文字直接展示）。 */
-export class NothingToMergeError extends Error {
+export class NothingToMergeError extends ValidationError {
   readonly code = 'nothing_to_merge'
-  constructor() { super('没有可合回的改动') }
+  constructor() { super(['没有可合回的改动']) }
 }
 
 const MERGEABLE: LinkRecord['status'][] = ['active', 'expired', 'revoked']

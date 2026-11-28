@@ -3,7 +3,8 @@ import { idleTurn } from '../store/turn.js'
 import type { AlertCode, PortalEvent } from '../types/events.js'
 import type { LinkId } from '../types/link.js'
 import { withLink } from '../util/mutex.js'
-import type { TurnEngine } from './turns.js'
+import { raiseAlert } from './asks.js'
+import type { TurnEngine } from '../types/engine.js'
 
 /**
  * 告警：追加全局 events.log 与该链接的 events.jsonl，并向管理台推 alert 事件。
@@ -12,11 +13,7 @@ import type { TurnEngine } from './turns.js'
 export type Alerter = (code: AlertCode, linkId: LinkId | undefined, text: string) => Promise<void>
 
 export function createAlerter(d: { stores: Stores; emit: (e: PortalEvent) => void }): Alerter {
-  return async (code, linkId, text) => {
-    await d.stores.events.log('[' + code + '] ' + (linkId ?? '-') + ' ' + text)
-    if (linkId) await d.stores.events.append(linkId, { kind: 'alert:' + code, text })
-    d.emit({ type: 'alert', code, link_id: linkId, text })
-  }
+  return (code, linkId, text) => raiseAlert(d, code, linkId, text)
 }
 
 type Ticker = Pick<TurnEngine, 'tick'>

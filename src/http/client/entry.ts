@@ -2,11 +2,11 @@ import type { PortalConfig } from '../../types/config.js'
 import type { LinkRecord } from '../../types/link.js'
 
 /**
- * 入口文档用到的核心文字（core-text/ 下的模板与场景提示）。模板占位写法 `{{名}}`：
+ * 入口文档的渲染输入：core-text/ 下的两份模板（由 guard/texts 的 CoreTexts 载入）加上按链接取的标题与场景提示。模板占位写法 `{{名}}`：
  * protocol：base、title_line、scenario_hints、expires_date；humanPage：title、prompt、md_url；
  * humanPrompt：url。
  */
-export interface CoreTexts {
+export interface EntryTexts {
   protocol: string // client-protocol.md.tpl
   humanPage: string // client-human.html.tpl
   humanPrompt: string // 固定提示词，含 {{url}}
@@ -29,14 +29,14 @@ const fill = (tpl: string, vars: Record<string, string>): string =>
   tpl.replace(/\{\{(\w+)\}\}/g, (m, k: string) => (k in vars ? vars[k] : m))
 
 const escapeHtml = (s: string): string =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\x22/g, '&quot;')
 
 export function linkBase(link: LinkRecord, cfg: PortalConfig): string {
   return cfg.public_base.replace(/\/+$/, '') + '/l/' + link.token
 }
 
 /** 渲染入口文档；输出里的地址已展开，不含代理密钥、标签等内部信息。 */
-export function renderEntry(link: LinkRecord, kind: 'md' | 'html', texts: CoreTexts, cfg: PortalConfig): string {
+export function renderEntry(link: LinkRecord, kind: 'md' | 'html', texts: EntryTexts, cfg: PortalConfig): string {
   const base = linkBase(link, cfg)
   if (kind === 'md') {
     return fill(texts.protocol, {

@@ -2,8 +2,10 @@ import { withLink } from '../util/mutex.js'
 import type { LinkId } from '../types/link.js'
 import type { MessageRecord } from '../types/message.js'
 import type { ReleasePreview } from '../types/api.js'
-import { EngineError, type AskEngine, type EngineDeps } from './asks.js'
-import { clip, neutralizeEnvelope } from './external.js'
+import { neutralizeEnvelope } from '../tasks/compose.js'
+import { EngineError } from '../util/errors.js'
+import type { AskEngine, EngineDeps } from './asks.js'
+import { clip } from './external.js'
 
 export interface TakeoverEngine {
   takeover(id: LinkId, o: { cancelAsk: boolean }): Promise<void>
