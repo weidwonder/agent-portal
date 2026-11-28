@@ -21,7 +21,7 @@ export type RegisterRequest =
   | { kind: 'file'; title: string; note: string; file_id: string }
 
 export interface ClientFacade {
-  resolve(token: Token, ip: string): Promise<{ link: LinkRecord } | { error: 401 | 403 | 410 | 503 }>
+  resolve(token: Token, ip: string): Promise<{ link: LinkRecord } | { error: 401 | 403 | 410 | 429 | 503; self_test?: boolean }>
   noteRequest(link: LinkRecord, ip: string, headers: Record<string, string>, entry: boolean): Promise<void>
   hello(link: LinkRecord, hostName: string): Promise<void>
   say(link: LinkRecord, text: string, fileIds: string[]): Promise<{ seq: number }>
