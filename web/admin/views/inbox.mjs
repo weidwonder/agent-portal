@@ -153,7 +153,7 @@ export function notifyControls(app) {
   return h('div', { class: 'ap-ctrlwrap' },
     h('div', { class: 'ap-ctrls' },
       sw('sw-notify', '浏览器通知', n.notifyOn, (on) => n.setNotify(on)),
-      btn('发一条测试通知', { cls: 'ap-sm', act: 'test-notify', onclick: async () => { try { await app.api.notifyTest() } catch (e) { showError(e) } } }),
+      btn('发一条测试通知', { cls: 'ap-sm', act: 'test-notify', onclick: () => app.runNotifyTest() }),
       sw('sw-sound', '提示音', n.soundOn, (on) => n.setSound(on)),
       btn('试听', { cls: 'ap-sm', act: 'preview-sound', onclick: () => n.preview() })),
     hint)

@@ -114,5 +114,8 @@
     "workspace_days": 7,
     "ended_list_days": 30,
     "done_after_hours": 24
+  },
+  "notify": {
+    "system": true
   }
 }

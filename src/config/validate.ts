@@ -52,6 +52,7 @@ export function validateConfig(c: PortalConfig): string[] {
   for (const k of ['workspace_days', 'ended_list_days', 'done_after_hours'] as const) {
     if (!isPosInt(c.retention[k])) e.push('retention.' + k + ': 必须是正整数')
   }
+  if (typeof c.notify?.system !== 'boolean') e.push('notify.system: 必须是 true 或 false')
   if (!isStrings(c.sensitive_patterns)) e.push('sensitive_patterns: 必须是字符串数组')
   if (!isStrings(c.doc_extensions)) e.push('doc_extensions: 必须是字符串数组')
   return e

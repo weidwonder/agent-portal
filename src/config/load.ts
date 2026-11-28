@@ -38,6 +38,7 @@ function defaults(): Json {
       ask_cli_wait_seconds: 100, ask_reminder_minutes: 10, ask_escalate_minutes: 30, takeover_idle_minutes: 30,
     },
     retention: { workspace_days: 7, ended_list_days: 30, done_after_hours: 24 },
+    notify: { system: true },
   }
 }
 

@@ -10,6 +10,7 @@ export interface Notifier {
   readonly notifyOn: boolean
   readonly soundOn: boolean
   permission(): string
+  ensurePermission(): Promise<string>
   onHint(fn: (text: string) => void): () => boolean
   setNotify(on: boolean): Promise<void>
   setSound(on: boolean): void

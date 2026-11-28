@@ -36,6 +36,7 @@ export function startApp(env = {}) {
     }),
     go: (hash) => { if (getHash() === hash) route(); else setHash(hash) },
   }
+  const testEchoMs = env.testEchoMs ?? 1500
   app.api = createApi({ fetchImpl: env.fetchImpl, onUnauthorized: () => { app.me = null; stopStream(); route() } })
 
   // ---- 外壳 ----
@@ -53,6 +54,14 @@ export function startApp(env = {}) {
   const view = h('div', { class: 'screen', id: 'view' })
   const shell = h('div', { class: 'device' }, bar, view)
   replace(root, selfBar, topBanner, shell)
+
+  // 浏览器通知要在用户操作里申请授权：登录后的第一次点击（任意位置）触发一次，不每次点击都问。
+  let askedPermission = false
+  root.addEventListener('click', () => {
+    if (askedPermission || !app.me) return
+    askedPermission = true
+    void app.notifier.ensurePermission()
+  })
 
   app.setSelfTest = (rowsOn) => { app.selfTestByRows = rowsOn; drawSelfTest() }
   function drawSelfTest() { selfBar.hidden = !(app.me && (app.selfTestBySse || app.selfTestByRows)) }
@@ -75,6 +84,36 @@ export function startApp(env = {}) {
       btn('去看看', { cls: 'ap-sm', act: 'banner-go', onclick: () => app.go('#/inbox') }),
       btn('知道了', { cls: 'ap-sm', act: 'banner-dismiss', onclick: () => { topBanner.hidden = true; app.notifier.stopFlash() } }))
     topBanner.hidden = false
+  }
+
+  // 「发一条测试通知」：先在点击里申请授权，再同时请求页内提醒（走事件流）与宿主系统通知；
+  // 事件流没回显（连接断了）时由页面自己演示，保证浏览器通知与页内兜底总能看到。
+  let echo = null
+  const SYSTEM_RESULT = {
+    sent: '系统通知已发出（看屏幕右上角）。',
+    disabled: '宿主的系统通知在配置里关闭了（notify.system）。',
+    unsupported: '这台电脑不是 macOS，不弹系统通知。',
+    failed: '系统通知没弹出来，原因见 data/events.log。',
+  }
+  app.runNotifyTest = async () => {
+    askedPermission = true
+    await app.notifier.ensurePermission()
+    const waitEcho = new Promise((resolve) => { echo = { resolve, got: false } })
+    const [page, system] = await Promise.allSettled([app.api.notifyTest(), app.api.notifySystemTest()])
+    if (page.status === 'rejected') showError(page.reason)
+    else {
+      const timer = setTimeout(() => echo?.resolve(), testEchoMs)
+      await waitEcho
+      clearTimeout(timer)
+      if (!echo.got) demoNotify()
+    }
+    echo = null
+    if (system.status === 'rejected') showError(system.reason)
+    else toast(SYSTEM_RESULT[system.value.system] ?? '系统通知已请求。')
+  }
+  function demoNotify() {
+    app.notifier.alert({ title: '测试通知', body: '收到这条说明通知和页内提醒都正常。' })
+    showTopBanner('这是一条测试通知')
   }
 
   // ---- SSE ----
@@ -102,8 +141,8 @@ export function startApp(env = {}) {
       app.notifier.alert({ title: '需要你处理', body: e.text })
       showTopBanner(e.text)
     } else if (e.type === 'notify_test') {
-      app.notifier.alert({ title: '测试通知', body: '收到这条说明通知和页内提醒都正常。' })
-      showTopBanner('这是一条测试通知')
+      demoNotify()
+      if (echo) { echo.got = true; echo.resolve() }
     } else if (e.type === 'selftest_banner') {
       app.selfTestBySse = e.on
       drawSelfTest()

@@ -23,7 +23,7 @@ const flush = async () => { for (let i = 0; i < 6; i++) await sleep(5) }
 interface Call { method: string; path: string; body?: any }
 interface World {
   authed: boolean; me: Record<string, unknown>; rows: LinkRow[]; detail: LinkDetail; pending: AskView[]; history: AskView[]
-  scenarios: ScenarioCard[]; calls: Call[]; es: FakeES | null; createError?: { status: number; body: unknown }; createGate?: Promise<void>; mergeConflictOnce: boolean
+  scenarios: ScenarioCard[]; calls: Call[]; es: FakeES | null; createError?: { status: number; body: unknown }; createGate?: Promise<void>; silentStream?: boolean; systemResult?: string; mergeConflictOnce: boolean
 }
 class FakeES {
   static last: FakeES | null = null
@@ -103,7 +103,8 @@ function backend(w: World) {
       return json(200, {})
     }
     if (path === '/links/lk_00000001') return json(200, w.detail)
-    if (path === '/notify-test') { queueMicrotask(() => w.es?.emit({ type: 'notify_test' })); return json(200, {}) }
+    if (path === '/notify-test') { if (!w.silentStream) queueMicrotask(() => w.es?.emit({ type: 'notify_test' })); return json(200, {}) }
+    if (path === '/notify-system-test') return json(200, { ok: true, system: w.systemResult ?? 'sent' })
     if (path === '/settings') return json(200, init.method === 'PUT' ? body : { admin_name: '管理员' })
     if (path === '/links/lk_00000001/merge-preview') return json(200, {
       files: [{ path: 'docs/prd.md', status: 'added', is_doc: true }, { path: 'package.json', status: 'modified', is_doc: false }],
@@ -119,10 +120,10 @@ function backend(w: World) {
 
 // ---------- 浏览器能力替身 ----------
 function browser(permission = 'granted') {
-  const log = { notes: [] as { title: string; body?: string }[], starts: 0, hash: '#/links', hashListeners: [] as (() => void)[] }
+  const log = { notes: [] as { title: string; body?: string }[], asked: 0, starts: 0, hash: '#/links', hashListeners: [] as (() => void)[] }
   class Notif {
     static permission = permission
-    static async requestPermission() { return Notif.permission }
+    static async requestPermission() { log.asked++; if (Notif.permission === 'default') Notif.permission = 'granted'; return Notif.permission }
     constructor(title: string, o?: { body?: string }) { log.notes.push({ title, body: o?.body }) }
   }
   class Audio {
@@ -134,7 +135,7 @@ function browser(permission = 'granted') {
   return {
     log, Notif,
     env: {
-      Notification: Notif, AudioContext: Audio, EventSource: FakeES,
+      Notification: Notif, AudioContext: Audio, EventSource: FakeES, testEchoMs: 30,
       storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) } },
       getHash: () => log.hash, setHash: (h: string) => { log.hash = h; for (const f of log.hashListeners) f() },
       onHashChange: (f: () => void) => { log.hashListeners.push(f) },
@@ -651,5 +652,69 @@ describe('管理台界面缺陷回归（问题 4：创建链接等待期间的 l
     assert.equal(ids.length, 2)
     assert.ok(ids.every((x: unknown) => typeof x === 'string' && x.length >= 8), 'request_id 必须是足够长的字符串')
     assert.equal(ids[0], ids[1])
+  })
+})
+
+describe('管理台界面缺陷回归（问题 3：通知）', () => {
+  it('浏览器还没授权（default）：开关是开的，点页面任意处只在第一次申请授权，授权后新求助弹出通知', async () => {
+    const t = await boot({ permission: 'default' })
+    assert.equal(t.b.log.asked, 0, '没有用户操作前不申请')
+    t.q('.app-bar').dispatch('click')
+    t.root.dispatch('click')
+    await flush()
+    assert.equal(t.b.log.asked, 1)
+    t.root.dispatch('click')
+    await flush()
+    assert.equal(t.b.log.asked, 1, '只申请一次，不每次点击都打扰')
+    t.w.pending = [ask('ask_1')]
+    t.w.es!.emit({ type: 'help_new', link_id: 'lk_00000001', ask_id: 'ask_1' })
+    await flush()
+    assert.equal(t.b.log.notes.length, 1)
+  })
+
+  it('点「发一条测试通知」：先在点击里申请授权，再同时触发页内提醒、浏览器通知与服务端系统通知', async () => {
+    const t = await boot({ permission: 'default' })
+    await t.go('#/inbox')
+    t.q('[data-act=test-notify]').click()
+    await flush()
+    assert.equal(t.b.log.asked, 1)
+    assert.equal(t.w.calls.filter((c) => c.path === '/notify-test').length, 1)
+    assert.equal(t.w.calls.filter((c) => c.path === '/notify-system-test').length, 1)
+    assert.equal(t.b.log.notes.length, 1, '浏览器通知弹出一条（不重复）')
+    assert.match(t.q('#top-banner').textContent, /测试通知/)
+    assert.match(doc.title, /【新求助】/)
+    assert.match(doc.body.querySelector('.ap-toast')!.textContent, /系统通知已发出/)
+  })
+
+  it('事件流没有回显 notify_test（连接断了）：点击后仍由页面自己演示浏览器通知与页内兜底', async () => {
+    const t = await boot()
+    t.w.silentStream = true
+    await t.go('#/inbox')
+    t.q('[data-act=test-notify]').click()
+    await sleep(120)
+    assert.equal(t.b.log.notes.length, 1)
+    assert.match(t.q('#top-banner').textContent, /测试通知/)
+  })
+
+  it('系统通知的结果提示：关闭、非 macOS、失败各说人话', async () => {
+    for (const [result, re] of [['disabled', /在配置里关闭/], ['unsupported', /不是 macOS/], ['failed', /没弹出来/]] as const) {
+      doc.body.replaceChildren()
+      const t = await boot()
+      t.w.systemResult = result
+      await t.go('#/inbox')
+      t.q('[data-act=test-notify]').click()
+      await flush()
+      assert.match(doc.body.querySelector('.ap-toast')!.textContent, re, result)
+    }
+  })
+
+  it('权限被拒：测试通知仍演示页内兜底，并提示怎么打开', async () => {
+    const t = await boot({ permission: 'denied' })
+    await t.go('#/inbox')
+    t.q('[data-act=test-notify]').click()
+    await flush()
+    assert.equal(t.b.log.notes.length, 0)
+    assert.equal(t.q('#notify-hint').visible, true)
+    assert.match(t.q('#top-banner').textContent, /测试通知/)
   })
 })

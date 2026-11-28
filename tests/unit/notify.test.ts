@@ -122,4 +122,42 @@ describe('notify（AC-019）', () => {
     assert.equal(calls.starts, 3)
     assert.equal(calls.notes.length, 0)
   })
+
+  it('开关默认开着但浏览器还没授权（default）：ensurePermission 在用户操作里申请，已授权或开关关闭不申请（通知弹不出来的根因）', async () => {
+    const a = fakeEnv('default')
+    const n = createNotifier(a.env)
+    assert.equal(n.notifyOn, true, '开关默认是开的')
+    const hints: string[] = []
+    n.onHint((t) => hints.push(t))
+    assert.equal(await n.ensurePermission(), 'denied')
+    assert.equal(a.calls.perm, 1)
+    assert.match(hints.at(-1) ?? '', /浏览器挡住/)
+    const b = fakeEnv('granted')
+    assert.equal(await createNotifier(b.env).ensurePermission(), 'granted')
+    assert.equal(b.calls.perm, 0)
+    const c = fakeEnv('default')
+    const off = createNotifier(c.env)
+    await off.setNotify(false)
+    const before = c.calls.perm
+    await off.ensurePermission()
+    assert.equal(c.calls.perm, before, '开关关着不打扰')
+  })
+
+  it('还没授权（default）时提醒：弹不出系统通知，要给出怎么授权的提示，页内兜底照常', () => {
+    const { env, calls, doc } = fakeEnv('default')
+    const n = createNotifier(env)
+    const hints: string[] = []
+    n.onHint((t) => hints.push(t))
+    n.alert({ title: 'x', body: 'y' })
+    assert.equal(calls.notes.length, 0)
+    assert.match(hints.at(-1) ?? '', /允许/)
+    assert.equal(calls.starts, 3)
+    assert.match(doc.title, /【新求助】/)
+  })
+
+  it('ensurePermission：requestPermission 不返回值（旧 Safari）时以 Notification.permission 为准', async () => {
+    const { env } = fakeEnv('default')
+    ;(env.Notification as any).requestPermission = async () => { (env.Notification as any).permission = 'granted' }
+    assert.equal(await createNotifier(env).ensurePermission(), 'granted')
+  })
 })

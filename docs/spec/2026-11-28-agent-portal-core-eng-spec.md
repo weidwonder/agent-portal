@@ -97,7 +97,7 @@ flowchart TD
 | FR-011 | 代理接口（仅回环、链接专属密钥）与代理本机命令：ask、say、send-file、register、event；接口地址与密钥写在工作区 `.portal/agent.json`，不进任何给对方的文本。 |
 | FR-012 | 求助：阻塞式提问（1–4 题，每题短标题、选项带说明、单选/多选/自由文字）；对方看到由模板生成的等待语（同一提问只发一次，超 10 分钟再发一句；30 分钟无人答复再提醒管理员并告知对方「管理员暂时不在」，见 FR-036）；命令单次阻塞不超过 100 秒并可续等；答复附带等待期间对方新发的消息；接管、收回、到期时命令返回 cancelled。 |
 | FR-013 | 求助收件箱：多题分标签页，答过的打对勾；单选点中约 0.3 秒自动跳下一未答题；多选与自由题有「下一题」；单选有「其他（自己写）」、多选有「补充说明」且可与选项同填；最后一题答好即可发送；没有待处理时不显示红色计数与横幅，已处理历史照常显示。 |
-| FR-014 | 提醒：新求助时浏览器通知 + 三声提示音 + 标题闪烁「【新求助】」+ 页面顶部横幅；标题栏右侧一排控件（通知开关、发一条测试通知、提示音开关、试听）；通知被拒时提示怎么打开；其他告警事件进同一通道并追加 `data/events.log`。 |
+| FR-014 | 提醒：新求助时浏览器通知 + 三声提示音 + 标题闪烁「【新求助】」+ 页面顶部横幅；标题栏右侧一排控件（通知开关、发一条测试通知、提示音开关、试听）；通知被拒时提示怎么打开；其他告警事件进同一通道并追加 `data/events.log`。宿主为 macOS 时，新求助、求助超时升级与其他告警同时弹 macOS 系统通知（`osascript` 的 `display notification`，通知文字只经参数传入，不含令牌与密钥；配置 `notify.system` 可关，默认开；失败只写 `events.log`）；「发一条测试通知」同时触发一条系统通知。浏览器通知开关默认开，登录后第一次点击或点测试按钮时申请授权。 |
 | FR-015 | 接管与交还：接管后代理暂停自动回复，对方的话只到管理员、管理员回复直达对方，对方无感知；回合在跑时等本轮结束再生效（等待期间管理员可取消接管），阻塞在求助时可「取消求助并接管」；交还时把接管期间全部往来（含外部事件）汇总成一条同步给代理，代理对该同步的回复不转给对方；接管 30 分钟无管理员操作则提醒交还（FR-036）。 |
 | FR-016 | 插话：详情页输入框发的话，对方与代理都会看到；对方看到的口吻与代理回复一致，代理的信封标明是管理员插话且对方已看到。 |
 | FR-017 | 文件往来：代理发给对方的、对方发来的文件都按链接存档（含 sha256、方向、时间）；详情页「往来文件」可下载、全部下载（压缩包）、在访达中显示、删除（单个或整链接）；「用本机默认软件打开」仅对图片、PDF、纯文本、Markdown 提供；没有「导出 PRD+原型」按钮。 |
@@ -340,7 +340,8 @@ export interface AskRecord extends AskRequest {
   "limits": { "max_active_turns": null, "turn_minutes": 30, "inbox_files": 200, "max_total_days": 90,
               "ask_cli_wait_seconds": 100, "ask_reminder_minutes": 10, "ask_escalate_minutes": 30, "takeover_idle_minutes": 30 },
 
-  "retention": { "workspace_days": 7, "ended_list_days": 30, "done_after_hours": 24 }
+  "retention": { "workspace_days": 7, "ended_list_days": 30, "done_after_hours": 24 },
+  "notify": { "system": true }
 }
 ```
 
@@ -372,6 +373,7 @@ export interface AskRecord extends AskRequest {
 | limits.max_active_turns | int\|null | 否 | null（不限） | 是 |
 | limits.* 其余 | int | 否 | 见示例（含 max_total_days、ask_escalate_minutes、takeover_idle_minutes） | 是 |
 | retention.* | int | 否 | 见示例 | 是 |
+| notify.system | bool | 否 | true | 是 |
 
 - **解析管线**：读文件（路径取环境变量 `PORTAL_CONFIG`，缺省 `./config.json`）→ JSON 解析 → 补默认值 → 路径展开（`~`、相对路径按配置文件目录）→ 校验（回环、端口范围、目录存在、项目路径是 git 仓库）。**配置里不放任何密钥明文**，口令只存哈希。
 - **部署形态**：①管理接口对所有请求校验 `Host`，管理台只能用 `127.0.0.1`、`localhost`、`[::1]` 访问（§3.3）；②不支持在客户端口前放反向代理——自测链接靠连接的来源 IP 判断是否本机，同机反向代理会让所有来源都变成本机，IP 锁与来源限流也会失效；对方的电脑直接连客户端口；③多个客户端以来源 IP 区分，一台电脑上的多个 AI 窗口不被区分（FR-043）。
@@ -497,7 +499,7 @@ deploy/                   launchd 模板与部署说明
 |---|---|
 | `POST /login` `POST /logout` `GET /me` | 口令登录；cookie `HttpOnly; SameSite=Strict`；会话在内存，重启需重新登录；`GET /me` 返回管理员名、自测与 claude 能力开关、`link_limits`（新建链接界面的默认用量上限） |
 | `GET /scenarios` | 场景列表（`title, summary, card, params`）；`GET /scenarios/<名>/options?param=branch&project=…` 取依赖选项 |
-| `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?}` → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤 |
+| `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?, request_id?}` → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤；`request_id`（8–64 位字母数字与 `-_`，管理台每个新建弹层一个）相同的并发或 10 分钟内重发只建一条并返回同一份结果，失败不占用编号 |
 | `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,last_activity,expires_in_days,self_test,mode,paused,queued`（`queued`：超出并发上限、首条消息在排队） |
 | `GET /links/<id>` | 详情：链接、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性 |
 | `POST /links/<id>/extend` `…/restore` `…/unpause` `…/revoke` `…/retry-prepare` `…/ip-lock` | 延期 7 天（`{days:7}`；有效或已过期时可用；累计上限见设计 §3.4）、撤销收回（仅 `revoked` 且未清理）、恢复暂停（等同系统求助的「恢复并提高上限」）、收回、重试准备、锁定 / 解锁（`{locked:bool}`；无 IP 时 409） |
@@ -510,6 +512,7 @@ deploy/                   launchd 模板与部署说明
 | `GET /asks?status=pending\|history` `POST /asks/<id>/answer` | 求助列表（含系统求助，标 `origin`）、答复 `{answers:[AskAnswer]}`；系统求助的答复在服务端转为恢复或保持暂停 |
 | `GET /settings` `PUT /settings` | `{admin_name}` |
 | `POST /notify-test` | 发一条测试事件（走 SSE，验证页内提醒） |
+| `POST /notify-system-test` | 在宿主上弹一条 macOS 系统通知，返回 `{ok, system: sent\|disabled\|unsupported\|failed}`；走与其他写接口相同的登录与同源校验 |
 | `GET /stream` | SSE：`PortalEvent` 流（§3.4），断线客户端自行重连后调用 `GET /links` 与 `/asks` 补齐 |
 
 静态资源：`GET /admin/*` 返回 `web/admin/` 下的文件（路径防护同 §4.9），不需要登录（页面本身不含数据），数据只经上面的接口。
@@ -1066,7 +1069,7 @@ stateDiagram-v2
 | AC-016 | 提问格式校验：题数 1–4、标题 ≤12 字、选项 2–4 个且带说明、原因/事项长度上限、动词只能是「确认」「处理」；不合格时命令返回具体错误，不创建求助。 | FR-012 |
 | AC-017 | 收件箱组件逻辑（纯函数）：单选点中自动跳下一未答题；多选与自由题「下一题」；答完最后一题前「发送回答」不可点；「其他」与「补充说明」可与选项同填；答案结构符合 AskAnswer。 | FR-013 |
 | AC-018 | 没有待处理求助时导航无红色计数、首页无横幅、待处理区显示空态、已处理历史仍显示；有待处理时计数正确。 | FR-013、FR-029 |
-| AC-019 | 提醒：新求助触发浏览器通知、三声提示音、标题闪烁与顶部横幅；测试通知按钮同时演示通知与页内兜底；通知被拒时显示怎么打开的提示；events.log 追加一行。 | FR-014 |
+| AC-019 | 提醒：新求助触发浏览器通知、三声提示音、标题闪烁与顶部横幅；测试通知按钮同时演示通知与页内兜底并触发一条宿主系统通知；通知被拒时显示怎么打开的提示；events.log 追加一行。 | FR-014 |
 | AC-020 | 接管：无回合时立即生效；回合在跑时进入 takeover_pending，回复交付后转 manual；阻塞在求助时「取消求助并接管」使 ask 返回 cancelled；接管期间对方的话不发给代理，管理员回复直达对方且对方侧消息无任何「管理员」标记。 | FR-015 |
 | AC-021 | 交还：确认层列出摘要与条数；确认后代理收到一条含接管期间全部往来（对方、管理员、文件）的同步消息；代理对该同步的回复不转给对方；链接回到 auto。 | FR-015 |
 | AC-022 | 插话：对方侧收到与代理回复同口吻的消息；代理收到的信封标明管理员插话且对方已看到；存档里角色为 admin。 | FR-016 |

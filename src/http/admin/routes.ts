@@ -25,6 +25,8 @@ export interface AdminDeps {
   opener: Opener
   /** 往 SSE 流推一条 notify_test 事件。 */
   notifyTest: () => void
+  /** 在宿主上弹一条 macOS 系统通知，返回结果；未提供时该接口回 501。 */
+  systemNotifyTest?: () => Promise<'sent' | 'disabled' | 'unsupported' | 'failed'>
   /** 会话日志尾部；未提供时该接口回 501。 */
   readLog?: (id: LinkId, tail: number) => Promise<string>
   /** 入口请求头记录；未提供时该接口回 501。 */
@@ -184,6 +186,10 @@ export function buildAdminRoutes(f: AdminFacade, auth: LoginGuard, deps: AdminDe
       return json(200, await f.updateSettings({ admin_name: name.trim() }))
     }),
     r('POST', '/notify-test', async () => { deps.notifyTest(); return json(200, { ok: true }) }),
+    r('POST', '/notify-system-test', async () => {
+      if (!deps.systemNotifyTest) return json(501, { error: 'not_implemented' })
+      return json(200, { ok: true, system: await deps.systemNotifyTest() })
+    }),
     r('GET', '/stream', async (req) => sseResponse(f, deps.clock, req.signal)),
     ...buildFileRoutes(f, deps), ...buildMergeRoutes(f),
   ].map((x) => (x.pattern.startsWith(api) ? x : x))
