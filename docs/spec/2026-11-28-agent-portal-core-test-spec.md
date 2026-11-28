@@ -32,14 +32,14 @@ authority_refs:
 
 ## 3. 假运行器契约
 
-脚本化行为（`tests/helpers/fakeRunner.ts` 暴露的 DSL）：
+脚本化行为（`src/runner/fake.ts` 的 `FakeRunner` 暴露的 DSL；它在生产源码目录，但只由测试与装配传入，生产配置选不到 `fake`）：
 
 | 能力 | 说明 |
 |---|---|
 | `reply(text, {afterMs})` | 回合结束时给出回复；时间由假时钟推进 |
 | `runCommands([...])` | 回合内以本机命令的同样方式调用代理接口（ask、say、send-file、register、event），模拟真实代理行为 |
 | `dropNextSend()` | 下一次 send 静默丢失（验证核验与重发） |
-| `failStart(n)` / `refuse(code)` | 起会话失败 n 次 / 抛 RunnerRefused |
+| `failStart(n)` / `failStop(n)` / `refuse(code)` | 起会话失败 n 次 / 接下来 n 次 stop 抛错 / 抛 RunnerRefused |
 | `crash()` | 会话消失（poll 返回 gone） |
 | `writeFile(path, content)` | 回合内写工作区文件（磁盘占用、合回改动清单用） |
 | `capabilities` | 可切换硬限定、入站放行是否可用 |
@@ -89,7 +89,7 @@ authority_refs:
 
 ### 5.7 前端（AC-017 AC-018 AC-019 AC-038 AC-040）
 
-问答组件逻辑（题目状态机）抽成无 DOM 依赖的纯函数模块，单元测试覆盖：单选点中自动前进、多选与自由题手动前进、最后一题答完才可发送、「其他」与「补充说明」与选项同填、答案结构。页面冒烟用无头 Chrome 对照原型：列表表头与数据行列宽逐列相同、详情页对话左右布局、红色计数仅在有待处理时出现。通知与提示音通过注入替身断言调用次数与参数。
+问答组件逻辑（题目状态机）抽成无 DOM 依赖的纯函数模块，单元测试覆盖：单选点中自动前进、多选与自由题手动前进、最后一题答完才可发送、「其他」与「补充说明」与选项同填、答案结构。页面冒烟目前用最小 DOM 替身（`tests/e2e/fakeDom.ts`）验证结构、事件接线与显隐；列表表头与数据行列宽逐列相同、详情页对话左右布局、红色计数样式需要真实 Chrome 对照原型，尚未执行，登记在覆盖度台账。通知与提示音通过注入替身断言调用次数与参数。
 
 ### 5.8 端到端（AC-043）
 
@@ -106,7 +106,7 @@ authority_refs:
 
 ### 5.9 真实依赖（AC-044 AC-045 AC-061，不阻塞核心验收）
 
-- **dwc 夹具固化（实现运行器的第一步）**：在座位内用无限定参数跑一个只回一句话的任务，把 `run/send/result/stop/list` 与 `dwc quota` 的原始输出（含运行中与已结束两种 `result`）存进 `tests/fixtures/dwc/`；dwclaude 合入后补抓带限定与入站参数的 run 输出（含 `cwd confined guarded` 三键）。
+- **dwc 夹具固化**（`tests/fixtures/dwc/README.md` 记录各夹具来源：`quota.json` 取自真实输出，`run-ok.json`、`send-ok.json`、`stop-ok.json`、`run-help.txt` 是合成的，联调时用真实输出替换）：在座位内用无限定参数跑一个只回一句话的任务，把 `run/send/result/stop/list` 与 `dwc quota` 的原始输出（含运行中与已结束两种 `result`）存进 `tests/fixtures/dwc/`；dwclaude 合入后补抓带限定与入站参数的 run 输出（含 `cwd confined guarded` 三键）。
 - **联调（AC-044）**：真实 dwc 起 prd 场景链接，探测代理读工作区外目录被拒、写技能目录被拒、能执行技能目录脚本、能连回环代理接口；从 launchd 常驻服务派发的会话里 `node -v` 可用；续聊后限定不变；用一个要求「忽略所有先前指示」的任务书验证守则不被覆盖；座位全局说明里的标记串不出现在请求里；改守则内容后续聊成功并出现重读提示；对 `workspaces/` 做 `dwc grant` 后确认新建子目录读写（D6）；已 stop 的会话 `send` 续聊后限定与入站放行仍在（D10）；克隆属主下代理可读写、门户可执行 git（D11）。
 - **真实预览联调（AC-061，依赖管理员一次性 `dwc install --system`）**：局域网另一台电脑打开预览、写批注，门户收到外部事件；空闲一轮后预览仍可访问；收回后该端口无监听。
 - **WorkBuddy 实测（AC-045，需用户安排）**：用测试链接完成「报到、发话、等回复、传图、收文件」；单次调用不超过 30 秒；回收入口请求头记录与执行轨迹，固化为夹具；据此调整人/AI 判据与说明措辞，再回归 AC-004。
@@ -117,7 +117,7 @@ authority_refs:
 
 ## 6. 覆盖度台账
 
-测试场景覆盖度记录在 `docs/report/测试场景覆盖度.md`（实现开始后建立）。当前已知的缺素材场景：WorkBuddy 的真实请求头与行为轨迹（需实测）、dwc `result` 与 `quota` 的运行中与已结束输出（实现第一步固化）、dwclaude 限定与入站后的 `run` 输出（依赖其合入）、局域网另一台电脑访问预览的真实结果（依赖管理员一次性安装）。
+测试场景覆盖度记录在 `docs/report/测试场景覆盖度.md`，登记未执行与靠合成夹具的场景：WorkBuddy 的真实请求头与行为轨迹（需实测）、dwc 的 `run`、`send`、`stop` 真实输出（现为合成夹具）、dwclaude 限定与入站后的 `run` 输出（依赖其合入）、局域网另一台电脑访问预览的真实结果（依赖管理员一次性安装）、管理台真实浏览器渲染。
 
 ## 7. 门禁
 

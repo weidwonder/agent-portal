@@ -86,7 +86,7 @@ export interface PortAllocator { allocate(id: LinkId): number; release(id: LinkI
 ```
 
 - **依赖**：S0。
-- **测试与验收**：`npx tsx --test tests/unit/render.test.ts tests/unit/ports.test.ts tests/unit/sensitive.test.ts tests/integration/workspace.test.ts tests/integration/mergeback.test.ts`；AC-001、AC-003、AC-031、AC-032、AC-042（模板部分）、AC-051、AC-025（端口部分）。
+- **测试与验收**：`npx tsx --test tests/unit/render.test.ts tests/unit/ports.test.ts tests/unit/sensitive.test.ts tests/integration/workspace.test.ts tests/integration/mergeback.test.ts`；AC-001、AC-002、AC-003、AC-031、AC-032、AC-042（模板部分）、AC-051、AC-025（端口部分）。
 - **规模**：约 8 个源文件加测试。
 
 ### S2 回合调度与任务书
@@ -208,7 +208,7 @@ export function serveStatic(root: string, urlPath: string): { path: string } | n
 ```
 
 - **依赖**：S0（桩）。打开本机软件用可注入的 `opener`（测试替身断言参数与白名单）。
-- **测试与验收**：`npx tsx --test tests/integration/admin-auth.test.ts tests/integration/admin-routes.test.ts tests/unit/login-guard.test.ts tests/unit/static.test.ts`；AC-024、AC-032（接口侧）、AC-033（接口侧）、AC-035、AC-038（接口侧）、AC-039、AC-059、AC-060（接口侧）。
+- **测试与验收**：`npx tsx --test tests/integration/admin-auth.test.ts tests/integration/admin-routes.test.ts tests/unit/login-guard.test.ts tests/unit/static.test.ts`；AC-023、AC-024、AC-032（接口侧）、AC-033（接口侧）、AC-035、AC-038（接口侧）、AC-039、AC-053、AC-059、AC-060（接口侧）。
 - **规模**：约 7 个源文件加测试。
 
 ### S9 管理台前端
