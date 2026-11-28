@@ -7,6 +7,18 @@ import { renderTemplate } from '../scenario/render.js'
 /** 回环网段：自测链接的预览工具要放行本机管理员，把它们并进 {allow_cidrs}。 */
 const LOOPBACK_CIDRS = ['127.0.0.0/8', '::1/128']
 
+/** 对方可访问的预览根地址：public_base 的协议与主机，端口换成预览端口。 */
+function previewBase(publicBase: string, port: number): string {
+  const u = new URL(publicBase)
+  return u.protocol + '//' + u.hostname + ':' + port + '/'
+}
+
+/** templateVars 产出的固定变量名（不含 params.<key>）；场景加载时据此校验托管服务命令。 */
+export const TEMPLATE_VAR_NAMES = [
+  'link_id', 'workspace', 'repo', 'inbox', 'preview_dir', 'preview_port', 'allow_cidrs', 'node_path',
+  'preview_url', 'agent_cli', 'scenario_dir', 'skills_dir', 'ask_wait', 'envelope_tag',
+] as const
+
 /** 场景模板变量（eng-spec §2.6）；令牌、代理密钥、管理员姓名不在其中。 */
 export function templateVars(core: Core, link: LinkRecord, m: ScenarioManifest): Record<string, string> {
   const cfg = core.cfg()
@@ -19,6 +31,8 @@ export function templateVars(core: Core, link: LinkRecord, m: ScenarioManifest):
     preview_dir: link.workspace?.preview ?? join(root, 'preview'),
     preview_port: String(link.preview_port),
     allow_cidrs: [...cfg.inbound.cidrs, ...(link.self_test ? LOOPBACK_CIDRS : [])].join(' '),
+    node_path: core.nodePath,
+    preview_url: previewBase(cfg.public_base, link.preview_port),
     agent_cli: core.nodePath + ' ' + join(core.repoRoot, 'agent-cli', 'portal.mjs'),
     scenario_dir: core.scenarioDir(m.name),
     skills_dir: cfg.skills_dir,

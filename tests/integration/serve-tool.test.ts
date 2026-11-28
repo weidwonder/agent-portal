@@ -389,7 +389,7 @@ describe('serve.mjs 命令行', () => {
 
 describe('prd 场景目录', () => {
   const dir = path.resolve(here, '../../scenarios/prd')
-  const KNOWN = ['link_id', 'workspace', 'repo', 'inbox', 'preview_dir', 'preview_port', 'allow_cidrs', 'agent_cli', 'scenario_dir', 'skills_dir', 'ask_wait', 'envelope_tag']
+  const KNOWN = ['link_id', 'workspace', 'repo', 'inbox', 'preview_dir', 'preview_port', 'allow_cidrs', 'node_path', 'preview_url', 'agent_cli', 'scenario_dir', 'skills_dir', 'ask_wait', 'envelope_tag']
   const read = async (n: string): Promise<string> => readFile(path.join(dir, n), 'utf8')
 
   const variablesIn = (text: string): string[] => [...text.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)?)\}/g)].map((m) => m[1])
@@ -409,7 +409,12 @@ describe('prd 场景目录', () => {
       assert.deepEqual(unknown, [], f)
     }
     const instruction = await read('instruction.md')
-    assert.ok(instruction.includes('{scenario_dir}/tools/serve.mjs --root {preview_dir} --port {preview_port} --allow-cidr {allow_cidrs}'))
+    assert.ok(!instruction.includes('serve.mjs'), '代理不自己启动预览服务')
+    assert.ok(instruction.includes('register --kind preview') && instruction.includes('{preview_dir}') && instruction.includes('{preview_url}'))
+    const cmd = (m.hosted_service as { command: string[] }).command
+    assert.deepEqual(cmd.slice(0, 2), ['{node_path}', '{scenario_dir}/tools/serve.mjs'])
+    for (const flag of ['--root', '--port', '--allow-cidr', '--foreground']) assert.ok(cmd.includes(flag), flag)
+    assert.ok(!cmd.includes('--agent-config'), '接口地址与密钥由门户用环境变量交给服务，不读工作区 agent.json')
     assert.ok(instruction.includes('{skills_dir}'))
     for (const secret of ['{token}', '{agent_key}', '{admin_name}']) assert.ok(!instruction.includes(secret))
     assert.ok(!(await read('client.md')).includes('{envelope_tag}'), '信封暗号不进给对方的文本')

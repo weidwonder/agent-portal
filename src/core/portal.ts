@@ -39,6 +39,7 @@ import { sweepMergeTmp } from '../workspace/mergeback.js'
 import { reloadConfig } from '../config/load.js'
 import { createAdminFacade } from './admin.js'
 import { createAgentFacade } from './agent.js'
+import { createHostedServices, type HostedOptions } from './hosted.js'
 import { createClientFacade } from './client.js'
 import type { Core, PortPoolState } from './context.js'
 import { endLink, lifecyclePass, previewProbePass } from './lifecycle.js'
@@ -65,6 +66,8 @@ export interface PortalOptions {
   scenariosDir?: string
   webRoot?: string
   nodePath?: string
+  /** 托管服务的退避与超时参数；测试注入更短的值。 */
+  hosted?: HostedOptions
 }
 
 export interface Portal {
@@ -257,7 +260,9 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
     scanReply: scanText,
   })
 
+  const hosted = createHostedServices(() => core, opts.hosted)
   const core: Core = {
+    hosted,
     cfg, stores, clock, ids, repoRoot, nodePath: opts.nodePath ?? process.execPath, coreTexts,
     scenarios: () => scenarios, scenarioDir: (n) => join(scenariosDir, n), scenarioText,
     workspace, runners: () => registry, asks, takeover, external, turns, usage, ipguard, alert, emit, subscribe,
@@ -336,6 +341,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       await failInterruptedPreparations()
       await lifecyclePass(core)
       await recoverActiveLinks({ stores, engine: turns })
+      await hosted.recover()
       stopTimer = startEscalationTimer({
         stores, clock, emit, get limits() { return cfg().limits },
         extra: [() => lifecyclePass(core), () => previewProbePass(core)],
@@ -363,6 +369,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       stopTimer?.(); stopTimer = null
       turns.dispose()
       await turns.whenIdle()
+      await hosted.stopAll()
     },
   }
 }

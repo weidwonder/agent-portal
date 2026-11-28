@@ -1,0 +1,233 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { LinkRecord } from '../types/link.js'
+import { renderTemplate } from '../scenario/render.js'
+import { probePreview } from './agent.js'
+import type { Core } from './context.js'
+import { templateVars } from './vars.js'
+
+/** 托管服务的时间与次数参数；缺省值面向生产，测试注入更短的值。 */
+export interface HostedOptions {
+  /** 第 n 次意外退出后等多久再重启（超出表长取最后一项）。 */
+  restartDelaysMs?: number[]
+  /** 连续意外重启的次数上限；超限记 events.log、通知管理员并停止自动重启。 */
+  maxRestarts?: number
+  /** 进程连续存活超过这个时长，重启计数清零。 */
+  stableMs?: number
+  /** 起进程后等端口开始监听的上限。 */
+  readyTimeoutMs?: number
+  /** 停服务时 SIGTERM 到 SIGKILL 的间隔。 */
+  termTimeoutMs?: number
+  /** 日志文件超过这个字节数就轮转为 .1（只留一份旧的）。 */
+  logMaxBytes?: number
+}
+
+export interface HostedServices {
+  /** 链接有效、场景声明了托管服务时确保它在跑：没跑就起并等端口就绪，在跑就沿用。永不抛错。 */
+  ensure(link: LinkRecord): Promise<void>
+  /** 停掉该链接的托管服务（SIGTERM，超时 SIGKILL）并确认端口释放；没有则无操作。 */
+  stop(linkId: string): Promise<void>
+  stopAll(): Promise<void>
+  /** 门户启动：对仍有效且已登记预览的链接把服务拉起来。 */
+  recover(): Promise<void>
+  isRunning(linkId: string): boolean
+  /** 托管进程的 pid；没有在跑返回 undefined。 */
+  pid(linkId: string): number | undefined
+}
+
+const LOG_NAME = '.preview-server.log'
+const MINIMAL_ENV_KEYS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TZ']
+
+interface State {
+  linkId: string
+  port: number
+  logPath: string
+  child: ChildProcess | null
+  exited: Promise<void> | null
+  stopping: boolean
+  failed: boolean
+  restarts: number
+  startedAt: number
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms) })
+
+/** 命令模板渲染成参数数组：单独成项的 {allow_cidrs} 展开成多项（它是空格分隔的网段表），其余逐项替换。 */
+export function renderCommand(template: string[], vars: Record<string, string>): string[] {
+  const out: string[] = []
+  for (const t of template) {
+    if (t === '{allow_cidrs}') out.push(...vars.allow_cidrs.split(' ').filter((x) => x !== ''))
+    else out.push(renderTemplate(t, vars))
+  }
+  return out
+}
+
+/** 日志写入：追加；超过上限先把旧文件轮转成 .1，保证单个工作区的日志占用有界。 */
+function appender(path: string, maxBytes: number): (chunk: Buffer | string) => void {
+  return (chunk) => {
+    try {
+      let size = 0
+      try { size = statSync(path).size } catch { /* 还没有日志 */ }
+      if (size > maxBytes) renameSync(path, path + '.1')
+      appendFileSync(path, chunk)
+    } catch { /* 日志写不进去不影响服务 */ }
+  }
+}
+
+/**
+ * 场景声明的托管服务（scenario.json 的 hosted_service）由门户在宿主侧起停，不挂在代理会话的进程树下：
+ * 运行器在回合结束时会回收会话派生的全部进程，由代理自己起的预览服务会随之消失。
+ * 进程只以参数数组启动、不经 shell，工作目录是链接工作区，环境变量只有 MINIMAL_ENV_KEYS 加门户交给服务的接口地址与密钥（PORTAL_AGENT_API、PORTAL_AGENT_KEY，取自门户自己的配置与链接记录；
+ * 不用工作区的 .portal/agent.json，因为那个目录对受限代理可写）。
+ * 生命周期：登记预览时起；意外退出按退避重启；链接收回、到期或门户退出时停。
+ */
+export function createHostedServices(getCore: () => Core, o: HostedOptions = {}): HostedServices {
+  const delays = o.restartDelaysMs ?? [1000, 2000, 5000, 15_000, 30_000]
+  const maxRestarts = o.maxRestarts ?? 5
+  const stableMs = o.stableMs ?? 60_000
+  const readyMs = o.readyTimeoutMs ?? 8000
+  const termMs = o.termTimeoutMs ?? 5000
+  const logMax = o.logMaxBytes ?? 1024 * 1024
+  const states = new Map<string, State>()
+  /** 同一链接的 ensure/stop 串行，免得并发登记起出两个进程。 */
+  const chains = new Map<string, Promise<unknown>>()
+  function serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const prev = chains.get(id) ?? Promise.resolve()
+    const next = prev.then(fn, fn)
+    chains.set(id, next.catch(() => undefined))
+    return next
+  }
+
+  const eventLog = (linkId: string, kind: string, text: string): Promise<void> =>
+    getCore().stores.events.append(linkId, { kind, text }).then(() => undefined, () => undefined)
+
+  function spawnChild(st: State, argv: string[], cwd: string, extraEnv: Record<string, string>): void {
+    const env: Record<string, string> = {}
+    for (const k of MINIMAL_ENV_KEYS) { const v = process.env[k]; if (v !== undefined) env[k] = v }
+    Object.assign(env, extraEnv)
+    const write = appender(st.logPath, logMax)
+    write('[' + new Date().toISOString() + '] 托管服务启动：' + argv.join(' ') + '\n')
+    const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], shell: false })
+    st.child = child
+    st.startedAt = Date.now()
+    child.stdout?.on('data', write)
+    child.stderr?.on('data', write)
+    st.exited = new Promise<void>((resolve) => {
+      let done = false
+      const finish = (code: number | null, sig: string | null, err?: Error): void => {
+        if (done) return
+        done = true
+        st.child = null
+        write('[' + new Date().toISOString() + '] 托管服务退出：' + (err ? err.message : 'code=' + String(code) + ' signal=' + String(sig)) + '\n')
+        resolve()
+        if (!st.stopping) void onUnexpectedExit(st, argv, cwd, extraEnv)
+      }
+      child.on('error', (e) => { finish(null, null, e) })
+      child.on('exit', (code, sig) => { finish(code, sig) })
+    })
+  }
+
+  async function onUnexpectedExit(st: State, argv: string[], cwd: string, extraEnv: Record<string, string>): Promise<void> {
+    const core = getCore()
+    if (Date.now() - st.startedAt >= stableMs) st.restarts = 0
+    st.restarts += 1
+    if (st.restarts > maxRestarts) {
+      st.failed = true
+      const link = await core.stores.links.get(st.linkId)
+      const text = '预览服务反复意外退出，已停止自动重启（连续 ' + maxRestarts + ' 次）：' + (link?.label ?? st.linkId)
+      await eventLog(st.linkId, 'hosted_service_gave_up', text)
+      await core.alert('hosted_service_failed', st.linkId, text)
+      return
+    }
+    const wait = delays[Math.min(st.restarts - 1, delays.length - 1)] ?? 1000
+    await eventLog(st.linkId, 'hosted_service_restart', '预览服务意外退出，' + wait + ' 毫秒后第 ' + st.restarts + ' 次重启')
+    st.timer = setTimeout(() => {
+      st.timer = null
+      void (async () => {
+        if (st.stopping || states.get(st.linkId) !== st) return
+        const link = await core.stores.links.get(st.linkId)
+        if (!link || link.status !== 'active') { states.delete(st.linkId); return }
+        spawnChild(st, argv, cwd, extraEnv)
+      })().catch(() => undefined)
+    }, wait)
+    st.timer.unref()
+  }
+
+  async function waitReady(st: State): Promise<void> {
+    const until = Date.now() + readyMs
+    while (Date.now() < until && !st.failed) {
+      if (await probePreview(st.port)) return
+      if (!st.child && !st.timer) return
+      await sleep(100)
+    }
+  }
+
+  async function doEnsure(link: LinkRecord): Promise<void> {
+    const core = getCore()
+    const cur = await core.stores.links.get(link.id)
+    if (!cur || cur.status !== 'active' || !cur.workspace) return
+    const m = core.scenarios().get(cur.scenario)
+    const svc = m?.hosted_service
+    if (!m || !svc) return
+    const existing = states.get(cur.id)
+    if (existing && !existing.failed && !existing.stopping && (existing.child || existing.timer)) { await waitReady(existing); return }
+    if (existing) { if (existing.timer) clearTimeout(existing.timer); states.delete(cur.id) }
+    let argv: string[]
+    try { argv = renderCommand(svc.command, templateVars(core, cur, m)) } catch (e) {
+      await eventLog(cur.id, 'hosted_service_failed', '托管服务命令无法渲染：' + (e instanceof Error ? e.message : String(e)))
+      return
+    }
+    const cwd = cur.workspace.root
+    try { mkdirSync(cwd, { recursive: true }) } catch { /* 工作区不存在时 spawn 会报错并走重启与告警 */ }
+    const st: State = {
+      linkId: cur.id, port: cur.preview_port, logPath: join(cwd, LOG_NAME), child: null, exited: null,
+      stopping: false, failed: false, restarts: 0, startedAt: Date.now(), timer: null,
+    }
+    states.set(cur.id, st)
+    // 接口地址与密钥取自门户自己的配置与链接记录，经环境变量交给服务；不走命令行（ps 可见）、不读工作区文件。
+    spawnChild(st, argv, cwd, { PORTAL_AGENT_API: core.cfg().agent_api_base, PORTAL_AGENT_KEY: cur.agent_key })
+    await eventLog(cur.id, 'hosted_service_started', '预览服务已由门户托管启动（端口 ' + cur.preview_port + '）')
+    await waitReady(st)
+  }
+
+  async function doStop(linkId: string): Promise<void> {
+    const st = states.get(linkId)
+    if (!st) return
+    st.stopping = true
+    if (st.timer) { clearTimeout(st.timer); st.timer = null }
+    const child = st.child
+    if (child && st.exited) {
+      child.kill('SIGTERM')
+      const killed = await Promise.race([st.exited.then(() => false), sleep(termMs).then(() => true)])
+      if (killed) { child.kill('SIGKILL'); await Promise.race([st.exited, sleep(termMs)]) }
+    }
+    states.delete(linkId)
+    // 确认端口释放：给内核一点时间回收监听口。
+    let released = false
+    for (let i = 0; i < 30 && !released; i++) {
+      released = !(await probePreview(st.port))
+      if (!released) await sleep(100)
+    }
+    await eventLog(linkId, 'hosted_service_stopped', released ? '预览服务已停止，端口已释放' : '预览服务已停止，但端口仍可连通')
+    if (!released) await getCore().alert('stop_failed', linkId, '预览服务停止后端口 ' + st.port + ' 仍可连通，请检查是否有残留进程')
+  }
+
+  return {
+    ensure: (link) => serial(link.id, () => doEnsure(link)).catch((e) => eventLog(link.id, 'hosted_service_failed', '托管服务启动失败：' + (e instanceof Error ? e.message : String(e)))),
+    stop: (id) => serial(id, () => doStop(id)),
+    async stopAll() { await Promise.all([...states.keys()].map((id) => serial(id, () => doStop(id)))) },
+    async recover() {
+      const core = getCore()
+      const jobs: Promise<void>[] = []
+      for (const l of await core.stores.links.list()) {
+        if (l.status !== 'active' || !core.scenarios().get(l.scenario)?.hosted_service) continue
+        if ((await core.stores.artifacts.list(l.id)).some((a) => a.kind === 'preview')) jobs.push(this.ensure(l))
+      }
+      await Promise.all(jobs)
+    },
+    isRunning: (id) => !!states.get(id)?.child,
+    pid: (id) => states.get(id)?.child?.pid,
+  }
+}

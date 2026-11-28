@@ -318,6 +318,11 @@ export function createPreviewServer(opts) {
 /* ---------- 命令行 ---------- */
 
 function findAgentConfig(root, explicit) {
+  // 托管运行时门户用环境变量交来接口地址与密钥（取自门户自己的链接记录）：优先于一切文件，也不再搜索 agent.json。
+  // 工作区里的 .portal 对受限代理可写，读它会让宿主侧进程替代理向任意地址发请求。
+  const api = process.env.PORTAL_AGENT_API
+  const key = process.env.PORTAL_AGENT_KEY
+  if (api && key) return { api, key }
   const candidates = []
   if (explicit) candidates.push(explicit)
   else {
@@ -346,6 +351,7 @@ function parseArgs(argv) {
     else if (a === '--host') o.host = v()
     else if (a === '--allow-cidr') { o.allowCidrs.push(v()); while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) o.allowCidrs.push(argv[++i]) }
     else if (a === '--agent-config') o.agentConfig = v()
+    else if (a === '--debounce-ms') o.debounceMs = Number(v())
     else if (a === '--foreground') o.foreground = true
     else throw new Error('未知参数 ' + a)
   }
@@ -356,7 +362,7 @@ function parseArgs(argv) {
 }
 
 /**
- * 默认以后台常驻方式启动：派生一个脱离当前进程组的子进程（--foreground）承载服务，等它开始监听后本进程退出。
+ * 手工运行时的后台常驻方式（门户托管走 --foreground，不经这里）：派生一个脱离当前进程组的子进程（--foreground）承载服务，等它开始监听后本进程退出。
  * 原因：代理在一个回合里起预览后，回合要能结束；若服务挂在代理的后台任务下，代理进程会一直等它，回合永远交不了差。
  * 日志与进程号写在预览目录的上一级（工作区根）：.preview-server.log、.preview-server.pid。
  */

@@ -42,6 +42,14 @@
       "{scenario_dir}/tools"
     ]
   },
+  "hosted_service": {
+    "command": [
+      "{node_path}", "{scenario_dir}/tools/serve.mjs",
+      "--root", "{preview_dir}", "--port", "{preview_port}",
+      "--allow-cidr", "{allow_cidrs}",
+      "--foreground"
+    ]
+  },
   "runner": {
     "model": "sonnet"
   },
