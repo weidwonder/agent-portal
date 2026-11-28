@@ -111,7 +111,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       if (errors.length > 0 || !m) throw new ValidationError(errors)
 
       const created = core.clock.now()
-      const { turn_minutes: _t, ...scenarioLimits } = m.limits ?? {}
+      const { turn_minutes: _turnMinutes, ...scenarioLimits } = m.limits ?? {} // 回合时限不是链接用量上限，由回合调度按场景读取
       const base: LinkRecord = {
         id: core.ids.linkId(), token: core.ids.token(), agent_key: core.ids.agentKey(),
         scenario: m.name, params: { ...(req.params ?? {}) }, exclude_paths: exclude, removed_paths: [],
@@ -181,7 +181,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     async retryPrepare(id) {
       const l = await need(id)
       if (l.status === 'active' && l.agent.runner_failed) { await retryRunner({ stores, engine: core.turns }, id); return }
-      if (l.status !== 'prepare_failed') throw new HttpError(409, '链接不在准备失败状态')
+      if (l.status !== 'prepare_failed' && l.status !== 'preparing') throw new HttpError(409, '链接不在准备失败状态')
       const m = core.scenarios().get(l.scenario)
       if (!m) throw new HttpError(409, 'scenario not found')
       await withLink(id, async () => {

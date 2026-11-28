@@ -39,6 +39,7 @@ export class FakeRunner implements Runner {
   private pending: Step[] = []
   private dropNext = false
   private failStarts = 0
+  private failStops = 0
   private refusal: RunnerRefusedCode | null = null
   private counter = 0
 
@@ -56,6 +57,8 @@ export class FakeRunner implements Runner {
   writeFile(path: string, content: string): this { this.pending.push({ t: 'write', path, content }); return this }
   dropNextSend(): this { this.dropNext = true; return this }
   failStart(n: number): this { this.failStarts = n; return this }
+  /** 接下来 n 次 stop 抛错（会话保持原状）。 */
+  failStop(n: number): this { this.failStops = n; return this }
   refuse(code: RunnerRefusedCode): this { this.refusal = code; return this }
   refuseInbound(): this { return this.refuse('inbound_unavailable') }
   /** 会话消失：给定会话或全部未结束会话的 poll 返回 gone。 */
@@ -104,6 +107,7 @@ export class FakeRunner implements Runner {
   }
 
   async stop(ref: RunnerRef): Promise<void> {
+    if (this.failStops > 0) { this.failStops--; throw new Error('fake runner: stop failed') }
     const s = this.sessions.get(ref.name)
     if (s) { s.state = 'gone'; s.stopped = true }
   }

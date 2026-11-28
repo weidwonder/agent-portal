@@ -38,7 +38,7 @@ import { createAdminFacade } from './admin.js'
 import { createAgentFacade } from './agent.js'
 import { createClientFacade } from './client.js'
 import type { Core, PortPoolState } from './context.js'
-import { lifecyclePass, previewProbePass } from './lifecycle.js'
+import { endLink, lifecyclePass, previewProbePass } from './lifecycle.js'
 import { templateVars } from './vars.js'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -159,7 +159,10 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
     stores, clock, alert, get config() { return { limits: cfg().limits } },
     createSystemAsk: (l, a) => asks.createSystem(l, a),
   })
-  const ipguard = createIpGuard({ links: stores.links, clock, alert: (code, link, text) => alert(code, link.id, text) })
+  const ipguard = createIpGuard({
+    links: stores.links, clock, alert: (code, link, text) => alert(code, link.id, text),
+    expire: async (l) => { await endLink(core, l.id, 'expired') },
+  })
 
   async function scanText(link: LinkRecord, text: string): Promise<string> {
     const c = cfg()
@@ -196,6 +199,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
 
   const turns = createTurnEngine({
     stores, clock, ids, get config() { return { limits: cfg().limits } }, usage, alert, emit,
+    turnMinutes: (l) => scenarios.get(l.scenario)?.limits?.turn_minutes ?? cfg().limits.turn_minutes,
     runnerFor: (l) => registry.get(l.runner),
     selectSeat: pickSeat,
     async taskContext(link) {
@@ -233,11 +237,11 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
     workspace, runners: () => registry, asks, takeover, external, turns, usage, ipguard, alert, emit, subscribe,
     adminName, noteAdminActivity: (id) => noteAdminActivity(deps, id), scanText,
     portPool: () => pool, refreshPortPool,
-    async stopSession(link) {
+    async stopSession(link, o) {
       if (!link.agent.session_name) return true
       const ref: RunnerRef = { kind: link.runner, name: link.agent.session_name, ...(link.agent.log_path ? { log_path: link.agent.log_path } : {}) }
       try { await registry.get(link.runner).stop(ref); return true } catch (e) {
-        await alert('stop_failed', link.id, '停止会话失败：' + (e instanceof Error ? e.message : String(e)))
+        if (!o?.quiet) await alert('stop_failed', link.id, '停止会话失败：' + (e instanceof Error ? e.message : String(e)))
         return false
       }
     },
@@ -248,6 +252,15 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
   const admin = createAdminFacade(core)
   const login = createLoginGuard({ passwordHash: config.admin.password_hash, onFlood: (t) => { void alert('login_flood', undefined, t) } })
   let stopTimer: (() => void) | null = null
+
+  /** 上次运行在准备工作区的过程中中断的链接：转 prepare_failed，管理台才有「重试」可点。 */
+  async function failInterruptedPreparations(): Promise<void> {
+    for (const l of await stores.links.list()) {
+      if (l.status !== 'preparing') continue
+      await stores.links.update(l.id, (x) => { x.status = 'prepare_failed'; x.prepare_error = 'interrupted' })
+      await alert('prepare_failed', l.id, '工作区准备被重启打断，请在详情页重试：' + l.label)
+    }
+  }
 
   return {
     core, client, agent, admin, login, webRoot,
@@ -267,9 +280,11 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
     async start() {
       await ensureGuardFiles(cfg().data_dir, coreTextDir)
       await refreshPortPool()
+      await failInterruptedPreparations()
+      await lifecyclePass(core)
       await recoverActiveLinks({ stores, engine: turns })
       stopTimer = startEscalationTimer({
-        stores, clock, emit, limits: cfg().limits,
+        stores, clock, emit, get limits() { return cfg().limits },
         extra: [() => lifecyclePass(core), () => previewProbePass(core)],
       })
     },

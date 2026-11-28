@@ -372,6 +372,16 @@ test('回合超时：告警一次，不杀会话', async () => withWorld(async (
   assert.equal((await w.runner.poll({ kind: 'fake', name: 'fake-1' })).state, 'running')
 }, { turnMinutes: 1 }))
 
+test('场景级回合时限覆盖全局：全局 30 分钟、场景 1 分钟，1 分钟后告警', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('很慢', { afterMs: 10 * 60_000 })
+  await say(w, id, '你好')
+  await w.drive(id, 59)
+  assert.ok(!w.events.some((e) => e.type === 'alert' && e.code === 'turn_timeout'))
+  await w.drive(id, 3)
+  assert.equal(w.events.filter((e) => e.type === 'alert' && e.code === 'turn_timeout').length, 1)
+}, { turnMinutes: 30, scenarioTurnMinutes: 1 }))
+
 test('会话在回合中消失：条目回到 pending，回合回到 idle，按失败计数重试', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   w.runner.reply('不会交付', { afterMs: 60_000 })

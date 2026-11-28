@@ -52,5 +52,5 @@ export interface Core {
   portPool(): PortPoolState
   refreshPortPool(): Promise<PortPoolState>
   /** 停掉链接的会话；没有会话或已停返回 true，失败告警并返回 false。 */
-  stopSession(link: LinkRecord): Promise<boolean>
+  stopSession(link: LinkRecord, opts?: { quiet?: boolean }): Promise<boolean>
 }

@@ -23,6 +23,8 @@ export interface TurnDeps {
   clock: Clock
   ids: Ids
   config: { limits: { max_active_turns: number | null; turn_minutes: number } }
+  /** 该链接的回合时限（分钟）：场景清单的 limits.turn_minutes 覆盖全局；缺省取 config.limits.turn_minutes。 */
+  turnMinutes?(link: LinkRecord): number
   runnerFor(link: LinkRecord): Runner
   /** 首次起会话前选座；选不出返回 null。 */
   selectSeat(link: LinkRecord): Promise<string | null>
@@ -235,9 +237,10 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     if (s.state === 'idle' && s.round > t.round_before) { await finish(link, t, s); return 'stop' }
     if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail); return 'stop' }
     const key = link.id + ':' + t.batch_id
-    if (t.sent_at && !timedOut.has(key) && now().getTime() - Date.parse(t.sent_at) > d.config.limits.turn_minutes * 60_000) {
+    const limitMin = d.turnMinutes?.(link) ?? d.config.limits.turn_minutes
+    if (t.sent_at && !timedOut.has(key) && now().getTime() - Date.parse(t.sent_at) > limitMin * 60_000) {
       timedOut.add(key)
-      await d.alert('turn_timeout', link.id, '回合已超过 ' + d.config.limits.turn_minutes + ' 分钟仍未结束')
+      await d.alert('turn_timeout', link.id, '回合已超过 ' + limitMin + ' 分钟仍未结束')
     }
     return 'stop'
   }
