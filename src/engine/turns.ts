@@ -72,7 +72,11 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     timers.set(id, d.clock.setTimer(() => { timers.delete(id); kick(id) }, ms))
   }
 
-  const ref = (link: LinkRecord): RunnerRef => ({ kind: link.runner, name: link.agent.session_name! })
+  const ref = (link: LinkRecord): RunnerRef => ({
+    kind: link.runner, name: link.agent.session_name!,
+    ...(link.agent.log_path ? { log_path: link.agent.log_path } : {}),
+    ...(link.workspace?.inbox ? { inbox_dir: link.workspace.inbox } : {}),
+  })
 
   async function setTurn(id: LinkId, t: TurnState): Promise<void> { await stores.turn.save(id, t) }
 
@@ -182,6 +186,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
         } catch (e) { await onFailure(link, e); return 'stop' }
         link = await stores.links.update(link.id, (l) => {
           l.agent.session_name = started.name; l.agent.started_at = iso(); l.agent.start_failures = 0; l.seat = seat
+          if (started.log_path) l.agent.log_path = started.log_path
         })
       } else {
         roundBefore = (await safePoll(link)).round

@@ -31,6 +31,8 @@ export interface AdminDeps {
   requests?: (id: LinkId) => Promise<unknown[]>
   /** 覆盖「恢复暂停」的默认实现（答复暂停求助「恢复并提高上限」）。 */
   unpause?: (id: LinkId) => Promise<void>
+  /** GET /me 返回给管理台的能力开关：是否允许建自测链接、直接 claude 运行器是否可选；缺省都为 false。 */
+  capabilities?: () => { allow_unconfined: boolean; claude_enabled: boolean }
   /** 允许的 Host 主机名；默认只放行回环名，挡 DNS 重绑定。 */
   allowedHosts?: string[]
 }
@@ -119,7 +121,10 @@ export function buildAdminRoutes(f: AdminFacade, auth: LoginGuard, deps: AdminDe
       const c = cookieOf(req.headers.cookie); if (c) auth.logout(c)
       return json(200, { ok: true }, { 'set-cookie': setCookie('', 0) })
     }),
-    r('GET', '/me', async () => json(200, { ok: true, admin_name: (await f.settings()).admin_name })),
+    r('GET', '/me', async () => {
+      const cap = deps.capabilities?.() ?? { allow_unconfined: false, claude_enabled: false }
+      return json(200, { ok: true, admin_name: (await f.settings()).admin_name, ...cap })
+    }),
     r('GET', '/scenarios', async () => json(200, await f.scenarios())),
     r('GET', '/scenarios/:name/options', async (req) => {
       const { param, ...ctx } = req.query

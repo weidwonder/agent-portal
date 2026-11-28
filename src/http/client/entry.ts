@@ -2,15 +2,12 @@ import type { PortalConfig } from '../../types/config.js'
 import type { LinkRecord } from '../../types/link.js'
 
 /**
- * 入口文档的渲染输入：core-text/ 下的两份模板（由 guard/texts 的 CoreTexts 载入）加上按链接取的标题与场景提示。模板占位写法 `{{名}}`：
- * protocol：base、title_line、scenario_hints、expires_date；humanPage：title、prompt、md_url；
- * humanPrompt：url。
+ * 入口文档的渲染输入：core-text/ 下的两份模板（guard/texts 的 CoreTexts 载入）加上按链接取的标题行与场景提示。
+ * 模板占位写法 `{{名}}`：protocol 用 base、title_line、scenario_hints、expires_date；humanPage 用 url、md_url。
  */
 export interface EntryTexts {
   protocol: string // client-protocol.md.tpl
   humanPage: string // client-human.html.tpl
-  humanPrompt: string // 固定提示词，含 {{url}}
-  humanTitle: string
   titleLine: string // 任务标题行
   scenarioHints: string // 场景 client.md 的补充铁律，可为空
 }
@@ -43,8 +40,5 @@ export function renderEntry(link: LinkRecord, kind: 'md' | 'html', texts: EntryT
       base, title_line: texts.titleLine, scenario_hints: texts.scenarioHints, expires_date: link.expires_at.slice(0, 10),
     })
   }
-  const prompt = fill(texts.humanPrompt, { url: base })
-  return fill(texts.humanPage, {
-    title: escapeHtml(texts.humanTitle), prompt: escapeHtml(prompt), md_url: escapeHtml(base + '?format=md'),
-  })
+  return fill(texts.humanPage, { url: escapeHtml(base), md_url: escapeHtml(base + '?format=md') })
 }

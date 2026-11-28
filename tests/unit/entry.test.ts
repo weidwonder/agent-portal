@@ -6,10 +6,8 @@ import type { PortalConfig } from '../../src/types/config.js'
 
 const cfg = { public_base: 'https://p.example.com' } as PortalConfig
 const texts: EntryTexts = {
-  humanPage: '<h1>{{title}}</h1><input value="{{prompt}}"><small>{{md_url}}</small>',
+  humanPage: '<div id="prompt">请打开此链接，按照其中的指导帮助我完成任务：{{url}}</div><small>{{md_url}}</small>',
   protocol: '# 任务：{{title_line}}\n{{scenario_hints}}\n到 {{expires_date}}\ncurl.exe "{{base}}/hello"\n',
-  humanPrompt: '请打开此链接，按照其中的指导帮助我完成任务：{{url}}',
-  humanTitle: '这个页面不是给你看的',
   scenarioHints: '11. 场景提示',
   titleLine: '演示',
 }
@@ -50,8 +48,8 @@ test('renderEntry：public_base 末尾斜杠不产生双斜杠', () => {
   const md = renderEntry(sampleLink({ token: 'T' }), 'md', texts, { public_base: 'https://p.example.com/' } as PortalConfig)
   assert.ok(md.includes('https://p.example.com/l/T/hello'))
 })
-test('renderEntry：html 转义提示词里的引号', () => {
-  const t = { ...texts, humanPrompt: 'a"b<{{url}}' }
-  const html = renderEntry(sampleLink({ token: 'T' }), 'html', t, cfg)
-  assert.ok(html.includes('a&quot;b&lt;'))
+test('renderEntry：html 转义地址里的引号与尖括号', () => {
+  const html = renderEntry(sampleLink({ token: 'T' }), 'html', texts, { public_base: 'https://p.example.com/a"b<c' } as PortalConfig)
+  assert.ok(html.includes('a&quot;b&lt;c'))
+  assert.ok(!html.includes('a"b'))
 })

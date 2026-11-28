@@ -43,7 +43,11 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
     async (req: RouteRequest): Promise<RouteResponse> => {
       const r = await f.resolve(req.params.token, req.ip)
       if ('error' in r) return errorResponse(r)
-      await f.noteRequest(r.link, req.ip, req.headers, entry)
+      const meta = entry ? {
+        path: '/l/<token>' + req.path.slice(('/l/' + req.params.token).length),
+        verdict: isHuman({ accept: req.headers.accept, secFetchDest: req.headers['sec-fetch-dest'], query: req.query }) ? 'human' as const : 'ai' as const,
+      } : undefined
+      await f.noteRequest(r.link, req.ip, req.headers, entry, meta)
       return fn(r.link, req)
     }
   const route = (method: string, pattern: string, entry: boolean, fn: (link: LinkRecord, req: RouteRequest) => Promise<RouteResponse>): Route =>
@@ -66,13 +70,13 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
     const body = (await readText(req.body, SAY_LIMIT)).trim()
     if (body === '') return json(400, { error: 'empty' })
     const ids = (req.query.files ?? '').split(',').map((s) => s.trim()).filter(Boolean)
-    return json(200, await f.say(link, body, ids))
+    return json(200, await f.say(link, body, ids, { ip: req.ip }))
   })
 
   const wait = route('GET', '/wait', false, async (link, req) => {
     const after = num(req.query.after, 0)
     if (after === null) return json(400, { error: 'bad_after' })
-    return handleWait(f, link, after, waitMs, req.signal)
+    return handleWait(f, link, after, waitMs, req.signal, { ip: req.ip })
   })
 
   const upload = (method: string): Route => route(method, '/upload', false, (link, req) => handleUpload(f, link, req.query.name, req.body))
@@ -81,7 +85,7 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
     const after = num(req.query.after, 0)
     const limit = num(req.query.limit, 50)
     if (after === null || limit === null) return json(400, { error: 'bad_query' })
-    const r = await f.messages(link, after, Math.min(Math.max(limit, 1), 200))
+    const r = await f.messages(link, after, Math.min(Math.max(limit, 1), 200), { ip: req.ip })
     return json(200, { messages: withUrls(r.messages), last_seq: r.last_seq })
   })
 
@@ -107,6 +111,8 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
     handler: async (req: RouteRequest) => {
       try { return await r.handler(req) } catch (e) {
         if (e instanceof TooLargeError) return json(413, { error: 'too_large' })
+        const status = (e as { status?: unknown } | null)?.status
+        if (typeof status === 'number' && status >= 400 && status < 500) return json(status, { error: 'rejected' })
         throw e
       }
     },

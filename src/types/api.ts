@@ -20,13 +20,18 @@ export type RegisterRequest =
   | { kind: 'preview'; title: string; note: string; port: number; path?: string }
   | { kind: 'file'; title: string; note: string; file_id: string }
 
+export interface ClientFrom { ip: string }
+
 export interface ClientFacade {
   resolve(token: Token, ip: string): Promise<{ link: LinkRecord } | { error: 401 | 403 | 410 | 429 | 503; self_test?: boolean }>
-  noteRequest(link: LinkRecord, ip: string, headers: Record<string, string>, entry: boolean): Promise<void>
+  /** meta 只在入口页请求带：path 是已把令牌换成占位的路径，verdict 是人 / AI 判据的结果（判据要看 ?format，只有路由层知道）。 */
+  noteRequest(link: LinkRecord, ip: string, headers: Record<string, string>, entry: boolean, meta?: { path: string; verdict: 'human' | 'ai' }): Promise<void>
   hello(link: LinkRecord, hostName: string): Promise<void>
-  say(link: LinkRecord, text: string, fileIds: string[]): Promise<{ seq: number }>
-  wait(link: LinkRecord, after: number, timeoutMs: number, signal: AbortSignal): Promise<{ messages: ClientMessage[]; last_seq: number; state: ClientState } | null>
-  messages(link: LinkRecord, after: number, limit: number): Promise<{ messages: ClientMessage[]; last_seq: number }>
+  /** from.ip 是本次请求的来源：发话记入存档，wait 与 messages 据此隐藏自己的发话、把另一台电脑的发话标为 peer。 */
+  say(link: LinkRecord, text: string, fileIds: string[], from?: ClientFrom): Promise<{ seq: number }>
+  /** 超时无新消息时返回空 messages 加当前 state，由路由回 204。 */
+  wait(link: LinkRecord, after: number, timeoutMs: number, signal: AbortSignal, from?: ClientFrom): Promise<{ messages: ClientMessage[]; last_seq: number; state: ClientState } | null>
+  messages(link: LinkRecord, after: number, limit: number, from?: ClientFrom): Promise<{ messages: ClientMessage[]; last_seq: number }>
   upload(link: LinkRecord, name: string, body: NodeJS.ReadableStream): Promise<{ id: string; name: string; bytes: number; dup_of?: string }>
   file(link: LinkRecord, fileId: string): Promise<{ path: string; name: string; bytes: number }>
   entryDocument(link: LinkRecord, kind: 'md' | 'html'): Promise<string>
