@@ -1,0 +1,9 @@
+# agent-portal 文档索引
+
+- [设计要点（用户拍板）](设计要点.md) — 13 条已拍板约束与第二个场景描述
+- [设计（定稿）](spec/2026-11-28-agent-portal-设计.md) — 角色、进程、基础规范、守则与限定、管理员侧、外部依赖
+- [核心 eng-spec](spec/2026-11-28-agent-portal-core-eng-spec.md) — 需求编号、数据模型、接口契约、回合调度算法、配置、安全不变量
+- [测试方案](spec/2026-11-28-agent-portal-core-test-spec.md) — 分层、假运行器契约、验收项对应
+- [高保真原型（定稿）](prototype/agent-portal-原型.html) — 管理台、求助收件箱、链接说明页；含批注 u6–u33
+- [取舍记录](decisions/2026-11-28-agent-portal-取舍记录.md) — 全自动决定的取舍与否决方案
+- [TODO](TODO.md) — 还没做的事
