@@ -47,8 +47,9 @@ export function startApp(env = {}) {
   const navSet = h('button', { class: 'ap-navbtn', 'data-go': 'settings', type: 'button', onclick: () => app.go('#/settings') }, '设置')
   const nav = h('nav', { class: 'ap-nav' }, navList, navInbox, navSet)
   const extra = h('div', { class: 'row', id: 'header-extra' })
-  const bar = h('div', { class: 'app-bar' }, h('span', { class: 'app-title' }, icon('inbox'), ' agent-portal 管理台'), nav, extra,
-    btn('退出', { cls: 'ap-sm', act: 'logout', onclick: async () => { try { await app.api.logout() } catch { /* 退出失败也回登录页 */ } app.me = null; stopStream(); route() } }))
+  const logout = btn('退出', { cls: 'ap-sm', act: 'logout', onclick: async () => { try { await app.api.logout() } catch { /* 退出失败也回登录页 */ } app.me = null; stopStream(); route() } })
+  logout.hidden = true // 登录后才显示
+  const bar = h('div', { class: 'app-bar' }, h('span', { class: 'app-title' }, icon('inbox'), ' agent-portal 管理台'), nav, extra, logout)
   const view = h('div', { class: 'screen', id: 'view' })
   const shell = h('div', { class: 'device' }, bar, view)
   replace(root, selfBar, topBanner, shell)
@@ -119,12 +120,12 @@ export function startApp(env = {}) {
     app.current = null
     drawSelfTest()
     if (!app.me) {
-      nav.hidden = true; replace(extra) // 登录页不显示导航
+      nav.hidden = true; logout.hidden = true; replace(extra) // 登录页不显示导航与退出
       const v = renderLogin(app)
       replace(view, v.el)
       return
     }
-    nav.hidden = false
+    nav.hidden = false; logout.hidden = false
     const hash = getHash() || '#/links'
     const m = /^#\/(links|inbox|settings)(?:\/(.+))?$/.exec(hash)
     const name = m ? m[1] : 'links'

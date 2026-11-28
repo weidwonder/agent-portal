@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 修复：管理台未登录时登录页标题栏也出现「退出」按钮，现在只在登录后显示；一览页没有求助时顶部出现一条空的黄色横幅（类选择器上的 `display:flex` 盖掉了 `hidden` 属性），管理台与对话页样式都加上全局 `[hidden]` 规则。
 - 新增：S12 装配与部署——`src/core/` 把存储、引擎、运行器接成客户端、代理、管理三个门面；`src/main.ts` 起三个监听（SIGHUP 重载）；`src/cli.ts` 的 `init-admin`、`check-config`、`check-firewall`、`render-plist`；launchd 模板与 `deploy/README.md`（含管理员一次性防火墙安装步骤）；PRD 链接全流程端到端用例与各验收项的集成测试。
 - 新增：S5 dwc 运行器（命令映射、能力探测、输出核验、超长消息落盘）、选座（按额度与周重置）、直接 claude 运行器桩与运行器注册，命令行替身夹具 `tests/fixtures/dwc`。
 - 新增：S6 客户端接口（监听 A）路由与链接入口文档（人/AI 判据、固定文字、IP 锁与限流接线）。

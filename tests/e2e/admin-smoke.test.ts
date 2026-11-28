@@ -543,3 +543,48 @@ describe('管理台冒烟', () => {
     assert.ok(t.q('#login-pw'))
   })
 })
+
+describe('管理台界面缺陷回归（问题 1、2：未登录退出键与空横幅）', () => {
+  it('未登录：标题栏没有退出按钮与导航；登录后才出现', async () => {
+    const t = await boot({ authed: false })
+    assert.equal(t.q('[data-act=logout]').visible, false, '登录页不应有退出按钮')
+    assert.equal(t.q('.ap-nav').visible, false)
+    assert.equal(t.q('#header-extra').children.length, 0)
+    t.q('#login-pw').value = 'pw'
+    t.q('form').dispatch('submit')
+    await flush()
+    assert.equal(t.q('[data-act=logout]').visible, true)
+    assert.equal(t.q('.ap-nav').visible, true)
+    t.q('[data-act=logout]').click()
+    await flush()
+    assert.equal(t.q('[data-act=logout]').visible, false, '退出后回到登录页，退出按钮随之消失')
+  })
+
+  it('样式：[hidden] 全局压过任何类选择器上的 display（空黄条根因：.ap-alert{display:flex} 盖掉了 hidden）', () => {
+    const css = readFileSync(join(WEB, 'style.css'), 'utf8')
+    assert.match(css, /(^|\n)\s*\[hidden\]\s*\{[^}]*display:\s*none\s*!important/, '缺少全局 [hidden] 规则')
+    // 产生根因的前提仍在：.ap-alert 自带 display:flex，没有全局规则时 hidden 属性无效
+    assert.match(css, /\.ap-alert\{display:flex/)
+  })
+
+  it('对话页样式同样有全局 [hidden] 规则（#pending 设了 display:flex，空的待发送条会露出来）', () => {
+    const css = readFileSync(join(import.meta.dirname, '../../web/chat/style.css'), 'utf8')
+    assert.match(css, /(^|\n)\s*\[hidden\]\s*\{[^}]*display:\s*none\s*!important/)
+  })
+
+  it('一览：没有求助时横幅是 hidden 且无内容；有求助才有内容（去回答按钮在横幅里）', async () => {
+    const t = await boot()
+    const b = t.q('#help-banner')
+    assert.equal(b.hidden, true)
+    assert.equal(b.children.length, 0, '空横幅不应带任何子节点')
+    t.w.pending = [ask('ask_1')]
+    t.w.es!.emit({ type: 'help_new', link_id: 'lk_00000001', ask_id: 'ask_1' })
+    await flush()
+    assert.equal(b.hidden, false)
+    assert.match(b.textContent, /1 条求助等你回答/)
+    t.w.pending = []
+    t.w.es!.emit({ type: 'help_answered', link_id: 'lk_00000001', ask_id: 'ask_1' })
+    await flush()
+    assert.equal(b.hidden, true)
+  })
+})

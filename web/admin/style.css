@@ -431,6 +431,8 @@
 .ap-lnk{border:0;background:transparent;padding:0;font-family:inherit;font-size:12px;color:var(--muted-foreground);text-decoration:underline;cursor:pointer}.ap-lnk:hover{color:var(--foreground)}
 .ap-thumb[data-act]{cursor:pointer}.ap-thumb[data-act]:hover{background:var(--muted)}
 /* ---- 管理台自有补充（原型是分屏展示，这里是整页应用） ---- */
+/* 类选择器上的 display（.ap-alert{display:flex} 等）会盖掉 hidden 属性；全局压回去，新增元素不必各写一条 [hidden] 规则。 */
+[hidden]{display:none !important}
 body{min-height:100vh}
 .device{display:flex;flex-direction:column;min-height:100vh;max-width:1320px;margin:0 auto}
 .ap-modal{position:fixed}
