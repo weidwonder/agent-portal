@@ -66,6 +66,17 @@ test('AC-054 端口池未装：建链接 409 带安装步骤；补齐锚点后�
   } finally { await e.close() }
 })
 
+test('自测链接不需要局域网端口：端口池未装时仍可建（只限 allow_unconfined 开启时的自测链接）', async () => {
+  const e = await makeEnv({ noAnchor: true, config: { allow_unconfined: true } })
+  try {
+    assert.equal(e.portal.core.portPool().ready, false)
+    assert.equal((await e.api('POST', '/links', prdRequest())).status, 409, '普通链接仍被端口池拦下')
+    const r = await e.api('POST', '/links', prdRequest({ self_test: true }))
+    assert.equal(r.status, 201, r.text)
+    assert.equal(r.json.link.self_test, true)
+  } finally { await e.close() }
+})
+
 test('AC-003 工作区准备失败：prepare_failed、无残留、端口已释放；对方得到 T01；重试后恢复', async () => {
   const e = await makeEnv()
   try {

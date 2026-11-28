@@ -102,7 +102,8 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     async createLink(req) {
       const cfg = core.cfg()
       const pool = core.portPool()
-      if (!pool.ready) throw new HttpError(409, A.firewallSteps(cfg, pool.missing))
+      // 自测链接不分配局域网放行（派发时 allow_inbound 为空），端口池未装不影响它。
+      if (!pool.ready && !req.self_test) throw new HttpError(409, A.firewallSteps(cfg, pool.missing))
       const errors: string[] = []
       const m = core.scenarios().get(req.scenario)
       if (!m) errors.push('unknown scenario: ' + String(req.scenario))
