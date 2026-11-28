@@ -1,4 +1,4 @@
-import { copyFile, mkdir, rm, stat } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { renderEntry, type EntryTexts } from '../http/client/entry.js'
 import { clientVars, renderTemplate } from './vars.js'
@@ -8,12 +8,14 @@ import type { MessageRecord } from '../types/message.js'
 import { HttpError, TooLargeError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import { sanitizeFileName } from '../util/safepath.js'
+import { copyInto, createNewFileInside } from '../util/safewrite.js'
 import type { Core } from './context.js'
 
 // 对方侧文字只来自存档里的消息与 guard/texts 的固定文字；本文件不写中文字面量（text-scan 会扫描）。
 const MiB = 1024 * 1024
 const HOST_MAX = 100
 const UA_MAX = 200
+const MAX_PARALLEL_UPLOADS = 3
 
 /** 客户端门面（监听 A 的业务实现）：令牌解析、报到、发话、等待、文件往来、入口文档。 */
 export function createClientFacade(core: Core): ClientFacade {
@@ -55,6 +57,41 @@ export function createClientFacade(core: Core): ClientFacade {
       titleLine: m?.title ?? '',
       scenarioHints: m ? renderTemplate(await core.scenarioText(m.name, 'client.md'), clientVars(core, link, m)).trim() : '',
     }
+  }
+
+  const uploading = new Map<string, number>()
+
+  async function doUpload(cur: LinkRecord, name: string, body: NodeJS.ReadableStream): Promise<{ id: string; name: string; bytes: number; dup_of?: string }> {
+    if ((await core.usage.checkUpload(cur, 0)) !== 'ok') { body.resume(); throw new TooLargeError(0) }
+    const max = cur.limits.file_mb * MiB
+    const fileId = core.ids.fileId()
+    const clean = sanitizeFileName(name)
+    let written: { path: string; bytes: number; sha256: string }
+    try { written = await stores.files.writeBodyStream(cur.id, fileId, clean, body, max) } catch (e) {
+      if (e instanceof TooLargeError) await core.usage.checkUpload(cur, max + 1)
+      throw e
+    }
+    if ((await core.usage.checkUpload(cur, written.bytes)) !== 'ok') {
+      await rm(written.path, { force: true })
+      throw new TooLargeError(max)
+    }
+    return withLink(cur.id, async () => {
+      const incoming = (await stores.files.list(cur.id)).filter((f) => f.direction === 'client_to_agent')
+      const dup = incoming.find((f) => !f.deleted_at && f.sha256 === written.sha256)
+      let workspacePath = dup?.workspace_path
+      const inbox = cur.workspace?.inbox
+      if (!dup && inbox) {
+        // 收件目录在代理可写区：只往真实目录里新建文件，不覆盖、不跟随链接。
+        const root = cur.workspace?.root ?? join(inbox, '..')
+        workspacePath = await createNewFileInside(inbox, root, (n) => String(incoming.length + n).padStart(4, '0') + '-' + clean, (fh) => copyInto(written.path, fh))
+      }
+      await stores.files.add(cur.id, {
+        id: fileId, name: clean, bytes: written.bytes, sha256: written.sha256, direction: 'client_to_agent',
+        ...(dup ? { dup_of: dup.id } : {}), ...(workspacePath ? { workspace_path: workspacePath } : {}),
+      })
+      core.emit({ type: 'link_updated', link_id: cur.id })
+      return { id: fileId, name: clean, bytes: written.bytes, ...(dup ? { dup_of: dup.id } : {}) }
+    })
   }
 
   return {
@@ -148,36 +185,10 @@ export function createClientFacade(core: Core): ClientFacade {
     async upload(link, name, body) {
       const cur = await stores.links.get(link.id)
       if (!cur || cur.status !== 'active') { body.resume(); throw new HttpError(410, 'link not active') }
-      if ((await core.usage.checkUpload(cur, 0)) !== 'ok') { body.resume(); throw new TooLargeError(0) }
-      const max = cur.limits.file_mb * MiB
-      const fileId = core.ids.fileId()
-      const clean = sanitizeFileName(name)
-      let written: { path: string; bytes: number; sha256: string }
-      try { written = await stores.files.writeBodyStream(cur.id, fileId, clean, body, max) } catch (e) {
-        if (e instanceof TooLargeError) await core.usage.checkUpload(cur, max + 1)
-        throw e
-      }
-      if ((await core.usage.checkUpload(cur, written.bytes)) !== 'ok') {
-        await rm(written.path, { force: true })
-        throw new TooLargeError(max)
-      }
-      return withLink(cur.id, async () => {
-        const incoming = (await stores.files.list(cur.id)).filter((f) => f.direction === 'client_to_agent')
-        const dup = incoming.find((f) => !f.deleted_at && f.sha256 === written.sha256)
-        let workspacePath = dup?.workspace_path
-        const inbox = cur.workspace?.inbox
-        if (!dup && inbox) {
-          workspacePath = join(inbox, String(incoming.length + 1).padStart(4, '0') + '-' + clean)
-          await mkdir(inbox, { recursive: true })
-          await copyFile(written.path, workspacePath)
-        }
-        await stores.files.add(cur.id, {
-          id: fileId, name: clean, bytes: written.bytes, sha256: written.sha256, direction: 'client_to_agent',
-          ...(dup ? { dup_of: dup.id } : {}), ...(workspacePath ? { workspace_path: workspacePath } : {}),
-        })
-        core.emit({ type: 'link_updated', link_id: cur.id })
-        return { id: fileId, name: clean, bytes: written.bytes, ...(dup ? { dup_of: dup.id } : {}) }
-      })
+      // 同一链接同时进行的上传有上限：额度检查先于写盘，并发请求会各自通过检查再一起写满。
+      if ((uploading.get(cur.id) ?? 0) >= MAX_PARALLEL_UPLOADS) { body.resume(); throw new HttpError(429, 'too many uploads') }
+      uploading.set(cur.id, (uploading.get(cur.id) ?? 0) + 1)
+      try { return await doUpload(cur, name, body) } finally { uploading.set(cur.id, (uploading.get(cur.id) ?? 1) - 1) }
     },
 
     async file(link, fileId) {

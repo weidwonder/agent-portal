@@ -6,7 +6,7 @@ import type { LinkRecord } from '../types/link.js'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { atomicWriteJson } from '../util/atomic.js'
 import { makeSkeleton } from './emptydir.js'
-import { cloneRepo } from './gitclone.js'
+import { cloneRepo, makeOrphanBaseline } from './gitclone.js'
 import { mergeBack, mergePreview } from './mergeback.js'
 import type { PortAllocator } from './ports.js'
 import { purge } from './sensitive.js'
@@ -87,6 +87,8 @@ export function createWorkspaceManager(deps: WorkspaceDeps): WorkspaceManager {
           info.project = project
           info.base_branch = branch
           info.removed_paths = await step('purge_failed', () => purge(repo, [...cfg.sensitive_patterns, ...link.exclude_paths]))
+          // 代理工作区的基线是清除后的孤儿提交；base_commit 记源仓库里的基线，合回时作父提交。
+          await step('clone_failed', () => makeOrphanBaseline(repo))
         }
         info.preview_port = await step('port_exhausted', () => deps.ports.allocate(link.id))
         await step('write_failed', () => atomicWriteJson(join(portal, 'agent.json'), {

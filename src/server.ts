@@ -5,7 +5,7 @@ import { buildAgentRoutes } from './http/agent/routes.js'
 import { buildAdminRoutes } from './http/admin/routes.js'
 import { chatPageProvider } from './http/client/chat.js'
 import { buildClientRoutes } from './http/client/routes.js'
-import { serve, type RouteTable } from './http/router.js'
+import { serve, type Route, type RouteTable } from './http/router.js'
 import type { Portal } from './core/portal.js'
 import type { PortalConfig } from './types/config.js'
 
@@ -13,6 +13,17 @@ export interface RunningServers {
   ports: { client: number; admin: number; agent: number }
   close(): Promise<void>
 }
+
+/** 管理口响应统一带的防护头：不允许被嵌入框架、不嗅探类型、页面只连本站。 */
+const ADMIN_HEADERS = {
+  'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+}
+const withAdminHeaders = (r: Route): Route => ({
+  ...r,
+  handler: async (req) => { const res = await r.handler(req); return { ...res, headers: { ...ADMIN_HEADERS, ...res.headers } } },
+})
 
 const listen = (server: Server, host: string, port: number): Promise<number> => new Promise((resolve, reject) => {
   server.once('error', reject)
@@ -26,7 +37,7 @@ const listen = (server: Server, host: string, port: number): Promise<number> => 
 export async function startServers(portal: Portal, at: PortalConfig['listen']): Promise<RunningServers> {
   const clientTable = buildClientRoutes(portal.client, { chatPage: chatPageProvider(portal.webRoot) })
   const adminTable: RouteTable = [
-    ...buildAdminRoutes(portal.admin, portal.login, portal.adminDeps()),
+    ...buildAdminRoutes(portal.admin, portal.login, portal.adminDeps()).map(withAdminHeaders),
     { method: 'GET', pattern: '/', handler: async () => ({ status: 302, headers: { location: '/admin/' } }) },
   ]
   const agentTable = adaptAgentRoutes(buildAgentRoutes(portal.agent, { askCliWaitSeconds: portal.core.cfg().limits.ask_cli_wait_seconds }))

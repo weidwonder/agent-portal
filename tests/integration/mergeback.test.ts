@@ -168,15 +168,15 @@ test('mergeBack：克隆里的恶意配置、钩子、属性过滤器不会被�
     const res = await mgr.mergeBack(link, p.digest)
     assert.equal(await exists(marker), false)
     assert.equal((await git(src, 'show', res.branch + ':new.md')), 'hi')
-    assert.equal(await exists(join(repo, '.git/hooks/pre-commit')), false)
   } finally { await tmp.cleanup() }
 })
 
-test('mergeBack：.git 被换成文件或符号链接时拒绝', async () => {
+test('mergePreview：代理把 .git 换成文件，清单照常取自工作区文件（门户不读代理的 .git）', async () => {
   const { tmp, mgr, link, repo } = await setup()
   try {
     await rm(join(repo, '.git'), { recursive: true })
     await writeFile(join(repo, '.git'), 'gitdir: ' + join(tmp.dir, 'elsewhere'))
-    await assert.rejects(mgr.mergePreview(link), /not a git directory/)
+    await writeFile(join(repo, 'new.md'), 'hi')
+    assert.deepEqual((await mgr.mergePreview(link)).files.map((f) => f.path), ['new.md'])
   } finally { await tmp.cleanup() }
 })

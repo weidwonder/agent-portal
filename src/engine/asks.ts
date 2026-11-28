@@ -1,4 +1,5 @@
 import { withLink } from '../util/mutex.js'
+import { neutralizeEnvelope } from '../tasks/compose.js'
 import { renderT04 } from '../guard/texts.js'
 import { EngineError, ValidationError } from '../util/errors.js'
 import type { Clock } from '../util/clock.js'
@@ -18,7 +19,7 @@ export interface EngineDeps {
   tick(id: LinkId): Promise<void>
   adminName(): Promise<string>
   /** 对方可见文字出站前的脱敏（等待语里的槽值来自代理）；缺省原样放行。 */
-  scanText?(link: LinkRecord, text: string): Promise<string>
+  scanText(link: LinkRecord, text: string): Promise<string>
   limits: { ask_reminder_minutes: number; ask_escalate_minutes: number; takeover_idle_minutes: number }
 }
 
@@ -167,8 +168,10 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
         return i.status === 'folded' && i.batch_id === askId
       })
       if (changed) await stores.queue.save(linkId, q)
+      // 对方文字原样进代理前同样做信封防伪（改写伪造的信封行、抹去暗号）。
+      const tag = (await stores.links.get(linkId))?.envelope_tag ?? ''
       const out = []
-      for (const i of mine) out.push({ ts: i.ts, text: i.text, files: await fileRefs(linkId, i.file_ids) })
+      for (const i of mine) out.push({ ts: i.ts, text: neutralizeEnvelope(i.text, tag), files: await fileRefs(linkId, i.file_ids) })
       return out
     })
 
@@ -189,7 +192,7 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
         const cur = await stores.links.get(link.id)
         if (!cur || cur.status !== 'active') throw new EngineError(410, 'link not active')
         const raw = renderT04({ reason: norm.reason, admin_name: await deps.adminName(), verb: req.verb, matter: norm.matter })
-        const text = deps.scanText ? await deps.scanText(cur, raw) : raw
+        const text = await deps.scanText(cur, raw)
         const holdNeeded = !(await stores.asks.list(cur.id)).some((a) => a.status === 'pending' && a.origin === 'agent')
         const ts = nowIso()
         const rec: AskRecord = { ...req, reason: norm.reason, matter: norm.matter, id: ids.generic('ask'), ts, status: 'pending', hold_text: text, origin: 'agent' }

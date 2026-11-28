@@ -106,7 +106,7 @@ flowchart TD
 | FR-020 | 安全守则：每个代理会话经 dwc 的追加系统提示文件注入守则；守则文件只有当前一份，放在任何可写目录之外、属主为宿主、权限 0444，源文本变化时服务启动替换，下一轮自动生效；不进任务书与场景 instruction，场景不能覆盖。 |
 | FR-021 | 技能目录整体只读（可读可执行不可写）交给代理；场景 `tools/` 与核心代理命令目录同样只读交付。 |
 | FR-022 | dwc 运行器限定：起会话必带 `--cwd` `--confine-rw` `--confine-ro` `--append-system-prompt-file` `--global-instructions` 与每个入站网段一条 `--allow-inbound <预览端口>@<CIDR>`，并核验输出 confined 与 guarded 为真；缺能力即拒绝启动（fail-closed）；仅当配置显式打开 allow_unconfined 且链接为管理员自建的「本机自测」链接时允许无限定启动，自测链接只接受本机地址的请求，管理台红条提示。 |
-| FR-023 | PRD 场景工作区为独立本地克隆（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在克隆里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
+| FR-023 | PRD 场景工作区为独立本地克隆（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在门户自建的临时仓库里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
 | FR-024 | 到期、收回、延期：到期与收回立即生效（客户端路由 410、会话 stop、预览端口服务被收割），保留期（默认 7 天）内可延期恢复（过期）或撤销收回（收回），期满清理工作区并释放端口；延期规则见设计 §3.4；存档对话与往来文件不清理。 |
 | FR-025 | 出站脱敏闸：对方可见文本出站前扫描所有链接令牌、本链接代理密钥与信封暗号、管理员口令哈希串，命中则改发固定文字并告警（fail-closed）；服务器内部路径（数据目录、工作区根、用户家目录）命中则遮蔽后照发。 |
 | FR-026 | 三个监听：客户端 0.0.0.0（可配）、管理台 127.0.0.1、代理接口 127.0.0.1；管理台口令登录（写接口校验 Origin/Host，登录失败全局计数、递增延迟、累计过多锁定）；客户端口上没有管理与代理路由；使用不存在令牌的请求按来源 IP 限流，持有有效令牌的请求不受影响。 |
@@ -124,7 +124,7 @@ flowchart TD
 | FR-038 | 用量上限（每链接，默认值在 `link_limits`，建链接可覆盖）：每日回合数、工作区磁盘占用、单文件大小、往来文件总量；超限即暂停该链接（不起新回合）并自动向管理员发一条系统求助，答复「恢复并提高上限」后恢复。 |
 | FR-039 | 信封防伪：每链接一个对方不知道的随机暗号，管理员与系统信封都带它；对方消息与外部事件文字中模仿信封的行被改写；任务书说明只认带暗号的信封；暗号进出站扫描集。 |
 | FR-040 | 克隆排除：克隆后立即删除默认敏感模式（`.env*` `.secrets/` `*.pem` `*.key` `id_rsa*` `credentials*` `*.p12` 等，可配）与建链接时追加的排除目录，被删路径记入链接记录，合回时不参与提交。 |
-| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户重写克隆的 git 配置、固定参数提交（排除路径不进提交）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员。 |
+| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户在自己的目录里新建临时仓库、复制克隆里的普通文件后提交（排除路径不进提交，克隆的 .git 不被读取）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员。 |
 | FR-042 | 往来文件删除与保留：管理员可删除单个往来文件或整链接往来文件（本体清除，记录保留名称与删除时间）；对话存档与往来文件默认长期保留，不提供对话存档删除入口。 |
 | FR-043 | 多台电脑同时在线：不限制同一链接的并发客户端；各客户端各自维护游标；回复对所有客户端可见；他机发话以 `peer` 角色出现；代理收到的信封只标「对方」。 |
 | FR-044 | 端口池与防火墙自检：启动与建链接前核对 `preview_ports` 池内全部端口对 `inbound.cidrs` 全部网段已装进防火墙锚点；未装则禁止建链接并提示管理员一次性执行安装（§8.4）；运行中派发被 dwc 以「放行未装入」拒绝时置同样状态。 |
@@ -329,7 +329,7 @@ export interface AskRecord extends AskRequest {
   "allow_unconfined": false,
   "projects": { "DemoProject": { "path": "/Users/me/projects/DemoProject" } },
   "skills_dir": "/Users/me/projects/skills-repo/skills-repo/skills",
-  "sensitive_patterns": [".env*", ".secrets/", "*.pem", "*.key", "id_rsa*", "credentials*", "*.p12"],
+  "sensitive_patterns": [".env*", ".secrets/", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", "credentials*", "*.p12", "*.pfx", "*.jks", "*.keystore", ".npmrc", ".netrc", ".pypirc", ".git-credentials", ".aws/", ".ssh/", ".docker/config.json"],
   "doc_extensions": ["md", "html", "htm", "txt", "png", "jpg", "jpeg", "gif", "svg", "webp", "pdf"],
   "link_limits": { "daily_turns": 50, "disk_mb": 2048, "file_mb": 50, "exchange_mb": 500 },
   "limits": { "max_active_turns": null, "turn_minutes": 30, "inbox_files": 200, "max_total_days": 90,
@@ -788,9 +788,10 @@ prepare(link):
   mkdir root, root/inbox, root/preview
   git clone --local --no-hardlinks --single-branch -b <branch> <project.path> root/repo
   git -C root/repo remote remove origin
-  link.workspace.base_commit = git -C root/repo rev-parse HEAD
+  link.workspace.base_commit = git -C root/repo rev-parse HEAD      # 源仓库里的基线提交，合回时的父提交
   removed = sensitive.purge(root/repo, config.sensitive_patterns + link.exclude_paths)   # 删除匹配的文件与目录，返回被删的相对路径列表
   link.removed_paths = removed
+  makeOrphanBaseline(root/repo)                                     # 删掉整个 .git，对清除后的工作树 init 并提交一次：代理工作区没有源仓库历史
   write root/.portal/agent.json {api, link_id, key, preview_port}   # 0600
   port = ports.allocate(link_id)                                    # 端口池内最小空闲，写 ports.json
 on any failure: rm -rf root; ports.release(link_id); status=prepare_failed; prepare_error=原因码
@@ -799,32 +800,32 @@ on any failure: rm -rf root; ports.release(link_id); status=prepare_failed; prep
 - 克隆里 **不建工作分支、不设提交身份**：代理不使用 git；提交由合回时的门户代做。
 - 校验（建链接时先于落盘）：`project` 在配置白名单内；`branch` 在源仓库 `refs/heads` 内；源仓库路径是 git 仓库；端口池已装进防火墙（FR-044）。分支不存在属建链接校验错误，不进准备阶段。
 - `empty-dir` 类型只建 `root/`、`inbox/`、`preview/`、`.portal/`，无 `repo/`；`--cwd` 取 `root`。
-- **敏感文件清除**（`sensitive.purge`）：按 glob 匹配工作树内所有层级的文件与目录名（`.secrets/` 这类以 `/` 结尾的模式匹配目录），不跟随符号链接，直接删除；仅清工作树，git 历史对象里的旧内容仍在（已接受的残余，取舍记录 §C）。
+- **敏感文件清除**（`sensitive.purge`）：按 glob 匹配工作树内所有层级的文件与目录名（`.secrets/` 这类以 `/` 结尾的模式匹配目录），不跟随符号链接，直接删除；清除后以孤儿基线提交替换整个 `.git`，源仓库历史与清除前的敏感内容都不进代理工作区；`base_commit` 记的是源仓库里的基线提交，不是孤儿提交。
 - **合回源仓库**：
 
 ```text
-mergePreview(link):
+buildCandidate(link):                                             # 预览与合回共用
   require workspace.repo exists and status in (active, expired, revoked) and not cleaned
-  scrub(clone)                                                    # 见下
-  files = safe status --porcelain=v1 -z --untracked-files=all , 去掉 removed_paths 与匹配敏感模式的条目
-  each file: {path, status, is_doc: ext in doc_extensions}
-  digest = sha256(sorted(files.path + ':' + sha256(content or 'deleted')))
-  return {files, commits_hint, target_branch, digest, merge_hint}
+  tmp = data/merge-tmp/<link_id>-<随机>                           # 门户自己的目录；不在代理克隆里跑任何 git、不读写它的 .git
+  git init tmp; git fetch <source> <base_commit>; git checkout --detach <base_commit>
+  删掉 tmp 里「不隐藏」的已跟踪文件                                # 隐藏 = 匹配敏感模式 / removed_paths / 追加排除目录；它们保持基线内容
+  把克隆工作树里「不隐藏」的普通文件复制进 tmp                     # 不进任何层级的 .git；符号链接只复制目标文字、不跟随；
+                                                                   # 管道、套接字等特殊文件跳过并列入 skipped；读取用 O_NOFOLLOW 并核对 dev/ino
+  git add -A in tmp
+  changes = git diff --cached --raw --no-renames <base_commit>    # 清单与 digest 的唯一来源
+  digest = sha256(sorted(status:mode:blob_id:path))
+mergePreview(link):
+  c = buildCandidate(link); return {files(is_doc: ext in doc_extensions), commits_hint, target_branch, digest, merge_hint, skipped}; rm tmp
 mergeBack(link, digest):
-  p = mergePreview(link); if p.digest != digest: 409                # 清单变过要求重看
-  scrub(clone)
-  safe = [git, '-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null','-c','protocol.file.allow=always','-c','commit.gpgsign=false']
-  env  = {GIT_CONFIG_NOSYSTEM:1, GIT_CONFIG_GLOBAL:/dev/null, GIT_TERMINAL_PROMPT:0}
-  in clone: safe switch -c portal/<link_id>
-            safe add -A -- . ':(exclude)<每个 removed_path>' ...
-            safe -c user.name=portal -c user.email=portal@localhost commit -m 'portal: <label> <link_id>'   # 无改动则报「没有可合回的改动」
+  c = buildCandidate(link); if c.digest != digest: 409            # 清单变过要求重看
+  if no changes: 报「没有可合回的改动」
+  in tmp: commit -m 'portal: <label> <link_id>'                   # 唯一的提交，父提交是 base_commit
   target = 'portal/<link_id>'; while source has refs/heads/<target>: target = target + '-' + k
-  in SOURCE repo: safe fetch --no-tags root/repo portal/<link_id>:refs/heads/<target>        # 不加 --force
-  return target
-scrub(clone):  重写 clone/.git/config 为固定内容（仅 core.repositoryformatversion=0、filemode、bare=false），清空 .git/hooks、删除 .git/info/attributes
+  in SOURCE repo: git fetch --no-tags tmp HEAD:refs/heads/<target>   # 不加 +；fetch.fsckObjects=true
+  rm tmp; return target
 ```
 
-  该操作不改源仓库任何已有分支、HEAD 与工作树；git 在克隆上的调用固定参数并先 `scrub`（克隆里的 `.git/config`、钩子、属性过滤器、fsmonitor 都是代理可写的不可信输入，固定内容的配置里没有可被 `.gitattributes` 引用的过滤器定义）；输出只取分支名、提交数与文件清单。
+  该操作不改源仓库任何已有分支、HEAD 与工作树；所有 git 调用带固定参数（关 fsmonitor 与钩子、不读全局属性与忽略文件、收对象做 fsck）且只在门户自建目录里运行。确认层展示的清单就是实际提交的内容，代理在克隆里自己提交、暂存、改 `.git` 都不影响结果。
 - **清理**：到期或收回后 `cleanup_at = ended_at + workspace_days`，到点 `rm -rf workspaces/<link_id>`、释放端口、状态 `cleaned`；清理前不检查是否合回（管理员在保留期内自行决定，管理台在到期前 24 小时与保留期末发 `expiring` 告警）。释放端口前确认会话已 stop（dwc 已收割预览端口服务）。
 
 ### 4.8 出站脱敏（`engine/outbound.ts`）
@@ -911,7 +912,7 @@ pause(link, reason):
 | 预览不可达 | 复测失败显示「预览当前不可达」并告警 `preview_unreachable`（同一链接每小时一次） | 存活 | 在对话里让代理重起预览；检查端口放行 |
 | 用量超限 | 链接暂停、系统求助、对方 T09 | 暂停状态与系统求助存活 | 答复系统求助或详情页「恢复」 |
 | 求助或接管无人理会 | 30 分钟二次提醒（求助另向对方发 T06） | 定时器重启后按存档时间重算 | 管理员答复、接管或交还 |
-| 合回时克隆里的 git 配置被篡改 | 先 `scrub` 重写配置再执行；改动清单变化则 409 要求重看 | — | 管理员重看清单 |
+| 合回时克隆里的 .git 被篡改 | 不读克隆的 .git，只复制普通文件到门户自建仓库；改动清单变化则 409 要求重看 | — | 管理员重看清单 |
 | 运行器输出无法解析 | 视为 `failed` 并告警，附原始输出前 2 KB 进事件 | 存活 | 固化新样本、修解析器 |
 | 配置重载非法 | 保留上一份可用配置，事件与管理台报错 | 存活 | 修配置后再次重载 |
 | 清理失败 | 重试并告警，状态仍 expired/revoked；预览端口服务未确认收割时不释放端口 | 存活 | 手动处理目录与进程 |

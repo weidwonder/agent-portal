@@ -28,7 +28,9 @@ function defaults(): Json {
     allow_unconfined: false,
     projects: {},
     skills_dir: '',
-    sensitive_patterns: ['.env*', '.secrets/', '*.pem', '*.key', 'id_rsa*', 'credentials*', '*.p12'],
+    sensitive_patterns: [
+      '.env*', '.secrets/', '*.pem', '*.key', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'id_dsa*', 'credentials*', '*.p12', '*.pfx', '*.jks', '*.keystore', '.npmrc', '.netrc', '.pypirc', '.git-credentials', '.aws/', '.ssh/', '.docker/config.json',
+    ],
     doc_extensions: ['md', 'html', 'htm', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'pdf'],
     link_limits: { daily_turns: 50, disk_mb: 2048, file_mb: 50, exchange_mb: 500 },
     limits: {

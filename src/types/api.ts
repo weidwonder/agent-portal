@@ -87,6 +87,8 @@ export interface AskView extends AskRecord { link_id: LinkId; link_label: string
 export interface MergePreview {
   files: { path: string; status: 'added' | 'modified' | 'deleted'; is_doc: boolean }[]
   commits_hint: number; target_branch: string; digest: string; merge_hint?: string
+  /** 没有进清单的条目（特殊文件、读取时已变化的文件）。 */
+  skipped?: string[]
 }
 
 export interface AdminFacade {
