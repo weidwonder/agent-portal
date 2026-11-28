@@ -11,5 +11,5 @@ export async function makeTmp(prefix: string): Promise<Tmp> {
   const base = join(repoRoot, '.tmp', 'tests')
   await mkdir(base, { recursive: true })
   const dir = await mkdtemp(join(base, prefix + '-'))
-  return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) }
+  return { dir, cleanup: () => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
 }
