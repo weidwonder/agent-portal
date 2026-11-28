@@ -444,6 +444,7 @@
 .ap-nhint.ap-bad{color:var(--destructive)}.ap-nhint:not(.ap-bad){color:var(--foreground)}
 .ap-topbanner{position:fixed;top:0;left:0;right:0;z-index:700;display:flex;align-items:center;gap:12px;justify-content:center;padding:10px 16px;background:var(--warning);color:var(--warning-foreground);font-size:14px;font-weight:600}
 .ap-topbanner[hidden]{display:none}.ap-topbanner button{border:1px solid var(--warning-foreground);background:transparent;color:var(--warning-foreground);border-radius:6px;padding:3px 10px;cursor:pointer;font-family:inherit}
+.ap-nextrow{display:flex;justify-content:flex-end}
   </style>
   <!-- CUSTOM-CSS:END -->
 
@@ -932,14 +933,14 @@
  <div class="ap-q"><div class="ap-lab">代理写的背景</div>产品经理乙在写「合同审批」的需求。项目文档和代码里都没有写审批最多分几级，也没有说审批结果通知谁，我不想自己猜。</div>
  <div class="ap-cols"><div><div class="ap-lab">它已经尝试过</div><ul class="ap-ul"><li>读了项目里的 12 份需求文档</li><li>在代码里查找审批级数相关内容</li><li>查看了本分支此前的 PRD 修改记录</li></ul></div>
  <div><div class="ap-lab">对方现在看到的</div><div class="ap-wait" data-anno-user="u9"><svg class="icon"><use href="#i-clock"></use></svg> 稍等，因为项目里没有写合同审批最多分几级，我在请管理员确认审批级数的规则。</div></div></div>
- <div class="ap-qtabs" role="tablist" data-anno-user="u14"><button class="ap-qtab is-on" role="tab" aria-selected="true" data-qtab="0"><span class="ap-tick"><svg class="icon"><use href="#i-check"></use></svg></span>审批级数</button><button class="ap-qtab" role="tab" aria-selected="false" data-qtab="1"><span class="ap-tick"><svg class="icon"><use href="#i-check"></use></svg></span>通知对象</button></div><div class="ap-qpanes"><div class="ap-qb is-on" data-qtype="single" data-hd="审批级数"><div class="ap-qh"><b>合同审批最多可以分几级？</b><span class="ap-muted ap-xs">单选</span></div><div class="ap-opts" data-anno-user="u8"><button class="ap-opt" data-type="single"><span class="ap-ind ap-ci" data-anno-user="u16"></span><span><b>最多三级</b><span class="ap-muted ap-xs ap-d">金额再大也不超过三级，超出的并入第三级</span></span></button><button class="ap-opt" data-type="single"><span class="ap-ind ap-ci"></span><span><b>不设上限</b><span class="ap-muted ap-xs ap-d">由流程配置决定，需求里只写规则</span></span></button><div class="ap-opt-wrap"><button class="ap-opt ap-other" data-type="single"><span class="ap-ind ap-ci"></span><span><b>其他（自己写）</b><span class="ap-muted ap-xs ap-d">选项里没有合适的，直接写答案</span></span></button><input class="ap-in ap-otherin" placeholder="写下你的答案" hidden></div></div><input class="ap-in ap-note-in" placeholder="补充说明（可选，可以和选项同时填）"></div><div class="ap-qb" data-qtype="multi" data-hd="通知对象"><div class="ap-qh"><b>审批结果要通知哪些人？</b><span class="ap-muted ap-xs">可多选</span></div><div class="ap-opts"><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>申请人</b><span class="ap-muted ap-xs ap-d">审批通过或驳回都通知</span></span></button><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>部门负责人</b><span class="ap-muted ap-xs ap-d">只通知所在部门的负责人</span></span></button><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>法务</b><span class="ap-muted ap-xs ap-d">涉及法务审核的合同才通知</span></span></button></div><input class="ap-in ap-note-in" placeholder="补充说明（可选，可以和选项同时填）" data-anno-user="u15"></div></div>
+ <div class="ap-qtabs" role="tablist" data-anno-user="u14"><button class="ap-qtab is-on" role="tab" aria-selected="true" data-qtab="0"><span class="ap-tick"><svg class="icon"><use href="#i-check"></use></svg></span>审批级数</button><button class="ap-qtab" role="tab" aria-selected="false" data-qtab="1"><span class="ap-tick"><svg class="icon"><use href="#i-check"></use></svg></span>通知对象</button></div><div class="ap-qpanes"><div class="ap-qb is-on" data-qtype="single" data-hd="审批级数"><div class="ap-qh"><b>合同审批最多可以分几级？</b><span class="ap-muted ap-xs">单选</span></div><div class="ap-opts" data-anno-user="u8"><button class="ap-opt" data-type="single"><span class="ap-ind ap-ci" data-anno-user="u16"></span><span><b>最多三级</b><span class="ap-muted ap-xs ap-d">金额再大也不超过三级，超出的并入第三级</span></span></button><button class="ap-opt" data-type="single"><span class="ap-ind ap-ci"></span><span><b>不设上限</b><span class="ap-muted ap-xs ap-d" data-anno-user="u27">由流程配置决定，需求里只写规则</span></span></button><div class="ap-opt-wrap"><button class="ap-opt ap-other" data-type="single"><span class="ap-ind ap-ci"></span><span><b>其他（自己写）</b><span class="ap-muted ap-xs ap-d">选项里没有合适的，直接写答案</span></span></button><input class="ap-in ap-otherin" placeholder="写下你的答案" hidden></div></div><input class="ap-in ap-note-in" placeholder="补充说明（可选，可以和选项同时填）"></div><div class="ap-qb" data-qtype="multi" data-hd="通知对象"><div class="ap-qh"><b>审批结果要通知哪些人？</b><span class="ap-muted ap-xs">可多选</span></div><div class="ap-opts"><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>申请人</b><span class="ap-muted ap-xs ap-d">审批通过或驳回都通知</span></span></button><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>部门负责人</b><span class="ap-muted ap-xs ap-d">只通知所在部门的负责人</span></span></button><button class="ap-opt" data-type="multi"><span class="ap-ind ap-sq"><svg class="icon"><use href="#i-check"></use></svg></span><span><b>法务</b><span class="ap-muted ap-xs ap-d">涉及法务审核的合同才通知</span></span></button></div><input class="ap-in ap-note-in" placeholder="补充说明（可选，可以和选项同时填）" data-anno-user="u15"><div class="ap-nextrow"><button class="ap-btn ap-sm" data-act="next-q">完成本题</button></div></div></div>
  <div class="ap-prow"><span class="ap-muted ap-xs ap-left-n">还差 2 题没答</span><button class="ap-btn ap-primary" data-act="answer"><svg class="icon"><use href="#i-arrow-right"></use></svg> 发送回答</button></div></div>
    <div class="ap-card ap-help" data-help="d">
  <div class="ap-hh"><span class="ap-avatar">丁</span><b>产品经理丁</b><span class="ap-mono ap-muted">DemoProject · feature/report-export</span><span class="ap-muted ap-right2">18 分钟前</span></div>
  <div class="ap-q"><div class="ap-lab">代理写的背景</div>产品经理丁在写「报表导出」。现有导出功能没有处理过超过 5 万行的情况，两种做法我都画进了原型，需要你定。</div>
  <div class="ap-cols"><div><div class="ap-lab">它已经尝试过</div><ul class="ap-ul"><li>查看现有导出功能的限制</li><li>在已有文档里搜索「行数」「拆分」</li><li>把两种做法都画进了原型</li></ul></div>
  <div><div class="ap-lab">对方现在看到的</div><div class="ap-wait"><svg class="icon"><use href="#i-clock"></use></svg> 稍等，因为现有导出功能没有处理过特别大的报表，我在请管理员处理「超过 5 万行怎么导出」这件事。</div></div></div>
- <div class="ap-qpanes"><div class="ap-qb is-on" data-qtype="text" data-hd="大报表"><div class="ap-qh"><b>报表超过 5 万行时，导出应该怎么处理？请写下你的想法。</b><span class="ap-muted ap-xs">自由回答</span></div><textarea class="ap-in ap-ta2 ap-free" placeholder="直接写下你的想法，代理会原话转述给对方并继续工作"></textarea></div></div>
+ <div class="ap-qpanes"><div class="ap-qb is-on" data-qtype="text" data-hd="大报表"><div class="ap-qh"><b>报表超过 5 万行时，导出应该怎么处理？请写下你的想法。</b><span class="ap-muted ap-xs">自由回答</span></div><textarea class="ap-in ap-ta2 ap-free" placeholder="直接写下你的想法，代理会原话转述给对方并继续工作"></textarea><div class="ap-nextrow"><button class="ap-btn ap-sm" data-act="next-q">完成本题</button></div></div></div>
  <div class="ap-prow"><span class="ap-muted ap-xs ap-left-n">答完即可发送</span><button class="ap-btn ap-primary" data-act="answer"><svg class="icon"><use href="#i-arrow-right"></use></svg> 发送回答</button></div></div>
   </div>
   <div class="ap-pempty" id="ap-pempty" hidden data-anno-user="u11"><svg class="icon"><use href="#i-check-circle"></use></svg><div><b>没有待处理的求助</b><div class="ap-muted ap-xs">代理遇到处理不了的事时，会出现在这里。</div></div></div>
@@ -1100,6 +1101,8 @@ function paneAnswer(b){var t=b.getAttribute('data-qtype');if(t==='text')return q
  var note=q('.ap-note-in',b);var nv=note?note.value.trim():'';var s=vals.join('、');if(nv)s+=(s?'（补充：'+nv+'）':'补充：'+nv);return s}
 function refresh(card){var bs=qa('.ap-qb',card);var left=0;bs.forEach(function(b,i){var d=paneDone(b);if(!d)left++;var tb=qa('.ap-qtab',card)[i];if(tb)tb.classList.toggle('is-done',d)});
  var n=q('.ap-left-n',card);n.textContent=left?'还差 '+left+' 题没答':'都答完了，可以发送';var btn=q('[data-act="answer"]',card);btn.disabled=left>0;btn.style.opacity=left?'.5':''}
+function switchTab(card,idx){qa('.ap-qtab',card).forEach(function(x,n){x.classList.toggle('is-on',n===idx);x.setAttribute('aria-selected',n===idx)});qa('.ap-qb',card).forEach(function(x,n){x.classList.toggle('is-on',n===idx)})}
+function advance(card){if(!card||!card.isConnected)return;var bs=qa('.ap-qb',card);var cur=bs.findIndex(function(b){return b.classList.contains('is-on')});var nxt=-1;for(var s=1;s<=bs.length;s++){var i=(cur+s)%bs.length;if(i!==cur&&!paneDone(bs[i])){nxt=i;break}}if(nxt>=0){switchTab(card,nxt)}else{q('[data-act="answer"]',card).focus()}}
 document.addEventListener('input',function(e){var c=e.target.closest('.ap-help');if(c)refresh(c)});
 var chatHtml=null;
 function setFresh(on){var ch=q('#ap-chat');if(chatHtml===null)chatHtml=ch.innerHTML;ch.innerHTML=on?'<div class="ap-msg ap-m-sys"><div class="ap-mhead"><b>系统</b><span class="ap-muted">昨天 17:40</span></div><div class="ap-mbody">链接已创建，对方还没有打开</div></div>':chatHtml;
@@ -1127,7 +1130,7 @@ document.addEventListener('click',function(e){
  var t=e.target;var sw=t.closest('[data-sw]');if(sw&&sw.classList.contains('ap-swbtn')){go(sw.getAttribute('data-sw'));return}
  if(sw&&sw.classList.contains('ap-switch')){var on=sw.classList.toggle('is-on');sw.setAttribute('aria-checked',on);return}
  var sr=t.closest('.ap-srow');if(sr){pickScen(sr.getAttribute('data-scen'));return}
- var op=t.closest('.ap-opt');if(op){var grp=op.closest('.ap-opts');if(op.getAttribute('data-type')==='single'){qa('.ap-opt',grp).forEach(function(o){o.classList.toggle('is-on',o===op);if(o.classList.contains('ap-other'))q('.ap-otherin',o.parentNode).hidden=o!==op})}else{op.classList.toggle('is-on')}refresh(op.closest('.ap-help'));return}
+ var op=t.closest('.ap-opt');if(op){var grp=op.closest('.ap-opts');if(op.getAttribute('data-type')==='single'){qa('.ap-opt',grp).forEach(function(o){o.classList.toggle('is-on',o===op);if(o.classList.contains('ap-other'))q('.ap-otherin',o.parentNode).hidden=o!==op});if(!op.classList.contains('ap-other')){var cd=op.closest('.ap-help');setTimeout(function(){advance(cd)},300)}else{q('.ap-otherin',op.parentNode).focus()}}else{op.classList.toggle('is-on')}refresh(op.closest('.ap-help'));return}
  var qt=t.closest('.ap-qtab');if(qt){var card0=qt.closest('.ap-help');var idx=qa('.ap-qtab',card0).indexOf(qt);qa('.ap-qtab',card0).forEach(function(x,n){x.classList.toggle('is-on',n===idx);x.setAttribute('aria-selected',n===idx)});qa('.ap-qb',card0).forEach(function(x,n){x.classList.toggle('is-on',n===idx)});return}
  var g=t.closest('[data-go]');if(g&&!t.closest('[data-act]')){if(g.getAttribute('data-go')==='s3')setFresh(!!g.getAttribute('data-fresh'));go(g.getAttribute('data-go'));return}
  var f=t.closest('[data-filter]');if(f){qa('.ap-chip[data-filter]').forEach(function(c){c.classList.toggle('is-on',c===f)});var v=f.getAttribute('data-filter');qa('#ap-rows tr').forEach(function(r){var s=r.getAttribute('data-st');r.hidden=!(v==='all'||s===v||(v==='end'&&(s==='exp'||s==='rev')))});return}
@@ -1145,6 +1148,7 @@ document.addEventListener('click',function(e){
  else if(k==='revoke'){if(a.getAttribute('data-sure')){q('#ap-detail-badge').innerHTML='<span class="ap-badge ap-b-rev">已收回</span>';q('#ap-left').textContent='已收回';q('#ap-agent-st').innerHTML='<span class="ap-badge ap-b-rev">已停止</span>';a.removeAttribute('data-sure');a.lastChild.textContent=' 收回链接';toast('链接已收回，对方再打开会看到「链接已失效」')}else{a.setAttribute('data-sure','1');a.lastChild.textContent=' 再点一次确认收回'}}
  else if(k==='open-log')q('#ap-log').hidden=false;
  else if(k==='close-log')q('#ap-log').hidden=true;
+ else if(k==='next-q'){var cd2=a.closest('.ap-help');var pn=a.closest('.ap-qb');if(!paneDone(pn)){toast('这题还没答，先选一项或写几句');return}advance(cd2)}
  else if(k==='play-beep')beep();
  else if(k==='test-notify')testNotify();
  else if(k==='open-tab')window.open(location.href.split('#')[0]+'#s4','_blank');
@@ -1166,7 +1170,7 @@ qa('.ap-help').forEach(refresh);var hs=location.hash.slice(1);go(order.indexOf(h
   <script type="application/json" id="anno-data">
 {
   "schema": "prd-annotations@1",
-  "updatedAt": "2026-11-28T01:52:38.061Z",
+  "updatedAt": "2026-11-28T01:56:46.939Z",
   "global": [],
   "items": [
     {
@@ -1614,6 +1618,23 @@ qa('.ap-help').forEach(refresh);var hs=location.hash.slice(1);go(order.indexOf(h
           "by": "ai",
           "text": "已加状态提示与页内兜底，系统通知是否弹出还取决于浏览器和 macOS 通知设置。",
           "at": "2026-11-28T01:52:20.361Z"
+        }
+      ]
+    },
+    {
+      "id": "u27",
+      "screen": "求助收件箱",
+      "tag": "span",
+      "label": "不设上限 由流程配置决定，需求里只写规则",
+      "path": "div.ap-card:nth-of-type(1) > div.ap-qpanes:nth-of-type(5) > div.ap-qb:nth-of-type(1) > div.ap-opts:nth-of-type(2) > button.ap-opt:nth-of-type(2) > span:nth-of-type(2)",
+      "text": "点击完成后，立刻切换到下个问题。",
+      "at": "2026-11-28T01:55:33.667Z",
+      "thread": [
+        {
+          "id": "ai1",
+          "by": "ai",
+          "text": "单选题点中后约 0.3 秒自动切到下一个未答的标签；多选题和自由填写题底部加了「下一题」，最后一题答完焦点落到「发送回答」。",
+          "at": "2026-11-28T01:56:46.939Z"
         }
       ]
     }
@@ -2587,6 +2608,7 @@ qa('.ap-help').forEach(refresh);var hs=location.hash.slice(1);go(order.indexOf(h
   })();
   </script>
   <!-- ANNO-FRAMEWORK:JS:END -->
+
 
 
 
