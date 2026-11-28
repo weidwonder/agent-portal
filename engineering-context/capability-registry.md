@@ -13,7 +13,12 @@
 
 | Capability | 权威实现 | 陷阱项（废弃或中间产物） |
 |---|---|---|
-| 【能力，如 背单词记录】 | 【现在该改/该调的那一个，如 POST /v2/word/record 或 src/word/record.ts】 | 【相似但不该用的旧实现，如 POST /v1/word/record；确实没有就写 无】 |
+| 选座规则 | src/runner/seats.ts#selectSeat | 在回合调度里自己按额度挑席位 |
+| 对方可见的固定文字 | src/guard/texts.ts#T | 在 http/client、core/client、guard 之外的文件里直接写中文固定句 |
+| 出站脱敏 | src/engine/outbound.ts#scanOutbound | 在各门面里各自做字符串替换 |
+| 信封防伪 | src/tasks/compose.ts#neutralizeEnvelope | 在外部事件或交还同步里自造改写 |
+| 端口池防火墙自检 | src/guard/firewall.ts#checkFirewall | 无 |
+| 告警与 events.log 追加 | src/engine/asks.ts#raiseAlert | 直接调用 stores.events.log 写告警行 |
 
 ## 能力表（完整形态）
 

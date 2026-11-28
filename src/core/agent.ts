@@ -23,7 +23,7 @@ export function probePreview(port: number): Promise<boolean> {
 }
 
 /** 对方可访问的预览地址：public_base 的协议与主机，端口换成预览端口。 */
-export function previewUrl(publicBase: string, port: number, path?: string): string {
+function previewUrl(publicBase: string, port: number, path?: string): string {
   const u = new URL(publicBase)
   return u.protocol + '//' + u.hostname + ':' + port + '/' + (path ?? '').replace(/^\/+/, '')
 }

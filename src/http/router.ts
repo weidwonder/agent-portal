@@ -35,7 +35,7 @@ export function text(status: number, body: string, contentType = 'text/plain; ch
 const splitPath = (p: string): string[] => p.split('/').filter((s) => s !== '')
 
 /** 匹配并解码各段；解码后含 / 、反斜杠或 NUL 的段、非法百分号编码一律不匹配。 */
-export function matchRoute(table: RouteTable, method: string, path: string): { route: Route; params: Record<string, string> } | null {
+function matchRoute(table: RouteTable, method: string, path: string): { route: Route; params: Record<string, string> } | null {
   const segs = splitPath(path)
   const decoded: string[] = []
   for (const s of segs) {
@@ -76,7 +76,7 @@ export async function readText(body: Readable, limit: number): Promise<string> {
   return buf.toString('utf8')
 }
 
-export function remoteIp(req: IncomingMessage): string {
+function remoteIp(req: IncomingMessage): string {
   const a = req.socket.remoteAddress ?? ''
   return a.startsWith('::ffff:') ? a.slice(7) : a
 }
