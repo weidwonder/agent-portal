@@ -1,11 +1,12 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { writeAdminPasswordHash } from './config/adminPassword.js'
 import { loadConfig, resolveConfigPath } from './config/load.js'
 import { checkFirewall } from './guard/firewall.js'
 import { A, loadCoreTexts, scanGlobalInstructions } from './guard/texts.js'
-import { makePasswordHash } from './http/admin/login.js'
+import { MIN_PASSWORD_LENGTH, makePasswordHash, passwordProblem } from './http/admin/login.js'
 import { loadScenarios } from './scenario/registry.js'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -21,12 +22,8 @@ async function readStdinLine(): Promise<string> {
 /** init-admin：从标准输入读口令（一行），把 scrypt 哈希写进配置文件的 admin.password_hash；口令明文不落盘。 */
 async function initAdmin(path: string): Promise<number> {
   const password = process.env.PORTAL_ADMIN_PASSWORD ?? (await readStdinLine())
-  if (password.length < 8) { err('口令至少 8 个字符（从标准输入读一行，或设环境变量 PORTAL_ADMIN_PASSWORD）'); return 2 }
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-  const admin = (raw.admin ?? {}) as Record<string, unknown>
-  admin.password_hash = makePasswordHash(password)
-  raw.admin = admin
-  writeFileSync(path, JSON.stringify(raw, null, 2) + '\n', { mode: 0o600 })
+  if (passwordProblem(password)) { err('口令至少 ' + MIN_PASSWORD_LENGTH + ' 个字符（从标准输入读一行，或设环境变量 PORTAL_ADMIN_PASSWORD）'); return 2 }
+  await writeAdminPasswordHash(path, makePasswordHash(password))
   out('已写入 ' + path + ' 的 admin.password_hash')
   return 0
 }
