@@ -21,7 +21,7 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run cli -- init-admin --conf
 预览端口靠 dwc 的 pf 锚点对局域网放行，放行集合在安装期定下，门户只校验、不索取权限：
 
 1. 在 dwc 的 `config.toml` 的 `[sub] allow_inbound` 里声明端口池内每个端口与每个网段，形态 `<端口>@<网段>`（例如 `7310@192.168.0.0/16`，范围与网段取 `config.json` 的 `preview_ports`、`inbound.cidrs`）。
-2. 由管理员本人在终端执行 `dwc install --system`。该命令自己按需提权，不要在前面加 `sudo`。
+2. 由管理员本人在终端执行 `dwc install --system`，不在前面加 `sudo`。
 3. 对工作区根做一次 `dwc grant <data_dir>/workspaces`。
 4. 回到仓库根自检：`npm run cli -- check-firewall --config config.json`，退出码 0 才表示放行条齐全。
 

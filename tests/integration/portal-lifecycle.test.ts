@@ -222,3 +222,17 @@ test('AC-023 文件往来：对方上传进 inbox 并在详情显示；全部下
     await sleep(10)
   } finally { await e.close() }
 })
+
+test('AC-029 / AC-050 守则文件缺失：拒绝起会话，链接停在 runner_failed 并告警', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    const { rm } = await import('node:fs/promises')
+    await rm(join(e.cfg.data_dir, 'guard', 'guard.md'))
+    await say(e, l, '你好')
+    await drive(e, async () => (await disk(e, l.id)).agent.runner_failed === true, { what: '拒绝起会话' })
+    assert.equal(e.fake.received.length, 0)
+    assert.match(await readFile(join(e.cfg.data_dir, 'events.log'), 'utf8'), /runner_failed.*guard_unavailable/)
+    assert.deepEqual(await replies(e, l), [T.T12])
+  } finally { await e.close() }
+})
