@@ -5,7 +5,7 @@ import { sseResponse } from './sse.js'
 import { buildFileRoutes, type Opener } from './files.js'
 import { buildMergeRoutes } from './merge.js'
 import { BadRequest, readJson } from './body.js'
-import { SESSION_TTL_MS, type LoginGuard } from './login.js'
+import { SESSION_TTL_MS, passwordProblem, type LoginGuard } from './login.js'
 import type { AdminFacade, CreateLinkRequest } from '../../types/api.js'
 import type { AskAnswer } from '../../types/ask.js'
 import type { LinkId } from '../../types/link.js'
@@ -35,6 +35,10 @@ export interface AdminDeps {
   unpause?: (id: LinkId) => Promise<void>
   /** GET /me 返回给管理台的能力开关：是否允许建自测链接、直接 claude 运行器是否可选；缺省都为 false。 */
   capabilities?: () => { allow_unconfined: boolean; claude_enabled: boolean; link_limits?: { daily_turns: number; disk_mb: number; file_mb: number; exchange_mb: number } }
+  /** 把新口令散列写进配置文件并让运行中的服务改用它；未提供时 POST /password 回 501。抛错表示没存上。 */
+  persistPasswordHash?: (hash: string) => Promise<void>
+  /** 往全局 events.log 追加一行；不得带口令或散列。出错只忽略，不影响请求结果。 */
+  logEvent?: (e: { type: string; text: string }) => Promise<void>
   /** 允许的 Host 主机名；默认只放行回环名，挡 DNS 重绑定。 */
   allowedHosts?: string[]
 }
@@ -115,6 +119,20 @@ export function buildAdminRoutes(f: AdminFacade, auth: LoginGuard, deps: AdminDe
     r('GET', '/me', async () => {
       const cap = deps.capabilities?.() ?? { allow_unconfined: false, claude_enabled: false }
       return json(200, { ok: true, admin_name: (await f.settings()).admin_name, ...cap })
+    }),
+    r('POST', '/password', async (req) => {
+      const persist = deps.persistPasswordHash
+      if (!persist) return json(501, { error: 'not_available' })
+      const body = await readJson(req)
+      const current = typeof body.current === 'string' ? body.current : ''
+      const next = body.next
+      const problem = passwordProblem(next)
+      if (problem) throw new ValidationError([problem])
+      if (next === current) throw new ValidationError(['新口令不能和当前口令相同'])
+      const out = await auth.changePassword({ keepCookie: cookieOf(req.headers.cookie) as string, current, next: next as string, persist }, deps.clock)
+      if (!out.ok) return json(out.status, { error: out.status === 429 ? 'locked' : 'bad_password' })
+      await deps.logEvent?.({ type: 'admin_password_changed', text: '管理口令已修改' }).catch(() => undefined)
+      return json(200, { ok: true })
     }),
     r('GET', '/scenarios', async () => json(200, await f.scenarios())),
     r('GET', '/scenarios/:name/options', async (req) => {

@@ -358,7 +358,7 @@ export interface AskRecord extends AskRequest {
 | inbound.cidrs | string[] | 否 | `["192.168.0.0/16","10.20.0.0/24"]` | 是（只影响新建链接；须与已装入的防火墙配置一致） |
 | inbound.anchor_file | path | 否 | `/etc/pf.anchors/com.dwclaude` | 是 |
 | admin.display_name | string | 否 | `管理员` | 是（也可在管理台设置里改，存 settings.json，优先） |
-| admin.password_hash | string | 是 | — | 否（登录守卫启动时读入，改口令后重启；重载时保留旧值并在 ignored 里列出） |
+| admin.password_hash | string | 是 | — | 否（登录守卫启动时读入；管理台「修改口令」写回配置并立即换用，直接改文件需重启，重载时保留旧值并在 ignored 里列出） |
 | runner.default | `dwc``claude` | 否 | `dwc` | 是 |
 | runner.dwc.command | string[] | 否 | `["dwc","sub"]` | 是 |
 | runner.dwc.seats | string[] | 是（dwc 运行器启用时） | — | 是 |

@@ -24,6 +24,7 @@ interface Call { method: string; path: string; body?: any }
 interface World {
   authed: boolean; me: Record<string, unknown>; rows: LinkRow[]; detail: LinkDetail; pending: AskView[]; history: AskView[]
   scenarios: ScenarioCard[]; calls: Call[]; es: FakeES | null; createError?: { status: number; body: unknown }; createGate?: Promise<void>; silentStream?: boolean; systemResult?: string; mergeConflictOnce: boolean
+  passwordGate?: Promise<void>; passwordError?: { status: number; body: unknown }
 }
 class FakeES {
   static last: FakeES | null = null
@@ -105,6 +106,10 @@ function backend(w: World) {
     if (path === '/links/lk_00000001') return json(200, w.detail)
     if (path === '/notify-test') { if (!w.silentStream) queueMicrotask(() => w.es?.emit({ type: 'notify_test' })); return json(200, {}) }
     if (path === '/notify-system-test') return json(200, { ok: true, system: w.systemResult ?? 'sent' })
+    if (path === '/password') {
+      if (w.passwordGate) await w.passwordGate
+      return w.passwordError ? json(w.passwordError.status, w.passwordError.body) : json(200, { ok: true })
+    }
     if (path === '/settings') return json(200, init.method === 'PUT' ? body : { admin_name: '管理员' })
     if (path === '/links/lk_00000001/merge-preview') return json(200, {
       files: [{ path: 'docs/prd.md', status: 'added', is_doc: true }, { path: 'package.json', status: 'modified', is_doc: false }],
@@ -924,5 +929,169 @@ describe('详情对话里的文件缩略图（原型 .ap-thumb）', () => {
     await t2.go('#/links/lk_00000001')
     assert.equal(t2.all('[data-file-ref=f_1] img').length, 0)
     assert.equal(t2.q('[data-file-ref=f_1]').hasAttribute('data-act'), false)
+  })
+})
+
+describe('管理台界面修复（登录页对齐原型、排除目录输入框高度）', () => {
+  const css = (): string => readFileSync(join(WEB, 'style.css'), 'utf8')
+  const proto = (): string => readFileSync(join(import.meta.dirname, '../../docs/prototype/agent-portal-原型.html'), 'utf8')
+  const defined = (sheet: string, cls: string): number => (sheet.match(new RegExp('\\.' + cls + '(?![\\w-])[^{}]*\\{', 'g')) ?? []).length
+  const classesUnder = (el: FElement): string[] => [...el.className.split(/\s+/), ...el.children.flatMap(classesUnder)].filter(Boolean)
+
+  it('登录页：居中卡片 + 标题 + 口令框 + 错误提示位 + 主按钮；用到的类样式表里都有定义，沿用类与原型一致', async () => {
+    const t = await boot({ authed: false })
+    const page = t.q('.ap-loginpage')
+    assert.ok(page.classList.contains('status') && page.classList.contains('is-default'), '登录页根节点要挂在 .screen 下显示的状态层上')
+    const form = t.q('form.ap-card.ap-login')
+    assert.equal(form.parentNode, page)
+    assert.equal(form.querySelector('.ap-login-title')!.textContent, '登录管理台')
+    const pw = t.q('#login-pw')
+    assert.equal(pw.getAttribute('type'), 'password')
+    assert.ok(pw.classList.contains('ap-in'))
+    assert.equal(t.q('label.ap-lab').getAttribute('for'), 'login-pw')
+    const msg = t.q('#login-msg')
+    assert.equal(msg.hidden, true, '没有错误时提示位是隐藏的')
+    assert.ok(msg.classList.contains('ap-formmsg'))
+    assert.equal(msg.getAttribute('style'), null, '提示位不再用行内样式去压 .ap-nhint 的浮层定位')
+    assert.ok(!msg.classList.contains('ap-nhint'))
+    const go = t.q('[data-act=login]')
+    for (const c of ['ap-btn', 'ap-primary', 'ap-block']) assert.ok(go.classList.contains(c), c)
+    assert.equal(go.getAttribute('type'), 'submit')
+    // 登录页不出现退出、导航与通知控件
+    assert.equal(t.q('[data-act=logout]').visible, false)
+    assert.equal(t.q('.ap-nav').visible, false)
+    // 每个类在样式表里都有规则；来自原型的类原型里也有
+    const used = new Set(classesUnder(page))
+    const own = new Set(['ap-loginpage', 'ap-login', 'ap-login-head', 'ap-login-title', 'ap-formmsg', 'is-bad'])
+    for (const c of used) {
+      if (c === 'status' || c === 'is-default') continue
+      assert.ok(defined(css(), c) >= 1, '样式表缺 .' + c)
+      if (!own.has(c)) assert.ok(defined(proto(), c) >= 1, '原型里没有 .' + c)
+    }
+    for (const c of own) assert.ok(defined(css(), c) >= 1, c)
+    // 自有类各只在「管理台自有补充」里定义一次主规则，不与原型类重名
+    for (const c of ['ap-loginpage', 'ap-login-head', 'ap-login-title', 'ap-formmsg']) assert.equal(defined(proto(), c), 0, c + ' 与原型类重名')
+    assert.equal((css().match(/(?<![\w-])\.ap-login\s*\{/g) ?? []).length, 1, '.ap-login 主规则只能有一条')
+  })
+
+  it('登录页样式：卡片限宽、在状态层里水平居中（auto 外边距会让 flex 子项收缩成内容宽）', () => {
+    const sheet = css()
+    assert.match(sheet, /\.ap-loginpage\s*\{[^}]*align-items:\s*center/)
+    assert.match(sheet, /\.ap-login\s*\{[^}]*width:\s*100%[^}]*max-width:\s*380px/)
+    assert.doesNotMatch(sheet, /\.ap-login\s*\{[^}]*margin:\s*80px auto/)
+  })
+
+  it('新建链接的「追加排除目录」：多行输入有最小高度，不再吃 .ap-ta2 的 flex:1（弹层主体是纵向 flex，flex:1 会把高度压成不确定值）', async () => {
+    const t = await boot()
+    t.q('[data-act=open-new]').click()
+    await flush()
+    const excl = t.q('#new-excl')
+    assert.ok(excl.classList.contains('ap-in'))
+    assert.ok(excl.classList.contains('ap-ta-form'))
+    assert.ok(!excl.classList.contains('ap-ta2'))
+    assert.equal(excl.getAttribute('rows'), '3')
+    const rule = /\.ap-ta-form\s*\{([^}]*)\}/.exec(css())
+    assert.ok(rule, '样式表缺 .ap-ta-form')
+    assert.match(rule[1], /flex:\s*none/)
+    assert.match(rule[1], /min-height:\s*\d+px/)
+    assert.doesNotMatch(rule[1], /(^|;)\s*height:\s*\d+px/, '不写死高度，随行数撑开')
+    // 同页单行输入框与它共用 .ap-in 的边框、内边距、字号
+    assert.ok(t.q('#new-who').classList.contains('ap-in'))
+  })
+})
+
+describe('设置页：修改管理口令', () => {
+  async function openSettings() {
+    const t = await boot()
+    await t.go('#/settings')
+    return t
+  }
+  const fill = (t: Awaited<ReturnType<typeof boot>>, cur: string, next: string, again: string): void => {
+    t.q('#set-pw-cur').value = cur; t.q('#set-pw-new').value = next; t.q('#set-pw-new2').value = again
+  }
+  const passwordCalls = (t: Awaited<ReturnType<typeof boot>>): { body?: any }[] => t.w.calls.filter((c) => c.path === '/password')
+
+  it('结构：「管理口令」一节有三个口令框（当前、新、再输一次）、修改口令按钮、本节内的提示位；原有姓名一节不变', async () => {
+    const t = await openSettings()
+    const card = t.q('#set-pw-form')
+    assert.ok(card.classList.contains('ap-card'))
+    assert.equal(card.querySelector('.ap-ct')!.textContent, '管理口令')
+    for (const [id, auto] of [['set-pw-cur', 'current-password'], ['set-pw-new', 'new-password'], ['set-pw-new2', 'new-password']]) {
+      const el = t.q('#' + id)
+      assert.equal(el.getAttribute('type'), 'password'); assert.equal(el.getAttribute('autocomplete'), auto)
+      assert.ok(el.classList.contains('ap-in'))
+    }
+    assert.deepEqual(card.querySelectorAll('label.ap-lab').map((l) => l.textContent), ['当前口令', '新口令', '再输一次新口令'])
+    assert.equal(t.q('[data-act=change-password]').textContent, '修改口令')
+    assert.equal(t.q('#set-pw-msg').hidden, true)
+    assert.ok(t.q('#set-name'), '管理员姓名一节仍在')
+    assert.equal(t.q('#set-pw-form').parentNode, t.q('#set-name').parentNode!.parentNode, '两节同级，在同一个状态层里')
+  })
+
+  it('客户端先挡：缺当前口令、新口令太短、与当前相同、两次不一致都不发请求，提示在本节内', async () => {
+    const t = await openSettings()
+    for (const [cur, next, again, re] of [
+      ['', 'abcdefgh', 'abcdefgh', /当前口令/], ['old-secret', 'short', 'short', /至少 8/], ['old-secret', 'old-secret', 'old-secret', /不能和当前口令相同/], ['old-secret', 'abcdefgh', 'abcdefgx', /不一致/],
+    ] as const) {
+      fill(t, cur, next, again)
+      t.q('#set-pw-form').dispatch('submit')
+      await flush()
+      assert.equal(t.q('#set-pw-msg').hidden, false)
+      assert.match(t.q('#set-pw-msg').textContent, re)
+      assert.ok(t.q('#set-pw-msg').classList.contains('is-bad'))
+    }
+    assert.equal(passwordCalls(t).length, 0)
+  })
+
+  it('提交：按钮禁用并显示「修改中…」，连点只发一次；成功后清空输入框并在本节提示，按钮复原；请求体是 {current, next}', async () => {
+    const t = await openSettings()
+    fill(t, 'old-secret', 'new-secret-1', 'new-secret-1')
+    let release!: () => void
+    t.w.passwordGate = new Promise<void>((r) => { release = r })
+    const b = t.q('[data-act=change-password]')
+    b.click(); t.q('#set-pw-form').dispatch('submit')
+    await flush()
+    assert.equal(b.disabled, true)
+    assert.equal(b.textContent, '修改中…')
+    t.q('#set-pw-form').dispatch('submit'); b.click()
+    release()
+    await flush()
+    assert.equal(passwordCalls(t).length, 1)
+    assert.deepEqual(passwordCalls(t)[0].body, { current: 'old-secret', next: 'new-secret-1' })
+    assert.equal(b.disabled, false); assert.equal(b.textContent, '修改口令')
+    for (const id of ['set-pw-cur', 'set-pw-new', 'set-pw-new2']) assert.equal(t.q('#' + id).value, '')
+    const m = t.q('#set-pw-msg')
+    assert.equal(m.hidden, false); assert.ok(m.classList.contains('is-ok')); assert.ok(!m.classList.contains('is-bad'))
+    assert.match(m.textContent, /口令已修改/)
+    assert.doesNotMatch(m.textContent, /new-secret-1|old-secret/)
+    assert.equal(t.q('[data-act=logout]').visible, true, '当前会话保留，页面不回登录页')
+  })
+
+  it('当前口令不对（401 bad_password）：提示在本节内，页面留在设置页；锁定（429）与其他错误各有提示，输入保留', async () => {
+    const t = await openSettings()
+    fill(t, 'wrong-one', 'new-secret-1', 'new-secret-1')
+    t.w.passwordError = { status: 401, body: { error: 'bad_password' } }
+    t.q('#set-pw-form').dispatch('submit')
+    await flush()
+    assert.match(t.q('#set-pw-msg').textContent, /当前口令不对/)
+    assert.ok(t.q('#set-pw-msg').classList.contains('is-bad'))
+    assert.ok(t.q('#set-pw-form'), '没有被踢回登录页')
+    assert.equal(t.q('#set-pw-new').value, 'new-secret-1')
+    t.w.passwordError = { status: 429, body: { error: 'locked' } }
+    t.q('#set-pw-form').dispatch('submit'); await flush()
+    assert.match(t.q('#set-pw-msg').textContent, /锁定/)
+    t.w.passwordError = { status: 422, body: { error: 'validation', errors: ['口令至少 8 个字符'] } }
+    t.q('#set-pw-form').dispatch('submit'); await flush()
+    assert.match(t.q('#set-pw-msg').textContent, /口令至少 8 个字符/)
+    assert.equal(t.q('[data-act=change-password]').disabled, false)
+  })
+
+  it('会话过期（401 unauthorized）仍回登录页', async () => {
+    const t = await openSettings()
+    fill(t, 'old-secret', 'new-secret-1', 'new-secret-1')
+    t.w.authed = false
+    t.q('#set-pw-form').dispatch('submit')
+    await flush()
+    assert.ok(t.q('#login-pw'))
   })
 })

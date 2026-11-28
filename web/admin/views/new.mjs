@@ -24,7 +24,7 @@ export async function openNewLink(app, onCreated) {
 
   const who = h('input', { class: 'ap-in', id: 'new-who', maxlength: '40', placeholder: '例如：产品经理甲' })
   const ttl = h('select', { class: 'ap-in', id: 'new-ttl' }, TTLS.map((d) => h('option', { value: String(d), selected: d === 14 }, d + ' 天')))
-  const excl = h('textarea', { class: 'ap-in ap-ta2', id: 'new-excl', placeholder: '每行一个目录，对方的工作区里不会有它们' })
+  const excl = h('textarea', { class: 'ap-in ap-ta-form', rows: '3', id: 'new-excl', placeholder: '每行一个目录，对方的工作区里不会有它们' })
   const defaults = (app.me && app.me.link_limits) || {}
   const limitInputs = LIMITS.map(([key, label]) => ({ key, label, input: h('input', { class: 'ap-in', type: 'number', min: '1', step: '1', 'data-limit': key, placeholder: defaults[key] === undefined ? '默认' : '默认 ' + defaults[key] }) }))
   let runner = 'dwc'

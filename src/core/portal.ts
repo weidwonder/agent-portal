@@ -2,6 +2,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { writeAdminPasswordHash } from '../config/adminPassword.js'
 import { createLoginGuard, type LoginGuard } from '../http/admin/login.js'
 import { type AdminDeps } from '../http/admin/routes.js'
 import { systemOpener } from '../http/admin/files.js'
@@ -316,6 +317,13 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
         unpause: async (id) => {
           await asks.restoreUsage(id)
         },
+        logEvent: (e) => stores.events.log(e),
+        ...(opts.configPath ? {
+          persistPasswordHash: async (hash: string) => {
+            await writeAdminPasswordHash(opts.configPath as string, hash)
+            config.admin.password_hash = hash // 外发扫描与配置重载比对的都是内存里的这份
+          },
+        } : {}),
         capabilities: () => ({ allow_unconfined: cfg().allow_unconfined, claude_enabled: cfg().runner.claude.enabled, link_limits: cfg().link_limits }),
         ...over,
       }

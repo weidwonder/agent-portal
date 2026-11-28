@@ -13,6 +13,16 @@ export const SESSION_TTL_MS = 7 * 24 * 3600_000
 export const MAX_SESSIONS = 10
 
 export type LoginResult = { ok: true; cookie: string } | { ok: false; status: 401 | 429; delayMs: number }
+export type ChangePasswordResult = { ok: true } | { ok: false; status: 401 | 429; delayMs: number }
+
+/** 管理口令的最短长度；init-admin 与管理台改口令共用同一条规则。 */
+export const MIN_PASSWORD_LENGTH = 8
+
+/** 口令不合规时返回原因，合规返回 null。 */
+export function passwordProblem(password: unknown): string | null {
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) return '口令至少 ' + MIN_PASSWORD_LENGTH + ' 个字符'
+  return null
+}
 
 /** 管理台登录与会话。会话只在内存里，进程重启后需重新登录。 */
 export interface LoginGuard {
@@ -22,6 +32,11 @@ export interface LoginGuard {
    * 成功清零延迟计数，不解除锁定。
    */
   attempt(password: string, clock: Clock): Promise<LoginResult>
+  /**
+   * 改口令：先按 attempt 同一套失败延迟与锁定校验 current（错误同样计入失败）；通过后用 persist 保存 next 的新散列，
+   * 保存成功才在内存里换用新散列，并让 keepCookie 之外的全部会话失效。persist 抛错则口令与会话原样不动、错误原样上抛。
+   */
+  changePassword(o: { keepCookie: string; current: string; next: string; persist: (hash: string) => Promise<void> }, clock: Clock): Promise<ChangePasswordResult>
   verify(cookie: string): boolean
   logout(cookie: string): void
 }
@@ -56,6 +71,7 @@ async function checkPassword(password: string, stored: string): Promise<boolean>
 }
 
 export function createLoginGuard(o: LoginGuardOptions): LoginGuard {
+  let passwordHash = o.passwordHash
   let failures: number[] = []
   let lockedUntil = 0
   let pending = 0
@@ -63,8 +79,10 @@ export function createLoginGuard(o: LoginGuardOptions): LoginGuard {
   let lastClock: Clock | null = null
   const sessions = new Map<string, number>() // cookie → 登录时刻；Map 保持插入顺序，首项最旧
 
+  type Checked = { ok: true; t: number } | { ok: false; status: 401 | 429; delayMs: number }
+
   /** 失败计数、延迟与锁定决策在同一时刻只有一个请求在做：并发的错误口令不能都在零失败的状态下通过校验。 */
-  async function decide(password: string, clock: Clock): Promise<LoginResult> {
+  async function check(password: string, clock: Clock): Promise<Checked> {
     const now = clock.now().getTime()
     if (now < lockedUntil) return { ok: false, status: 429, delayMs: 0 }
     failures = failures.filter((t) => now - t < WINDOW_MS)
@@ -72,12 +90,9 @@ export function createLoginGuard(o: LoginGuardOptions): LoginGuard {
     if (delayMs > 0) await clock.sleep(delayMs)
     const t = clock.now().getTime()
     if (t < lockedUntil) return { ok: false, status: 429, delayMs }
-    if (await checkPassword(password, o.passwordHash)) {
+    if (await checkPassword(password, passwordHash)) {
       failures = []
-      const cookie = randomBytes(32).toString('base64url')
-      sessions.set(cookie, t)
-      while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string)
-      return { ok: true, cookie }
+      return { ok: true, t }
     }
     failures.push(t)
     if (failures.length >= MAX_FAILURES) {
@@ -88,15 +103,34 @@ export function createLoginGuard(o: LoginGuardOptions): LoginGuard {
     return { ok: false, status: 401, delayMs }
   }
 
+  /** 登录与改口令排进同一条队列、共用同一个排队上限。 */
+  async function serialized<T>(clock: Clock, work: () => Promise<T>, busy: T): Promise<T> {
+    lastClock = clock
+    if (pending >= MAX_PENDING) return busy
+    pending++
+    const run = chain.then(work)
+    chain = run.catch(() => undefined)
+    try { return await run } finally { pending-- }
+  }
+
   return {
-    async attempt(password, clock) {
-      lastClock = clock
-      if (pending >= MAX_PENDING) return { ok: false, status: 429, delayMs: 0 }
-      pending++
-      const run = chain.then(() => decide(password, clock))
-      chain = run.catch(() => undefined)
-      try { return await run } finally { pending-- }
-    },
+    attempt: (password, clock) => serialized<LoginResult>(clock, async () => {
+      const c = await check(password, clock)
+      if (!c.ok) return c
+      const cookie = randomBytes(32).toString('base64url')
+      sessions.set(cookie, c.t)
+      while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string)
+      return { ok: true, cookie }
+    }, { ok: false, status: 429, delayMs: 0 }),
+    changePassword: (c, clock) => serialized<ChangePasswordResult>(clock, async () => {
+      const checked = await check(c.current, clock)
+      if (!checked.ok) return checked
+      const hash = makePasswordHash(c.next)
+      await c.persist(hash)
+      passwordHash = hash
+      for (const k of [...sessions.keys()]) if (k !== c.keepCookie) sessions.delete(k)
+      return { ok: true }
+    }, { ok: false, status: 429, delayMs: 0 }),
     verify(cookie) {
       const at = sessions.get(cookie)
       if (at === undefined) return false

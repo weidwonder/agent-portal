@@ -14,7 +14,7 @@
 printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --config config.json
 ```
 
-口令只以 scrypt 哈希写进 `admin.password_hash`，明文不落盘。改口令后必须重启进程才生效（`SIGHUP` 重载会保留旧哈希，并在输出里列出 `admin.password_hash` 被忽略）。
+口令只以 scrypt 哈希写进 `admin.password_hash`，明文不落盘。要改口令，优先用管理台「设置 → 管理口令」（立即生效，其他登录会话失效，同时写回配置文件）；用 `init-admin` 直接改文件后必须重启进程才生效（`SIGHUP` 重载会保留旧哈希，并在输出里列出 `admin.password_hash` 被忽略）。
 
 ## 访问方式与部署限制
 

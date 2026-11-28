@@ -33,7 +33,8 @@ export function createApi({ fetchImpl = (...a) => globalThis.fetch(...a), base =
     const isJson = (res.headers.get('content-type') || '').includes('json')
     let data = text
     if (isJson && text) { try { data = JSON.parse(text) } catch { data = text } }
-    if (res.status === 401 && !noAuthRedirect) onUnauthorized()
+    // 改口令时「当前口令不对」也是 401，但会话仍有效，不能把页面踢回登录页
+    if (res.status === 401 && !noAuthRedirect && !(data && data.error === 'bad_password')) onUnauthorized()
     if (!res.ok) throw new ApiError(res.status, data)
     return data
   }
@@ -74,6 +75,7 @@ export function createApi({ fetchImpl = (...a) => globalThis.fetch(...a), base =
     answerAsk: (askId, answers) => req('POST', '/asks/' + enc(askId) + '/answer', { answers }),
     settings: () => req('GET', '/settings'),
     updateSettings: (s) => req('PUT', '/settings', s),
+    changePassword: (current, next) => req('POST', '/password', { current, next }),
     notifyTest: () => req('POST', '/notify-test'),
     notifySystemTest: () => req('POST', '/notify-system-test'),
     streamUrl: base + '/stream',
