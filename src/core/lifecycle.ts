@@ -44,6 +44,7 @@ export async function endLink(core: Core, id: string, reason: 'expired' | 'revok
   })
   if (!ended) return null
   if (!(await core.stopSession(ended))) await markStopPending(core, id, true)
+  await core.hosted.stop(id)
   if (reason === 'expired') await core.alert('expired', id, '链接已到期')
   await refreshSelfTestBanner(core)
   return ended
@@ -55,6 +56,12 @@ async function markStopPending(core: Core, id: string, pending: boolean): Promis
     if (!cur || !!cur.stop_pending === pending) return
     await core.stores.links.update(id, (l) => { if (pending) l.stop_pending = true; else delete l.stop_pending })
   })
+}
+
+/** 延期或撤销收回让链接重新生效：已登记过预览的，把它的托管服务拉起来。 */
+async function ensureHostedIfRegistered(core: Core, id: string): Promise<void> {
+  const l = await core.stores.links.get(id)
+  if (l && l.status === 'active' && (await core.stores.artifacts.list(id)).some((a) => a.kind === 'preview')) await core.hosted.ensure(l)
 }
 
 const stopRetries = new Map<string, number>()
@@ -96,6 +103,7 @@ export async function extendLink(core: Core, id: string, days: number): Promise<
     core.emit({ type: 'link_updated', link_id: id })
   })
   await refreshSelfTestBanner(core)
+  await ensureHostedIfRegistered(core, id)
   await core.turns.tick(id)
 }
 
@@ -114,11 +122,13 @@ export async function restoreLink(core: Core, id: string): Promise<void> {
     core.emit({ type: 'link_updated', link_id: id })
   })
   await refreshSelfTestBanner(core)
+  await ensureHostedIfRegistered(core, id)
   await core.turns.tick(id)
 }
 
 /** 保留期满：确认会话已停后清理工作区并释放端口，状态 cleaned；存档、往来文件、求助记录保留。 */
 async function cleanupLink(core: Core, link: LinkRecord): Promise<void> {
+  await core.hosted.stop(link.id)
   if (!(await core.stopSession(link))) { await core.alert('cleanup_failed', link.id, '会话未能停止，工作区与端口保留'); return }
   try {
     await withLink(link.id, async () => {

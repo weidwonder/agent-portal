@@ -104,6 +104,7 @@ export function createAgentFacade(core: Core): AgentFacade {
         const roots = [cur.workspace?.repo, cur.workspace?.preview].filter((x): x is string => !!x)
         if (!roots.some((r) => safeJoin(r, req.path!) !== null)) throw new ValidationError(['path 必须是工作区 repo 或 preview 目录内的相对路径'])
       }
+      await core.hosted.ensure(cur)
       const reachable = await probePreview(req.port)
       const url = previewUrl(core.cfg().public_base, req.port, req.path)
       const id = await withLink(cur.id, async () => {

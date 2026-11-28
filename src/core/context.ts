@@ -12,6 +12,7 @@ import type { PortalConfig } from '../types/config.js'
 import type { PortalEvent } from '../types/events.js'
 import type { LinkRecord } from '../types/link.js'
 import type { ScenarioManifest } from '../types/scenario.js'
+import type { HostedServices } from './hosted.js'
 import type { WorkspaceManager } from '../workspace/manager.js'
 import type { Clock } from '../util/clock.js'
 import type { Ids } from '../util/ids.js'
@@ -52,5 +53,7 @@ export interface Core {
   portPool(): PortPoolState
   refreshPortPool(): Promise<PortPoolState>
   /** 停掉链接的会话；没有会话或已停返回 true，失败告警并返回 false。 */
+  /** 场景声明的托管服务（预览等）；由门户起停。 */
+  hosted: HostedServices
   stopSession(link: LinkRecord, opts?: { quiet?: boolean }): Promise<boolean>
 }

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { T } from '../../src/guard/texts.js'
+import { templateVars } from '../../src/core/vars.js'
+import type { LinkRecord } from '../../src/types/link.js'
+import type { ScenarioManifest } from '../../src/types/scenario.js'
 import type { PortalEvent } from '../../src/types/events.js'
 import { DwcStub } from '../helpers/dwcStub.js'
 import { previewProbePass } from '../../src/core/lifecycle.js'
@@ -272,7 +275,7 @@ test('AC-030 自测链接：需配置允许；不返回给对方的话；只接�
     await drive(e, () => e.fake.received.length === 1, { what: '启动' })
     const spec = e.fake.received[0].spec!
     assert.equal(spec.unconfined, true); assert.deepEqual(spec.allow_inbound, [])
-    assert.ok(e.fake.received[0].text.includes('127.0.0.0/8'), '预览工具放行本机来源')
+    assert.ok(templateVars(e.portal.core, await e.portal.core.stores.links.get(l.id) as LinkRecord, e.portal.core.scenarios().get('prd') as ScenarioManifest).allow_cidrs.includes('127.0.0.0/8'), '托管预览放行本机来源')
     assert.equal((await e.api('POST', '/links/' + l.id + '/revoke')).status, 200)
     assert.ok(events.some((x) => x.type === 'selftest_banner' && !x.on))
   } finally { await e.close() }

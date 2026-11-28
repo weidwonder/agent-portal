@@ -2,6 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { ValidationError } from '../util/errors.js'
+import { TEMPLATE_VAR_NAMES } from '../core/vars.js'
 
 const REQUIRED_FILES = ['scenario.json', 'instruction.md', 'client.md']
 const PARAM_TYPES = ['project', 'branch', 'string', 'select']
@@ -28,6 +29,19 @@ function checkManifest(dirName: string, raw: unknown): string[] {
   else if (ws.kind === 'git-clone') {
     for (const f of ['project_param', 'branch_param']) {
       if (!isStr(ws[f]) || !keys.has(ws[f])) errs.push('workspace.' + f + ' must name a declared param')
+    }
+  }
+  const hs = raw.hosted_service
+  if (hs !== undefined) {
+    const cmd = isRecord(hs) ? hs.command : undefined
+    if (!Array.isArray(cmd) || cmd.length === 0 || !cmd.every(isStr)) errs.push('hosted_service.command must be a non-empty array of non-empty strings')
+    else {
+      const allowed = new Set<string>([...TEMPLATE_VAR_NAMES, ...[...keys].map((k) => 'params.' + k)])
+      for (const part of cmd as string[]) {
+        for (const m of part.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)?)\}/g)) {
+          if (!allowed.has(m[1])) errs.push('hosted_service.command: unknown template variable {' + m[1] + '}')
+        }
+      }
     }
   }
   return errs
