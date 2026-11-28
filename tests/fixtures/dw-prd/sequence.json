@@ -1,0 +1,58 @@
+{
+  "_说明": "取自 dw-prd 页面批注层（assets/templates/ui-prototype-framework/anno.js）在 http 下的真实请求序列；页面位于 /proto.html。",
+  "steps": [
+    {
+      "name": "页面启动取版本",
+      "method": "HEAD",
+      "url": "/proto.html",
+      "note": "fetch(\"\", {method:\"HEAD\"}) 相对页面自身",
+      "expect": {
+        "status": 200,
+        "header": "x-proto-version"
+      }
+    },
+    {
+      "name": "批注自动写回",
+      "method": "POST",
+      "url": "/save",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "if-match": "<上一步版本>",
+        "referer": "/proto.html"
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "name": "带旧版本再写",
+      "method": "POST",
+      "url": "/save",
+      "headers": {
+        "if-match": "<旧版本>",
+        "referer": "/proto.html"
+      },
+      "expect": {
+        "status": 409,
+        "json": {
+          "ok": false,
+          "error": "stale"
+        }
+      }
+    },
+    {
+      "name": "页面关闭 sendBeacon",
+      "method": "POST",
+      "url": "/save?v=<当前版本>",
+      "headers": {
+        "referer": "/proto.html"
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}
