@@ -47,7 +47,7 @@ The repository currently ships one scenario, `prd`. Other uses (customer Q&A, re
 
 `scenarios/prd` lets a product manager and the agent talk in plain business language: the agent first reads the current state of the project, asks questions in batches (each with options and a recommendation), writes the PRD and builds a clickable HTML prototype. The product manager annotates elements directly on the prototype page and the agent revises automatically. Once finalized, the PRD and prototype land in `docs/spec/` of the clone, and you merge them back.
 
-Pace observed in a real end-to-end test: about 20 seconds for the current-state summary and the first batch of questions, about 70 seconds for a PRD draft and prototype, and about 20 seconds from a page annotation to the agent starting its revision.
+Pace observed in a real end-to-end test (seat 2nd, project DemoProject): about 20 seconds for the current-state summary and the first batch of questions, about 70 seconds for a PRD draft and prototype, and about 20 seconds from a page annotation to the agent starting its revision.
 
 ## Prerequisites
 
