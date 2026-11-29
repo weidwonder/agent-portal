@@ -1,5 +1,7 @@
 # agent-portal
 
+**简体中文** | [English](README.en.md)
+
 **把你机器上的 Claude 能力，用一条链接分享给同事和朋友。** 对方在自己电脑的 AI 客户端（WorkBuddy 等）里打开链接，就能和你本机一个受限运行的 Claude Code 专职代理对话，把一件事做完：和产品经理一起写 PRD、出原型，给客户答疑，带着测试同事走一遍测试流程……做什么事由「场景」决定，换个场景就是另一个助手。
 
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933?logo=node.js&logoColor=white)
