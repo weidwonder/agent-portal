@@ -1,0 +1,125 @@
+# agent-portal
+
+[简体中文](README.md) | **English**
+
+**Share the Claude on your machine with colleagues and friends — through a single link.** Someone opens the link in the AI client on their own computer (WorkBuddy, for example) and talks to a dedicated Claude Code agent running, confined, on your machine until one job is done: writing a PRD and a clickable prototype with a product manager, answering customer questions, walking a tester through a test plan… What the agent does is decided by a *scenario*; switch the scenario and you get a different assistant.
+
+![Node](https://img.shields.io/badge/node-%E2%89%A522-339933?logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
+![Version](https://img.shields.io/badge/version-0.1.0-orange)
+![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?logo=apple)
+![Tests](https://img.shields.io/badge/tests-569%20%2B%2059%20e2e-brightgreen)
+![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)
+
+- **Nothing to install on their side**: the link itself is the "skill". Their AI reads the instructions behind the link and knows how to check in, send messages, wait for replies and exchange files.
+- **One scenario, one directory**: a scenario is just a few instruction files and tools under `scenarios/<name>/`. The core knows no scenario by name; write one more instruction set and you have one more kind of assistant.
+- **The agent can't reach beyond the project**: every link gets its own clone of the project, the agent session is started through dwc with directory confinement, and a safety guard is injected that no scenario can override.
+- **You always have the last word**: when the agent is unsure, the question lands in your help inbox. You can take over the conversation, chime in, or hand it back at any time, and results are merged into a new branch of the source repository only after you confirm.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant PM as Them (WorkBuddy)
+    participant P as agent-portal (your Mac)
+    participant A as Dedicated agent (dwc confined session)
+    participant You as You (admin console)
+    You->>P: Create link (scenario + project + branch + lifetime)
+    P->>P: Clone the project into an isolated workspace
+    PM->>P: Open the link, check in and talk as instructed
+    P->>A: Start a session with the safety guard + scenario instructions
+    A-->>P: Reply / send files / register a prototype
+    P-->>PM: Relay the reply and the LAN prototype link
+    PM->>P: Annotate directly on the prototype page
+    P->>A: Annotation event; the agent revises accordingly
+    A->>You: Anything it can't decide goes to the help inbox
+    You->>P: Revoke the link and confirm the merge
+    P->>P: Results committed to a new branch portal/<link> in the source repo
+```
+
+The admin console and chat page are shown in the final prototype: [docs/prototype/agent-portal-原型.html](docs/prototype/agent-portal-原型.html) (download it and open in a browser; UI text is Chinese).
+
+## Scenarios
+
+The repository currently ships one scenario, `prd`. Other uses (customer Q&A, remote guided testing, document collation…) each become one directory — see "Writing a new scenario" below.
+
+### Built in: PRD and prototype conversation
+
+`scenarios/prd` lets a product manager and the agent talk in plain business language: the agent first reads the current state of the project, asks questions in batches (each with options and a recommendation), writes the PRD and builds a clickable HTML prototype. The product manager annotates elements directly on the prototype page and the agent revises automatically. Once finalized, the PRD and prototype land in `docs/spec/` of the clone, and you merge them back.
+
+Pace observed in a real end-to-end test: about 20 seconds for the current-state summary and the first batch of questions, about 70 seconds for a PRD draft and prototype, and about 20 seconds from a page annotation to the agent starting its revision.
+
+## Prerequisites
+
+- macOS with Node 22 or later (`node -v`). The service stays resident via launchd; system notifications go through `osascript`.
+- dwclaude's `dwc` installed, and the current user can run `dwc sub run --help`. Agent sessions are started only through dwc.
+- For others to open prototypes, allow the preview port pool through dwc's pf anchor as described in [deploy/README.md](deploy/README.md) (Chinese).
+
+## Quick start
+
+From the repository root (bash/zsh):
+
+```sh
+npm ci                                   # no build step; tsx loads the TypeScript entry directly
+cp config.example.json config.json       # fill in public_base, projects, skills_dir, runner.dwc.seats
+printf '%s\n' '<password, at least 8 characters>' | npm run -s cli -- init-admin --config config.json
+npm run -s cli -- check-config --config config.json
+npm start                                # foreground trial run; for resident deployment see deploy/README.md
+```
+
+Open `http://127.0.0.1:7301/admin/` in a browser, log in to the admin console, click "新建链接" (New link) and send the generated link to the other person. Their AI client starts working as soon as it reads the link; without an AI client, they can also open the link in a browser and chat there.
+
+## Key configuration
+
+See [config.example.json](config.example.json) for a complete `config.json`. These are the keys you must fill in for your machine:
+
+| Key | Meaning | Example / default |
+|---|---|---|
+| `public_base` | Link prefix sent to others (LAN or EasyTier address) | `http://192.168.50.20:7300` |
+| `listen.client` / `admin` / `agent` | Public client port; the admin and agent interfaces must listen on loopback or startup is refused | `0.0.0.0:7300` / `127.0.0.1:7301` / `127.0.0.1:7302` |
+| `preview_ports` | Prototype preview port pool, one port per link | `7310`–`7349` |
+| `inbound.cidrs` | Networks allowed to view previews and write back annotations | `192.168.0.0/16`, `10.20.0.0/24` |
+| `projects` | Projects you can create links for (name → git repository path) | `{"Example": {"path": "/path/to/git/repo"}}` |
+| `skills_dir` | Skills directory handed to the agent read-only | `/path/to/skills` |
+| `runner.dwc.seats` | dwc seats that may host agent sessions; with several seats, one is picked by remaining quota | `["seatA", "2nd"]` |
+| `link_limits` | Per-link caps on daily turns, disk, single file and exchanged files | `50` turns / `2048` MB / `50` MB / `500` MB |
+| `sensitive_patterns` | Sensitive file patterns purged from clones and excluded from merges | `.env*`, `*.pem`, `.ssh/`, … |
+
+The admin password is stored only as a scrypt hash in `admin.password_hash`. Change it day to day in the admin console under 设置 → 管理口令 (Settings → Admin password); the change takes effect immediately.
+
+## Writing a new scenario
+
+The core contains no scenario names. A new scenario lives in `scenarios/<name>/` and carries everything it needs:
+
+| File | Purpose |
+|---|---|
+| `scenario.json` | Title, card text, link parameters (such as project and branch), workspace kind, read-only directories, hosted services (such as the preview), deliverable paths `deliverables`, merge hint |
+| `instruction.md` | Work instructions for the agent; may use template variables such as `{repo}`, `{preview_dir}`, `{agent_cli}`, `{params.<key>}`. Unknown variables make link creation fail outright |
+| `client.md` | Extra instructions appended for the other person's AI (tone, caveats) |
+| `tools/` | Scenario tools, read-only and executable for the agent |
+
+When `scenario.json` declares a `hosted_service` (such as the preview server), the portal launches it as an argument array and manages its lifecycle. Exit code 3 from that command means the link has ended and exit code 4 means it refused to start; the portal restarts it in neither case.
+
+Inside its session the agent calls the portal through `{agent_cli}` with these commands: `ask` (ask the admin for help and block until answered), `say`, `send-file`, `register` (register a prototype or other artifact), `event` and `whoami`. The directory contract and every template variable are specified in the [core eng-spec](docs/spec/2026-11-28-agent-portal-core-eng-spec.md) (Chinese).
+
+## Security boundaries
+
+- Everyone using a link is treated as an outside user. Every agent session gets the safety guard in [core-text/guard.md](core-text/guard.md) injected; scenarios can neither override nor disable it.
+- The agent reads and writes only inside its link's workspace. Hard isolation comes from dwc's directory confinement; the prompt is only the first line of defense.
+- The admin interface accepts only loopback `Host` values. A reverse proxy in front of the client port is not supported (IP locking and per-source rate limits are keyed on the connection's source address).
+- Merging happens in a temporary repository owned by the portal, never by running git inside the agent-writable clone; sensitive files and extra excluded directories never enter the commit.
+
+## Development
+
+```sh
+npm run typecheck   # tsc --noEmit
+npm test            # unit + integration (fake runner, no real dwc)
+npm run test:e2e    # admin console smoke tests and the full PRD flow
+npm run test:real   # cases against real dwc; requires seats configured on this machine
+```
+
+Design decisions are in [docs/设计要点.md](docs/设计要点.md), trade-off records in [docs/decisions/](docs/decisions/), changes in [CHANGELOG.md](CHANGELOG.md), deployment and day-to-day operations in [deploy/README.md](deploy/README.md) (all in Chinese).
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE): free to use, modify and distribute for personal study, research, hobby projects and non-profit organizations. **Any commercial use requires a separately purchased commercial license** — contact the repository owner on GitHub.
