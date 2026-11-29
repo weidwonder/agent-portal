@@ -855,7 +855,7 @@ mergeBack(link, digest):
 ```
 
   该操作不改源仓库任何已有分支、HEAD 与工作树；所有 git 调用带固定参数（关 fsmonitor 与钩子、不读全局属性与忽略文件、收对象做 fsck）且只在门户自建目录里运行。确认层展示的清单就是实际提交的内容，代理在克隆里自己提交、暂存、改 `.git` 都不影响结果。
-- **清理**：到期或收回后 `cleanup_at = ended_at + workspace_days`，到点 `rm -rf workspaces/<link_id>`、释放端口、状态 `cleaned`；清理前不检查是否合回（管理员在保留期内自行决定，管理台在保留期末前 24 小时发 `expiring` 告警；链接到期前剩余时间 ≤ min(24 小时, 总有效期的 25%) 时发 `expiring` 告警，延期后按新到期时间重新判断）。释放端口前确认会话已 stop（dwc 已收割预览端口服务）。
+- **清理**：到期或收回后 `cleanup_at = ended_at + workspace_days`，到点 `rm -rf workspaces/<link_id>`、释放端口、状态 `cleaned`；清理前不检查是否合回（管理员在保留期内自行决定）。提醒是两件事，告警类型都是 `expiring`：链接仍有效时，剩余时间 ≤ min(24 小时, 总有效期的 25%) 发「链接即将到期」，延期后按新到期时间重新判断；链接已到期或收回后，距 `cleanup_at` 不足 24 小时发「工作区将在 24 小时内清理」。释放端口前确认会话已 stop，且托管服务已停并确认端口释放（未声明托管服务的场景由 dwc 在 stop 时收割）。
 
 ### 4.8 出站脱敏（`engine/outbound.ts`）
 
@@ -934,7 +934,8 @@ pause(link, reason):
 - **启动**：代理 `register --kind preview` 时确保服务在跑（没跑就起并等端口就绪，已在跑沿用）；起服务前把预览目录解析为真实路径，必须在该链接工作区内（符号链接指到工作区外也算不在内），否则不起服务，写 `events.log` 并发 `hosted_service_failed` 告警；门户启动时对仍有效且已登记预览的链接拉起；延期或撤销收回让链接重新生效时，已登记过预览的重新拉起。
 - **进程**：只以参数数组 spawn，不经 shell；工作目录是链接工作区；环境变量仅 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ` 加 `PORTAL_AGENT_API`、`PORTAL_AGENT_KEY`（代理接口地址与该链接的代理密钥，取自门户自己的配置与链接记录，不读工作区的 `.portal/agent.json`，因为受限代理可改写该目录；密钥不出现在命令行参数与日志里），门户的其他密钥与配置口令不带入；stdout 与 stderr 追加到工作区 `.preview-server.log`，超过 1 MiB 轮转为 `.log.1`；日志路径或其轮转文件是符号链接时拒绝写入（工作区对受限代理可写，链接会把写入引到工作区外）。
 - **意外退出**：按 1、2、5、15、30 秒退避重启；进程连续存活 60 秒后计数清零；连续 5 次仍退出则停止自动重启，写 `events.log`（`hosted_service_gave_up`）并发 `hosted_service_failed` 告警通知管理员；熔断后 10 分钟冷却内代理再次 `register` 不重起服务，冷却期满的 `register` 才重新拉起。
-- **自检退出**：场景服务自己发现链接已结束（定期问门户得 401/410）时以固定的专用退出码退出（码值见 `scenarios/prd/tools/serve.mjs`）；门户把该退出码当作正常结束，不重启、不告警、不计入意外退出次数。
+- **自检退出**：场景服务自己发现链接已结束（定期问门户得 401/410）时以固定的专用退出码退出（码值见 `scenarios/prd/tools/serve.mjs` 的 `LINK_ENDED_EXIT`，门户侧同值常量由测试钉住）；门户把该退出码当作正常结束，不重启、不告警、不计入意外退出次数，只记链接事件 `hosted_service_link_ended`。
+- **拒绝启动**：服务发现 `--root` 的真实路径落在工作目录之外时以另一个专用退出码退出（`SERVE_REFUSED_EXIT`，同样两处同值由测试钉住）；门户把它与「预览目录核对不通过」同样按拒绝处理：不退避重启，记链接事件 `hosted_service_refused`，`hosted_service_failed` 告警每个冷却期（10 分钟）只发一次，冷却内代理反复 `register` 只记事件、不再告警；服务自己拒绝启动的，冷却内也不再拉起。预览目录核对通过后，下一次 `register` 立即起服务，不必等冷却。
 - **停止**：链接收回、到期、清理时先 SIGTERM，5 秒未退出再 SIGKILL，并确认端口已释放（仍可连通则发 `stop_failed` 告警）；门户退出时停掉全部托管服务。
 
 ## 5. 错误处理 / 降级 / 失败模型
@@ -1002,7 +1003,7 @@ Invariant 8: 对方不能冒充管理员或系统
 ## 7. 可观测性
 
 - **日志约定**：每行 `key=value`，必含 `ts` `level` `link_id`（有则）`event`；不含令牌、口令、密钥、对方原话（需要原话去 `messages.jsonl`）。日志写失败不得让主流程崩溃。
-- **events.log**：每行 `时间 | 类型 | link_id | 给谁 | 一句话`，类型即 `AlertCode`、`help` 与 `admin_password_changed`（不属于某条链接的事件，link_id 与给谁写 `-`）。
+- **events.log**：每行 `时间 | 类型 | link_id | 给谁 | 一句话`，类型即 `AlertCode`、`help`、`admin_password_changed` 与 `system_notify_failed`（系统通知发送失败）；不属于某条链接的事件（后两者），link_id 与给谁写 `-`。
 - **状态迁移**：`events.jsonl` 每条 `{ts, from, to, reason}`。
 - **dwc 日志**：`RunnerRef.log_path` 存进链接记录，详情页日志抽屉按需读尾部。
 - 状态查询面：`GET /admin/api/links` 即全局状态；无额外指标服务。
@@ -1028,6 +1029,9 @@ Invariant 8: 对方不能冒充管理员或系统
 | 代理自己运行 `serve.mjs` 起预览服务 | 任务书与场景口径 | 门户按场景 `hosted_service` 托管（FR-048、§4.13） | 已改写，已核销 | — |
 | `serve.mjs` 的自我后台化与 pid 文件 | 场景工具实现 | 门户托管是唯一拉起方式，服务只前台运行（§4.13、附录 D） | 已删除 | — |
 | 到期提醒固定提前 24 小时 | 生命周期规则 | 提前量取 min(24 小时, 总有效期的 25%)（§4.7） | 已改写 | — |
+| `HostedServices.isRunning` 与 `pid` | 门面方法（仅测试使用） | 测试经托管日志与端口可达性等可观察行为断言 | 已删除 | — |
+| `matchesDeliverable` | 函数 | `compileDeliverables` 与 `matchesCompiled`（模式只编译一次） | 已删除 | — |
+| `serve.mjs` 的 `--foreground` 参数 | 场景工具参数 | 服务一律前台运行，托管命令不再传入（§4.13、附录 D） | 已删除 | — |
 | 通知控件在管理台每页显示 | 管理台界面 | 只在求助收件箱标题栏显示（FR-014） | 已改写 | — |
 
 ### 8.3 数据迁移
@@ -1216,7 +1220,7 @@ PowerShell 里把 %COMPUTERNAME% 换成 $env:COMPUTERNAME，其余不变。
 - `scenario.json`：`title: PRD 与原型对话`、`summary: 产品经理和代理对话，写出 PRD 与可点击原型`、卡片文案取自原型（说明、产物：PRD 文档、可点击原型、批注与处理记录；注意事项：求助收件箱、对方只能通过链接里的指引对话、有效期内可隔天续用）、参数 `project`（项目，选项取自配置）与 `branch`（分支，依赖 project）、工作区 `git-clone`、`runner.model: sonnet`、`access.ro: ["{scenario_dir}/tools"]`、`deliverables: ["docs/spec/**", "docs/index.md"]`、`merge_hint`：「代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认」。
 - `instruction.md`：代理的工作——在 `{repo}` 用技能 `/dw-prd` 澄清需求、成稿、出 HTML 原型；技能的绝对路径取自 `{skills_dir}`（读 `SKILL.md` 按路径执行，不依赖座位的技能挂载）；**覆盖技能里与本场景冲突的两句**：预览不用 `preview.mjs serve`（它只听回环），代理也不自己起预览服务——把原型写到 `{preview_dir}` 后 `register` 登记，由门户按场景 `hosted_service` 托管并在 `{preview_url}` 提供；评审门期间**不停预览**（对方需要持续看到当前版本）。PRD 在落盘确认门之前只放预览副本目录 `{preview_dir}`，不写进 `docs/`；定稿后写入 `docs/spec/`。每个回合开始先确认预览可访问，不可访问则重新 `register`，仍不可访问用 `ask` 请管理员处理；先用技能检查有无未回复的批注并处理；PRD 定稿后 `send-file` 发给对方；**不使用 git，不提交**；联网调研与否（允许读公开资料，不上传项目内容）；边界一节逐条重述守则的项目相关含义；是否建议管理员合回在回复里告诉对方「成果会由管理员确认后合入」，不承诺时间。
 - `client.md`：「用户是产品经理，说业务话；原型链接给用户请他在浏览器里打开并直接在页面上写批注」。
-- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用接口地址与密钥调用 `POST /agent/events`（托管运行时取环境变量 `PORTAL_AGENT_API` 与 `PORTAL_AGENT_KEY`，且不再读任何 agent.json；手工运行时才按 `--agent-config`、`PORTAL_AGENT_CONFIG`、向上查找 `.portal/agent.json` 的顺序找）（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤只由门户按 `hosted_service` 托管拉起，前台运行，不后台化、不写 pid 文件，收到终止信号时干净退出；自检发现链接已结束（定期问门户，401/410）时以固定退出码退出，门户不把它当意外退出（§4.13）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
+- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用接口地址与密钥调用 `POST /agent/events`（托管运行时取环境变量 `PORTAL_AGENT_API` 与 `PORTAL_AGENT_KEY`，且不再读任何 agent.json；手工运行时才按 `--agent-config`、`PORTAL_AGENT_CONFIG`、向上查找 `.portal/agent.json` 的顺序找）（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤只由门户按 `hosted_service` 托管拉起，前台运行，不后台化、不写 pid 文件，收到终止信号时干净退出；自检发现链接已结束（定期问门户，401/410）时以固定退出码退出，门户不把它当意外退出；`--root` 真实路径在工作目录之外时以另一个固定退出码拒绝启动，门户按拒绝处理（§4.13）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
 
 ## 附录 E：全局说明（`core-text/global-instructions.md` 的源）
 
