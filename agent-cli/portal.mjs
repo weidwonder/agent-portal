@@ -202,7 +202,7 @@ async function cmdRegister(cfg, { flags }) {
   } else throw new Exit(2, "--kind 只能是 preview 或 file")
   const res = check(await call(cfg, 'POST', '/agent/artifacts', { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }))
   out(res.json.url ?? ('id=' + res.json.id))
-  if (res.json.reachable === false) err('提示：该地址当前不可达，请先把预览服务起在预览端口上。')
+  if (res.json.reachable === false) err('提示：预览暂不可达，门户会自动重新拉起；仍不可达请用 ask 请管理员处理。')
 }
 
 async function cmdEvent(cfg, { flags }) {

@@ -2,7 +2,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { renderCommand } from '../../src/core/hosted.js'
 import { loadScenarios } from '../../src/scenario/registry.js'
@@ -16,6 +16,21 @@ async function reachable(port: number): Promise<boolean> {
   try { await fetch('http://127.0.0.1:' + port + '/', { method: 'HEAD', signal: AbortSignal.timeout(2000) }); return true } catch { return false }
 }
 const FAST = { restartDelaysMs: [30], maxRestarts: 2, termTimeoutMs: 3000, readyTimeoutMs: 8000 }
+
+/** 托管服务日志里每次启动记一行「启动（进程 N）」；测试经这条可观察的记录取进程号与启动次数。 */
+async function starts(root: string): Promise<number[]> {
+  const read = (f: string): Promise<string> => readFile(join(root, f), 'utf8').catch(() => '')
+  const log = (await read('.preview-server.log.1')) + (await read('.preview-server.log'))
+  return [...log.matchAll(/托管服务启动（进程 (\d+)）/g)].map((m) => Number(m[1]))
+}
+/** 最近一次启动的进程号；没有记录时抛错，免得 process.kill(0) 误杀整个进程组。 */
+async function lastPid(root: string): Promise<number> {
+  const pid = (await starts(root)).at(-1)
+  if (!pid) throw new Error('日志里没有托管服务的启动记录')
+  return pid
+}
+
+async function eventsLog(e: Env): Promise<string> { return readFile(join(e.cfg.data_dir, 'events.log'), 'utf8').catch(() => '') }
 
 /** 建链接、等它转 active，并按代理的做法写好原型文件后用 register 登记。 */
 async function linkWithPreview(e: Env): Promise<NewLink> {
@@ -78,14 +93,12 @@ test('预览服务由门户托管：登记时起、回合结束后仍可访问�
     const log = await readFile(join(l.root, '.preview-server.log'), 'utf8')
     assert.match(log, /原型预览服务已启动/)
     // 再登记一次沿用同一进程
-    const pid = e.portal.core.hosted.pid(l.id)
-    assert.ok(pid)
+    assert.equal((await starts(l.root)).length, 1)
     assert.equal((await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '再登记'])).code, 0)
-    assert.equal(e.portal.core.hosted.pid(l.id), pid)
+    assert.equal((await starts(l.root)).length, 1, '再登记沿用同一进程，不再启动')
     // 收回：服务停止，端口释放
     assert.equal((await e.api('POST', '/links/' + l.id + '/revoke')).status, 200)
     assert.equal(await reachable(l.port), false, '收回后端口已释放')
-    assert.equal(e.portal.core.hosted.isRunning(l.id), false)
   } finally { await e.close() }
 })
 
@@ -103,10 +116,11 @@ http.createServer((q, s) => s.end('ok')).listen(Number(process.argv[process.argv
   try {
     const l = await newLink(e)
     await drive(e, async () => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).status === 'active', { what: '链接就绪' })
+    await mkdir(join(l.root, 'preview'), { recursive: true })
     await e.portal.core.hosted.ensure((await e.portal.core.stores.links.get(l.id))!)
     const key: string = JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).agent_key
     const seen = JSON.parse(await readFile(out, 'utf8')) as { cwd: string; env: string[]; argv: string[] }
-    assert.ok(seen.cwd.endsWith(l.id) || seen.cwd.includes(l.id))
+    assert.equal(await realpath(seen.cwd), await realpath(l.root))
     assert.ok(!seen.env.includes('PORTAL_TEST_SECRET'), '门户的环境变量不带进托管进程')
     assert.ok(seen.env.every((k) => ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TZ', '__CF_USER_TEXT_ENCODING', 'PORTAL_AGENT_API', 'PORTAL_AGENT_KEY'].includes(k)), seen.env.join())
     assert.deepEqual(seen.argv.slice(0, 1), ['--port'])
@@ -128,30 +142,107 @@ async function probeScenarios(dir: string, command: string[]): Promise<string> {
   return base
 }
 
-test('托管服务意外退出：自动重启；连续超限：记 events.log 并通知管理员，再登记可重新拉起', { timeout: 60_000 }, async () => {
-  const e = await makeEnv({ portal: { hosted: FAST } })
+test('托管服务意外退出：自动重启；连续超限：记 events.log 并通知管理员，冷却期内再登记不重起，冷却过后再登记才重新拉起', { timeout: 60_000 }, async () => {
+  const COOLDOWN = 2500
+  const e = await makeEnv({ portal: { hosted: { ...FAST, failCooldownMs: COOLDOWN } } })
   const alerts: PortalEvent[] = []
   e.portal.core.subscribe((x) => { if (x.type === 'alert') alerts.push(x) })
   try {
     const l = await linkWithPreview(e)
-    const h = e.portal.core.hosted
-    const first = h.pid(l.id)!
+    const first = await lastPid(l.root)
     process.kill(first, 'SIGKILL')
-    await drive(e, async () => { const p = h.pid(l.id); return !!p && p !== first && await reachable(l.port) }, { what: '自动重启', stepMs: 10 })
+    await drive(e, async () => { const p = await lastPid(l.root); return p !== first && await reachable(l.port) }, { what: '自动重启', stepMs: 10 })
     // 再杀两次：连续重启超过上限 2 次
     for (let i = 0; i < 2; i++) {
-      const p = h.pid(l.id)!
+      const p = await lastPid(l.root)
       process.kill(p, 'SIGKILL')
-      await drive(e, async () => h.pid(l.id) !== p, { what: '退出', stepMs: 10 })
+      await drive(e, async () => !(await reachable(l.port)), { what: '退出', stepMs: 10 })
       await sleep(60)
     }
     await drive(e, () => alerts.some((a) => a.type === 'alert' && a.code === 'hosted_service_failed'), { what: '超限告警', stepMs: 10 })
-    assert.equal(h.isRunning(l.id), false)
+    assert.equal(await reachable(l.port), false)
+    const failedAt = Date.now()
     const events = (await e.portal.core.stores.events.read(l.id)).map((x) => x.kind)
     assert.ok(events.includes('hosted_service_gave_up'))
-    // 代理重新登记，门户重新拉起
-    assert.equal((await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '重来'])).code, 0)
+    const startsBefore = (await starts(l.root)).length
+    // 冷却期内代理反复登记：不重起，登记照常返回、地址标为不可达。
+    for (let i = 0; i < 3; i++) {
+      const r = await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '重来'])
+      assert.equal(r.code, 0, r.stderr)
+      assert.match(r.stderr, /不可达/)
+    }
+    assert.equal(await reachable(l.port), false, '冷却期内不重起')
+    assert.equal((await starts(l.root)).length, startsBefore)
+    // 冷却过后再登记：重新拉起。
+    await sleep(Math.max(0, COOLDOWN - (Date.now() - failedAt)) + 100)
+    assert.equal((await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '冷却后'])).code, 0)
     assert.equal(await reachable(l.port), true)
+  } finally { await e.close() }
+})
+
+test('预览目录被换成指向工作区外的符号链接：不起服务、宿主文件读不到、记告警', { timeout: 60_000 }, async () => {
+  const e = await makeEnv({ portal: { hosted: FAST } })
+  const outside = await makeTmp('hosted-outside')
+  try {
+    await writeFile(join(outside.dir, 'secret.html'), '<h1>HOST-SECRET</h1>')
+    const l = await newLink(e)
+    await drive(e, async () => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).status === 'active', { what: '链接就绪' })
+    await rm(join(l.root, 'preview'), { recursive: true, force: true })
+    await symlink(outside.dir, join(l.root, 'preview'))
+    const r = await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '说明'])
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(await reachable(l.port), false, '服务没有起来')
+    assert.equal((await fetch('http://127.0.0.1:' + l.port + '/secret.html').then((x) => x.text()).catch(() => '')).includes('HOST-SECRET'), false)
+    assert.deepEqual(await starts(l.root), [])
+    assert.match(await eventsLog(e), /hosted_service_failed \| \S+ \|/)
+    assert.ok((await e.portal.core.stores.events.read(l.id)).some((x) => x.kind === 'hosted_service_refused'))
+  } finally { await e.close(); await outside.cleanup() }
+})
+
+test('服务运行中预览目录被换成指向工作区外的链接：意外退出后的重启也不再拉起', { timeout: 60_000 }, async () => {
+  const e = await makeEnv({ portal: { hosted: FAST } })
+  const outside = await makeTmp('hosted-outside')
+  try {
+    const l = await linkWithPreview(e)
+    const pid = await lastPid(l.root)
+    await rm(join(l.root, 'preview'), { recursive: true, force: true })
+    await symlink(outside.dir, join(l.root, 'preview'))
+    process.kill(pid, 'SIGKILL')
+    await drive(e, async () => (await e.portal.core.stores.events.read(l.id)).some((x) => x.kind === 'hosted_service_refused'), { what: '重启被拒', stepMs: 20 })
+    assert.equal(await reachable(l.port), false)
+    assert.equal((await starts(l.root)).length, 1, '没有再启动过')
+  } finally { await e.close(); await outside.cleanup() }
+})
+
+test('日志文件被换成符号链接：不跟随写入，服务照常运行并记事件', { timeout: 60_000 }, async () => {
+  const e = await makeEnv({ portal: { hosted: FAST } })
+  const outside = await makeTmp('hosted-logvictim')
+  try {
+    const victim = join(outside.dir, 'victim.txt')
+    await writeFile(victim, 'ORIGINAL')
+    const l = await newLink(e)
+    await drive(e, async () => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).status === 'active', { what: '链接就绪' })
+    await symlink(victim, join(l.root, '.preview-server.log'))
+    await mkdir(join(l.root, 'preview'), { recursive: true })
+    await writeFile(join(l.root, 'preview', 'index.html'), '<h1>原型</h1>')
+    assert.equal((await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '说明'])).code, 0)
+    assert.equal(await reachable(l.port), true, '日志写不进去不影响服务')
+    assert.equal(await readFile(victim, 'utf8'), 'ORIGINAL', '链接指向的文件没有被写入')
+    assert.ok((await e.portal.core.stores.events.read(l.id)).some((x) => x.kind === 'hosted_service_log_refused'))
+  } finally { await e.close(); await outside.cleanup() }
+})
+
+test('日志超过上限时轮转成 .1，只留一份旧的', { timeout: 60_000 }, async () => {
+  const e = await makeEnv({ portal: { hosted: { ...FAST, logMaxBytes: 300 } } })
+  try {
+    const l = await linkWithPreview(e)
+    for (let i = 0; i < 2; i++) {
+      const pid = await lastPid(l.root)
+      process.kill(pid, 'SIGKILL')
+      await drive(e, async () => (await lastPid(l.root)) !== pid && await reachable(l.port), { what: '重启', stepMs: 10 })
+      await sleep(40)
+    }
+    assert.match(await readFile(join(l.root, '.preview-server.log.1'), 'utf8'), /托管服务/)
   } finally { await e.close() }
 })
 
