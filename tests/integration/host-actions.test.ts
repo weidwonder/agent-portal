@@ -183,6 +183,7 @@ test('真实代理命令：action 的输出、退出码映射与报错；任务�
     assert.ok(!task.includes(l.dataDir) && !task.includes(l.key))
     const spec = s.e.fake.received[0].spec!
     assert.ok(![...spec.confine_rw, ...spec.confine_ro].some((p) => p === l.dataDir || l.dataDir.startsWith(p + '/')), 'scenario_data 不在代理可读写的限定目录里')
+    assert.ok(!spec.confine_ro.some((p) => p.endsWith('/tools')), '场景没有 tools 目录时不把它列进只读目录')
   } finally { await s.clean() }
 })
 

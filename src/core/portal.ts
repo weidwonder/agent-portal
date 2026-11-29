@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { writeAdminPasswordHash } from '../config/adminPassword.js'
 import { createLoginGuard, type LoginGuard } from '../http/admin/login.js'
@@ -269,7 +269,10 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       let guard
       try { guard = await verifyGuardFiles(c.data_dir, rw) } catch (e) { throw new RunnerRefused('guard_unavailable', e instanceof Error ? e.message : String(e)) }
       const vars = templateVars(core, link, m)
-      const ro = new Set<string>([c.skills_dir, join(core.scenarioDir(m.name), 'tools'), join(repoRoot, 'agent-cli')])
+      // 场景 tools 目录可选；dwc 遇到不存在的限定目录会拒绝起会话
+      const toolsDir = join(core.scenarioDir(m.name), 'tools')
+      const hasTools = await stat(toolsDir).then((s) => s.isDirectory(), () => false)
+      const ro = new Set<string>([c.skills_dir, ...(hasTools ? [toolsDir] : []), join(repoRoot, 'agent-cli')])
       for (const p of m.access?.ro ?? []) ro.add(renderTemplate(p, vars))
       const unconfined = link.self_test && c.allow_unconfined
       return {
