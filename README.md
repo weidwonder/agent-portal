@@ -4,8 +4,9 @@
 
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
+![Version](https://img.shields.io/badge/version-0.1.0-orange)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?logo=apple)
-![Tests](https://img.shields.io/badge/tests-559%20%2B%2059%20e2e-brightgreen)
+![Tests](https://img.shields.io/badge/tests-569%20%2B%2059%20e2e-brightgreen)
 ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)
 
 - **对方什么都不用装**：链接本身就是「技能」，对方的 AI 读完链接里的说明就知道怎么报到、发话、等回复、收文件。
