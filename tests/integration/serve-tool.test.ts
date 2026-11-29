@@ -4,7 +4,7 @@ import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { FakeClock } from '../helpers/fakeClock.js'
@@ -323,7 +323,7 @@ describe('serve.mjs 命令行', () => {
       await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
       const port = (probe.address() as net.AddressInfo).port
       await new Promise<void>((r) => { probe.close(() => { r() }) })
-      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8', '--foreground'], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8', '--foreground'], { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir })
       await new Promise<void>((resolve, reject) => {
         child.stdout.on('data', (d: Buffer) => { if (d.toString().includes('已启动')) resolve() })
         child.on('exit', (c) => { reject(new Error('exited ' + c)) })
@@ -347,43 +347,49 @@ describe('serve.mjs 命令行', () => {
       await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
       const port = (probe.address() as net.AddressInfo).port
       await new Promise<void>((r) => { probe.close(() => { r() }) })
-      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8', '--agent-config', cfgFile, '--foreground'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PREVIEW_ALIVE_CHECK_MS: '150' } })
+      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8', '--agent-config', cfgFile], { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir, env: { ...process.env, PREVIEW_ALIVE_CHECK_MS: '150' } })
       let exited = false; const done = new Promise<number | null>((r) => child.on('exit', (c) => { exited = true; r(c) }))
       await new Promise((r) => setTimeout(r, 700))
       assert.equal(exited, false, '门户回 200 时继续服务')
       status = 410
-      assert.equal(await done, 0)
+      assert.equal(await done, 3, '链接已结束以固定退出码 3 退出，门户据此不重启')
     } finally { await new Promise<void>((r) => { api.close(() => { r() }) }); await t.cleanup() }
   })
 
-  test('默认后台常驻：启动命令在服务开始监听后自行退出 0（代理的回合不会被它挂住）；端口已有服务时沿用；进程号写在上一级目录', async () => {
-    const t = await makeTmp('serve-daemon')
-    let pid = 0
+  test('不带 --foreground 也在前台运行（不后台化、不写进程号文件）；--root 的真实路径落在工作目录之外时拒绝启动', async () => {
+    const t = await makeTmp('serve-fg')
+    const outside = await makeTmp('serve-outside')
     try {
       const root = path.join(t.dir, 'preview'); await mkdir(root)
       await copyFile(path.join(FIXTURES, 'proto.html'), path.join(root, 'proto.html'))
+      await copyFile(path.join(FIXTURES, 'proto.html'), path.join(outside.dir, 'secret.html'))
+      await symlink(outside.dir, path.join(t.dir, 'swapped'))
       const probe = net.createServer()
       await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
       const port = (probe.address() as net.AddressInfo).port
       await new Promise<void>((r) => { probe.close(() => { r() }) })
-      const run = async (): Promise<{ code: number | null; out: string }> => {
-        const c = spawn(process.execPath, [SERVE, '--root', root, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8'], { stdio: ['ignore', 'pipe', 'pipe'] })
-        let out = ''; c.stdout.on('data', (d: Buffer) => { out += d.toString() }); c.stderr.on('data', (d: Buffer) => { out += d.toString() })
-        const code = await new Promise<number | null>((r) => c.on('exit', (x) => { r(x) }))
-        return { code, out }
+      const args = (rootDir: string): string[] => [SERVE, '--root', rootDir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8']
+
+      const bad = spawn(process.execPath, args(path.join(t.dir, 'swapped')), { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir })
+      let badOut = ''; bad.stderr.on('data', (d: Buffer) => { badOut += d.toString() })
+      assert.equal(await new Promise((r) => bad.on('exit', (c) => { r(c) })), 2, badOut)
+      assert.match(badOut, /不在工作目录/)
+      await assert.rejects(httpRequest('HEAD', 'http://127.0.0.1:' + port + '/secret.html'), '拒绝启动后端口上没有服务')
+
+      const child = spawn(process.execPath, args(root), { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir })
+      try {
+        await new Promise<void>((resolve, reject) => {
+          child.stdout.on('data', (d: Buffer) => { if (d.toString().includes('已启动')) resolve() })
+          child.on('exit', (c) => { reject(new Error('exited ' + c)) })
+        })
+        assert.equal(child.exitCode, null, '启动后进程仍是本命令自己，没有后台化')
+        assert.equal((await httpRequest('HEAD', 'http://127.0.0.1:' + port + '/proto.html')).status, 200)
+        assert.equal(existsSync(path.join(t.dir, '.preview-server.pid')), false)
+      } finally {
+        const exited = new Promise((r) => child.on('exit', () => { r(null) }))
+        child.kill('SIGTERM'); await exited
       }
-      const first = await run()
-      assert.equal(first.code, 0, first.out); assert.match(first.out, /后台启动/)
-      pid = Number((await readFile(path.join(t.dir, '.preview-server.pid'), 'utf8')).trim())
-      assert.ok(pid > 0)
-      assert.equal((await httpRequest('HEAD', 'http://127.0.0.1:' + port + '/proto.html')).status, 200, '启动命令退出后服务仍在')
-      const second = await run()
-      assert.equal(second.code, 0, second.out); assert.match(second.out, /已有预览服务/)
-    } finally {
-      if (pid) { try { process.kill(pid, 'SIGTERM') } catch { /* 已退出 */ } }
-      await new Promise((r) => setTimeout(r, 300))
-      await t.cleanup()
-    }
+    } finally { await t.cleanup(); await outside.cleanup() }
   })
 })
 

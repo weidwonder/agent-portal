@@ -9,8 +9,7 @@
 import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile, rename, rm, realpath, stat } from 'node:fs/promises'
-import { existsSync, readFileSync, openSync, closeSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import net from 'node:net'
 import { fileURLToPath } from 'node:url'
@@ -21,6 +20,8 @@ const EVENT_TITLE = '页面批注'
 const EVENT_RETRY_MS = 20_000
 const EVENT_MAX_ATTEMPTS = 3
 const ALIVE_CHECK_MS = 30_000
+/** 自检发现链接已结束而退出时的退出码：门户据此区分「链接已结束」与意外退出，前者不重启。 */
+export const LINK_ENDED_EXIT = 3
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
@@ -300,10 +301,14 @@ export function createPreviewServer(opts) {
 
   return {
     server,
-    listen: () => new Promise((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(opts.port, opts.host ?? '0.0.0.0', () => { server.off('error', reject); resolve(server.address()) })
-    }),
+    listen: async () => {
+      // 启动时就固定根目录的真实路径：此后目录被换成符号链接，请求解析出的真实路径落在固定根之外，一律 404。
+      await ensureRoot()
+      return new Promise((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(opts.port, opts.host ?? '0.0.0.0', () => { server.off('error', reject); resolve(server.address()) })
+      })
+    },
     async close() {
       const rels = [...pending.values()]
       for (const e of rels) e.cancel()
@@ -352,52 +357,13 @@ function parseArgs(argv) {
     else if (a === '--allow-cidr') { o.allowCidrs.push(v()); while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) o.allowCidrs.push(argv[++i]) }
     else if (a === '--agent-config') o.agentConfig = v()
     else if (a === '--debounce-ms') o.debounceMs = Number(v())
-    else if (a === '--foreground') o.foreground = true
+    else if (a === '--foreground') continue // 接受并忽略：服务一律在前台运行，由门户托管命令传入以保持兼容
     else throw new Error('未知参数 ' + a)
   }
   if (!o.root) throw new Error('缺少 --root')
   if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) throw new Error('--port 无效')
   if (o.allowCidrs.length === 0) throw new Error('缺少 --allow-cidr')
   return o
-}
-
-/**
- * 手工运行时的后台常驻方式（门户托管走 --foreground，不经这里）：派生一个脱离当前进程组的子进程（--foreground）承载服务，等它开始监听后本进程退出。
- * 原因：代理在一个回合里起预览后，回合要能结束；若服务挂在代理的后台任务下，代理进程会一直等它，回合永远交不了差。
- * 日志与进程号写在预览目录的上一级（工作区根）：.preview-server.log、.preview-server.pid。
- */
-async function daemonize(argv, args) {
-  const dir = path.dirname(path.resolve(args.root))
-  const logFile = path.join(dir, '.preview-server.log')
-  const pidFile = path.join(dir, '.preview-server.pid')
-  const probe = () => new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port: args.port, method: 'HEAD', path: '/', timeout: 1000 }, (res) => { res.resume(); resolve(true) })
-    req.on('error', () => resolve(false)); req.on('timeout', () => { req.destroy(); resolve(false) })
-    req.end()
-  })
-  const fd = openSync(logFile, 'a')
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv, '--foreground'], { detached: true, stdio: ['ignore', fd, fd] })
-  closeSync(fd)
-  let exited = null
-  child.on('exit', (code) => { exited = code ?? 1 })
-  child.unref()
-  for (let i = 0; i < 50; i++) {
-    await new Promise((r) => setTimeout(r, 100))
-    if (exited !== null) break
-    if (await probe()) {
-      await writeFile(pidFile, String(child.pid) + '\n')
-      process.stdout.write('原型预览服务已在后台启动：端口 ' + args.port + '（进程 ' + child.pid + '，日志 ' + logFile + '）\n')
-      process.exit(0)
-    }
-  }
-  if (await probe()) {
-    process.stdout.write('端口 ' + args.port + ' 上已有预览服务在运行，沿用它。\n')
-    process.exit(0)
-  }
-  let tail = ''
-  try { tail = readFileSync(logFile, 'utf8').split('\n').slice(-5).join('\n') } catch { /* 无日志 */ }
-  process.stderr.write('预览服务启动失败' + (exited !== null ? '（退出码 ' + exited + '）' : '（5 秒内未开始监听）') + '：\n' + tail + '\n')
-  process.exit(1)
 }
 
 async function main() {
@@ -410,7 +376,16 @@ async function main() {
     process.stderr.write('用法：node serve.mjs --root <目录> --port <端口> --allow-cidr <网段>... [--agent-config <.portal/agent.json>] [--foreground]\n' + (e && e.message) + '\n')
     process.exit(2)
   }
-  if (!args.foreground) { await daemonize(process.argv.slice(2), args); return }
+  // 服务由门户以宿主身份托管、工作目录是工作区根：根目录的真实路径必须落在工作目录的真实路径之内，
+  // 防止代理把预览目录换成指向工作区外的符号链接，让宿主目录被公开读写。
+  try {
+    const cwdReal = await realpath(process.cwd())
+    const rootReal = await realpath(path.resolve(args.root))
+    if (!within(cwdReal, rootReal)) throw new Error('--root 的真实路径 ' + rootReal + ' 不在工作目录 ' + cwdReal + ' 之内')
+  } catch (e) {
+    process.stderr.write('预览服务拒绝启动：' + (e && e.message) + '\n')
+    process.exit(2)
+  }
   const svc = createPreviewServer({ ...args, agentConfig })
   try { await svc.listen() } catch (e) {
     process.stderr.write('预览服务启动失败：' + (e && e.message) + '\n')
@@ -418,19 +393,19 @@ async function main() {
   }
   process.stdout.write('原型预览服务已启动：端口 ' + args.port + '，根目录 ' + path.resolve(args.root) + (agentConfig ? '' : '（未找到 agent.json，不上报事件）') + '\n')
   let closing = false
-  const bye = () => {
+  const bye = (code = 0) => {
     if (closing) return
     closing = true
-    setTimeout(() => process.exit(0), 5000).unref()
-    svc.close().finally(() => process.exit(0))
+    setTimeout(() => process.exit(code), 5000).unref()
+    svc.close().finally(() => process.exit(code))
   }
-  process.on('SIGINT', bye)
-  process.on('SIGTERM', bye)
-  // 链接被收回或过期后，门户停会话不一定能停到这个已转入后台的服务；服务自己定期问门户，
-  // 链接已结束（401/410）就退出，免得收回的链接仍在局域网上提供工作区内容。连不上门户（重启中）不算结束。
+  process.on('SIGINT', () => bye())
+  process.on('SIGTERM', () => bye())
+  // 门户停服务靠信号；服务另外定期问门户，链接已结束（401/410）就以 LINK_ENDED_EXIT 退出，
+  // 免得门户没能停到它时，收回的链接仍在局域网上提供工作区内容。连不上门户（重启中）不算结束。
   if (agentConfig) {
     const timer = setInterval(async () => {
-      if (await linkEnded(agentConfig)) { process.stderr.write('链接已结束，预览服务退出\n'); clearInterval(timer); bye() }
+      if (await linkEnded(agentConfig)) { process.stderr.write('链接已结束，预览服务退出\n'); clearInterval(timer); bye(LINK_ENDED_EXIT) }
     }, Number(process.env.PREVIEW_ALIVE_CHECK_MS) || ALIVE_CHECK_MS)
   }
 }
