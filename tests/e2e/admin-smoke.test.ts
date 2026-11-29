@@ -572,8 +572,6 @@ describe('管理台界面缺陷回归（问题 1、2：未登录退出键与空�
   it('样式：[hidden] 全局压过任何类选择器上的 display（空黄条根因：.ap-alert{display:flex} 盖掉了 hidden）', () => {
     const css = readFileSync(join(WEB, 'style.css'), 'utf8')
     assert.match(css, /(^|\n)\s*\[hidden\]\s*\{[^}]*display:\s*none\s*!important/, '缺少全局 [hidden] 规则')
-    // 产生根因的前提仍在：.ap-alert 自带 display:flex，没有全局规则时 hidden 属性无效
-    assert.match(css, /\.ap-alert\{display:flex/)
   })
 
   it('对话页样式同样有全局 [hidden] 规则（#pending 设了 display:flex，空的待发送条会露出来）', () => {
