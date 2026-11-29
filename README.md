@@ -1,13 +1,15 @@
 # agent-portal
 
-**一条链接，把本机的 AI 专职代理借给同事用。** 产品经理、测试同事在自己电脑的 AI 客户端（WorkBuddy 等）里打开链接，就能和你机器上一个关在项目副本里的 Claude Code 代理对话，做完一件事：写 PRD、出可点击原型、改完再批注，最后由你一键合回源仓库。
+**把你机器上的 Claude 能力，用一条链接分享给同事和朋友。** 对方在自己电脑的 AI 客户端（WorkBuddy 等）里打开链接，就能和你本机一个受限运行的 Claude Code 专职代理对话，把一件事做完：和产品经理一起写 PRD、出原型，给客户答疑，带着测试同事走一遍测试流程……做什么事由「场景」决定，换个场景就是另一个助手。
 
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?logo=apple)
 ![Tests](https://img.shields.io/badge/tests-559%20%2B%2059%20e2e-brightgreen)
+![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)
 
 - **对方什么都不用装**：链接本身就是「技能」，对方的 AI 读完链接里的说明就知道怎么报到、发话、等回复、收文件。
+- **一个场景一个目录**：场景只是 `scenarios/<名>/` 下的几份说明和工具，核心代码不认识任何场景；写一份说明就多一种助手。
 - **代理碰不到项目以外的东西**：每条链接一份独立的项目克隆，代理会话经 dwc 目录限定启动，外加一段场景改不掉的安全守则。
 - **你始终是最后一道关**：代理拿不准就进你的求助收件箱；你可以随时接管对话、插话、交还；成果只有你确认后才合回源仓库的新分支。
 
@@ -34,7 +36,11 @@ sequenceDiagram
 
 管理台与对话页的样子见定稿原型：[docs/prototype/agent-portal-原型.html](docs/prototype/agent-portal-原型.html)（下载后用浏览器打开）。
 
-## 自带场景：PRD 与原型对话
+## 场景
+
+仓库目前自带一个场景 `prd`，其他用途（客服答疑、远程带测、资料整理……）按下文「写一个新场景」各写一个目录即可。
+
+### 自带：PRD 与原型对话
 
 `scenarios/prd` 让产品经理和代理用业务话对话：代理先读项目现状，分批提问（每题带选项与推荐），写出 PRD，做出可点击的 HTML 原型。对方直接在原型页面上点选元素写批注，代理收到后自动改稿；定稿后 PRD 与原型落进克隆的 `docs/spec/`，由你合回。
 
@@ -111,4 +117,4 @@ npm run test:real   # 连真实 dwc 的用例，需要本机已配置座位
 
 ## 许可证
 
-尚未选定许可证。在仓库所有者选定并加入 `LICENSE` 之前，保留所有权利。
+[PolyForm Noncommercial 1.0.0](LICENSE)：个人学习、研究、爱好与非营利组织可免费使用、修改和分发；**任何商业用途都需要另行购买商业授权**，请在 GitHub 上联系仓库所有者。
