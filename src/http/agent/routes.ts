@@ -130,7 +130,7 @@ export function buildAgentRoutes(f: AgentFacade, opts: AgentRouteOptions = {}): 
     }),
     route('POST', '/agent/actions/:name', async (link, req, p) => {
       const o = await readObject(req.body, ACTION_BODY_LIMIT)
-      return { status: 200, json: await f.runAction(link, p.name, o) }
+      return { status: 200, json: await f.runAction(link, p.name, o, req.signal) }
     }),
     route('PUT', '/agent/status', async (link, req) => {
       const o = await readObject(req.body)

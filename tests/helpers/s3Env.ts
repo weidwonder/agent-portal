@@ -17,7 +17,7 @@ export async function makeEnv(linkOver: Partial<LinkRecord> = {}) {
   const link = await stores.links.create(sampleLink(linkOver))
   const deps: EngineDeps = {
     stores, clock, ids: createIds(), emit: (e) => { events.push(e) }, tick: async (id) => { ticks.push(id) },
-    adminName: async () => '小王', scanText: async (_l, t) => t, limits: { ask_reminder_minutes: 10, ask_escalate_minutes: 30, takeover_idle_minutes: 30 },
+    adminName: async () => '小王', adminDisplayName: () => undefined, forbiddenHits: () => [], scanText: async (_l, t) => t, limits: { ask_reminder_minutes: 10, ask_escalate_minutes: 30, takeover_idle_minutes: 30 },
   }
   return { tmp, clock, stores, events, ticks, link, deps }
 }

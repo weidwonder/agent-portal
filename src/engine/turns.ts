@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { Readable } from 'node:stream'
 import { A, renderT13, T } from '../guard/texts.js'
+import { recordForbidden } from './forbidden.js'
 import type { Stores } from '../store/index.js'
 import type { TurnEngine } from '../types/engine.js'
 import { idleTurn } from '../store/turn.js'
@@ -35,7 +36,7 @@ export interface TurnDeps {
   /** 出站脱敏：返回应当交付的文本（命中时已换成固定等待语并告警）。 */
   scanReply(link: LinkRecord, reply: string): Promise<string>
   /** 场景出站违禁词：返回回复命中的词或片段；没有规则返回空数组。 */
-  forbiddenHits?(link: LinkRecord, text: string): string[]
+  forbiddenHits(link: LinkRecord, text: string): string[]
   usage: UsageGuard
   alert: Alerter
   emit(e: PortalEvent): void
@@ -272,7 +273,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       if (t.deliver_reply) {
         let text = await d.scanReply(link, reply)
         // 场景违禁词在机密与路径脱敏之后查；机密命中（已换成 T07）不再查。命中：第一次追加改写要求并不发，改写后仍命中发 T14。
-        const hits = text === T.T07 ? [] : (d.forbiddenHits?.(link, text) ?? [])
+        const hits = text === T.T07 ? [] : d.forbiddenHits(link, text)
+        if (hits.length > 0) await recordForbidden(stores, link, '回复', hits, text)
         const rewrite = hits.length > 0 && !link.rewrite_pending
         if (rewrite) await requestRewrite(link, hits)
         else {
@@ -302,6 +304,9 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       } else {
         await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text: reply, file_ids: [], client_visible: false, takeover: false, turn: s.round })
       }
+    } else if (t.deliver_reply && link.rewrite_pending) {
+      // 改写回合没有给出回复：待改写标记不留到之后无关的命中上。
+      await stores.links.update(link.id, (l) => { delete l.rewrite_pending })
     }
     await markItems(link.id, t.item_ids, ['sent'], { status: 'done' })
     await setTurn(link.id, { ...idleTurn(), delivered_round: s.round })
@@ -309,6 +314,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     await stores.links.update(link.id, (l) => {
       l.agent.turns += 1; l.agent.running_ms += elapsed; l.agent.last_turn_at = iso(); l.agent.start_failures = 0
       if (l.mode === 'takeover_pending') l.mode = 'manual'
+      if (l.mode === 'manual') delete l.rewrite_pending
     })
     const after = (await stores.links.get(link.id))!
     if (after.mode === 'manual') {

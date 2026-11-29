@@ -182,6 +182,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
 
   const deps: EngineDeps = {
     stores, clock, ids, emit, tick: (id) => turns.tick(id), adminName, scanText: (l, t) => scanText(l, t),
+    adminDisplayName: (l) => scenarios.get(l.scenario)?.admin_display_name, forbiddenHits,
     get limits() { return cfg().limits },
   }
   const asks = createAskEngine(deps)
@@ -393,6 +394,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       stopTimer?.(); stopTimer = null
       turns.dispose()
       await turns.whenIdle()
+      actions.stopAll()
       await hosted.stopAll()
     },
   }

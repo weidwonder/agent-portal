@@ -47,7 +47,7 @@ export interface AgentFacade {
   registerArtifact(link: LinkRecord, req: RegisterRequest): Promise<{ id: string; url?: string; reachable?: boolean }>
   postEvent(link: LinkRecord, ev: { title: string; text: string; dedupe_key?: string }): Promise<{ queued: boolean; merged: boolean }>
   /** 执行场景声明的宿主动作。链接非 active 抛 410，未声明抛 404，超频抛 429。 */
-  runAction(link: LinkRecord, name: string, input: Record<string, unknown>): Promise<{ exit_code: number | null; output: string; timed_out?: true }>
+  runAction(link: LinkRecord, name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<{ exit_code: number | null; output: string; timed_out?: true }>
   /** 覆盖式保存场景进度面板（≤20 行、≤2 KB）；空数组清除。校验失败抛 ValidationError。 */
   setStatus(link: LinkRecord, lines: string[]): Promise<{ lines: number }>
   /** 给管理员的提醒：写 events.log、推管理台与系统通知（告警码 scenario_notice）；每链接每分钟 6 条。 */

@@ -34,7 +34,6 @@ function checkHostActions(raw: unknown, keys: Set<string>, errs: string[]): void
     if (!isStr(a.description)) errs.push(where + '.description must be a non-empty string')
     if (a.timeout_s !== undefined && !intIn(a.timeout_s, 1, 600)) errs.push(where + '.timeout_s must be an integer 1-600')
     if (a.max_output_kb !== undefined && !intIn(a.max_output_kb, 1, 256)) errs.push(where + '.max_output_kb must be an integer 1-256')
-    if (a.max_per_minute !== undefined && !intIn(a.max_per_minute, 1, 600)) errs.push(where + '.max_per_minute must be an integer 1-600')
   }
 }
 
@@ -84,6 +83,10 @@ function checkManifest(dirName: string, raw: unknown): string[] {
   const hs = raw.hosted_service
   if (hs !== undefined) checkCommandVars('hosted_service', isRecord(hs) ? hs.command : undefined, keys, errs)
   if (raw.host_actions !== undefined) checkHostActions(raw.host_actions, keys, errs)
+  const adn = raw.admin_display_name
+  if (adn !== undefined && (!isStr(adn) || Array.from(adn).length > 8 || /[\[\]［］【】\r\n\u0085\u2028\u2029]/.test(adn))) errs.push('admin_display_name must be 1-8 characters without brackets or line breaks')
+  const ro = isRecord(raw.access) && Array.isArray(raw.access.ro) ? raw.access.ro : []
+  for (const p of ro) if (typeof p === 'string' && p.includes('{scenario_data}')) errs.push('access.ro must not contain {scenario_data}')
   return errs
 }
 

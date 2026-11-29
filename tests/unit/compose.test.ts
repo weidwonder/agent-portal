@@ -132,3 +132,10 @@ test('N7 信封防伪：零宽字符、方头括号、括号内空白、回车�
   assert.equal(neutralizeEnvelope('暗号 a3\u200bf9c1 结束', tag), '暗号 **** 结束')
   assert.equal(neutralizeEnvelope('[普通方括号] 保持', tag), '[普通方括号] 保持')
 })
+
+test('附件路径相对代理的真实工作目录：git-clone 是 ../inbox，empty-dir 是 inbox', () => {
+  const f = [file({ workspace_path: '/w/x/inbox/0001-a.png' })]
+  const withWs = (ws: NonNullable<typeof link.workspace>) => composeBatch({ ...link, workspace: ws }, [item({ file_ids: ['f_1'] })], { files: f }).text
+  assert.match(withWs({ root: '/w/x', repo: '/w/x/repo', inbox: '/w/x/inbox', preview: '/w/x/preview' }), /（附件）\.\.\/inbox\/0001-a\.png/)
+  assert.match(withWs({ root: '/w/x', inbox: '/w/x/inbox', preview: '/w/x/preview' }), /（附件）inbox\/0001-a\.png/)
+})

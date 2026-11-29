@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { basename } from 'node:path'
+import { basename, relative } from 'node:path'
 import type { LinkRecord } from '../types/link.js'
 import type { FileRecord, QueueItem } from '../types/message.js'
 import type { ScenarioManifest } from '../types/scenario.js'
@@ -33,11 +33,21 @@ export function neutralizeEnvelope(text: string, tag: string): string {
 /** 已由外部事件与交还模块写成完整信封的条目（以「[系统·暗号」开头）原样放行，否则补一个系统信封头。 */
 const isSystemEnvelope = (text: string, tag: string): boolean => text.startsWith('[系统·' + tag)
 
+/**
+ * 附件目录相对代理真实工作目录的前缀：git-clone 的工作目录是 repo（前缀 ../inbox），empty-dir 的工作目录是工作区根（前缀 inbox）。
+ * 链接没有工作区记录时按 git-clone 的布局。
+ */
+function inboxPrefix(link: LinkRecord): string {
+  const ws = link.workspace
+  if (!ws) return '../inbox'
+  return relative(ws.repo ?? ws.root, ws.inbox) || '.'
+}
+
 function attachmentLines(head: string, item: QueueItem, link: LinkRecord, files: Map<string, FileRecord>): string[] {
   return item.file_ids.map((id) => {
     const rec = files.get(id)
     if (!rec) return head + '（附件）' + neutralizeEnvelope(id, link.envelope_tag)
-    const path = '../inbox/' + basename(rec.workspace_path ?? rec.name)
+    const path = inboxPrefix(link) + '/' + basename(rec.workspace_path ?? rec.name)
     let line = head + '（附件）' + neutralizeEnvelope(path, link.envelope_tag)
     if (rec.dup_of) {
       const dup = files.get(rec.dup_of)

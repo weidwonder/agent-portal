@@ -26,7 +26,7 @@ const problems = async (over: Record<string, unknown>, files?: Record<string, st
 }
 
 test('host_actions：合法声明通过，可用 {scenario_data} 与 {params.*}', async () => {
-  const m = await load({ host_actions: { go_1: { command: ['{node_path}', '{scenario_dir}/a.mjs', '{scenario_data}', '{params.who}'], description: '做事', timeout_s: 5, max_output_kb: 2, max_per_minute: 3 } } })
+  const m = await load({ host_actions: { go_1: { command: ['{node_path}', '{scenario_dir}/a.mjs', '{scenario_data}', '{params.who}'], description: '做事', timeout_s: 5, max_output_kb: 2 } } })
   assert.equal(m.get('x')!.host_actions!.go_1.timeout_s, 5)
 })
 
@@ -36,9 +36,9 @@ test('host_actions：名字、命令、说明、数值范围、未知变量逐�
     a: { command: [], description: 'd' },
     b: { command: ['x', '{nope}'], description: 'd' },
     c: { command: ['x'] },
-    d: { command: ['x'], description: 'd', timeout_s: 0, max_output_kb: 1000, max_per_minute: 1.5 },
+    d: { command: ['x'], description: 'd', timeout_s: 0, max_output_kb: 1000 },
   } })
-  for (const s of ['Bad-Name: name must match', 'host_actions.a.command must be', 'unknown template variable {nope}', 'host_actions.c.description', 'host_actions.d.timeout_s', 'host_actions.d.max_output_kb', 'host_actions.d.max_per_minute']) assert.ok(msg.includes(s), s + '\n' + msg)
+  for (const s of ['Bad-Name: name must match', 'host_actions.a.command must be', 'unknown template variable {nope}', 'host_actions.c.description', 'host_actions.d.timeout_s', 'host_actions.d.max_output_kb']) assert.ok(msg.includes(s), s + '\n' + msg)
   assert.ok((await problems({ host_actions: [] })).includes('host_actions must be an object'))
 })
 
@@ -51,6 +51,18 @@ test('outbound_forbidden：读文件并编译；缺文件、坏 JSON、坏正则
   assert.ok((await problems({ outbound_forbidden: { file: '{scenario_dir}/f.json' } }, { 'f.json': '{"patterns":["("]}' })).includes('无效正则'))
   assert.ok((await problems({ outbound_forbidden: { file: '{workspace}/f.json' } })).includes('only {scenario_dir}'))
   assert.ok((await problems({ outbound_forbidden: {} })).includes('outbound_forbidden.file'))
+})
+
+test('admin_display_name：1–8 个字、不含方括号与换行；access.ro 不得含 {scenario_data}', async () => {
+  assert.equal((await load({ admin_display_name: '助理' })).get('x')!.admin_display_name, '助理')
+  for (const bad of ['', '一二三四五六七八九', 'a[b', 'a］', '【x】', 'a\nb', 5]) assert.ok((await problems({ admin_display_name: bad })).includes('admin_display_name'), String(bad))
+  assert.ok((await problems({ access: { ro: ['{scenario_data}/x'] } })).includes('{scenario_data}'))
+})
+
+test('outbound_forbidden：strict_patterns 也在加载期编译', async () => {
+  const ok = await load({ outbound_forbidden: { file: '{scenario_dir}/f.json' } }, { 'f.json': JSON.stringify({ strict_patterns: ['【[^】]*】'] }) })
+  assert.equal(forbiddenRulesOf(ok.get('x'))!.strictPatterns.length, 1)
+  assert.ok((await problems({ outbound_forbidden: { file: '{scenario_dir}/f.json' } }, { 'f.json': '{"strict_patterns":["("]}' })).includes('strict_patterns'))
 })
 
 test('动作清单：没有声明为空串；有声明列出名字、说明与时限', () => {

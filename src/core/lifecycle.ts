@@ -45,6 +45,7 @@ export async function endLink(core: Core, id: string, reason: 'expired' | 'revok
   if (!ended) return null
   if (!(await core.stopSession(ended))) await markStopPending(core, id, true)
   await core.hosted.stop(id)
+  core.actions.cancelLink(id)
   if (reason === 'expired') await core.alert('expired', id, '链接已到期')
   await refreshSelfTestBanner(core)
   return ended
@@ -129,6 +130,7 @@ export async function restoreLink(core: Core, id: string): Promise<void> {
 /** 保留期满：确认会话已停后清理工作区并释放端口，状态 cleaned；存档、往来文件、求助记录保留。 */
 async function cleanupLink(core: Core, link: LinkRecord): Promise<void> {
   await core.hosted.stop(link.id)
+  core.actions.cancelLink(link.id)
   if (!(await core.stopSession(link))) { await core.alert('cleanup_failed', link.id, '会话未能停止，工作区与端口保留'); return }
   try {
     await withLink(link.id, async () => {

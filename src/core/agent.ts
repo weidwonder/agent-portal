@@ -5,6 +5,8 @@ import type { ArtifactRecord } from '../types/message.js'
 import type { LinkRecord } from '../types/link.js'
 import { A, T } from '../guard/texts.js'
 import { clip } from '../engine/external.js'
+import { recordForbidden } from '../engine/forbidden.js'
+import { createWindowLimiter } from '../util/ratelimit.js'
 import { EngineError, HttpError, TooLargeError, ValidationError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import { safeJoin, sanitizeFileName } from '../util/safepath.js'
@@ -45,9 +47,20 @@ export function createAgentFacade(core: Core): AgentFacade {
     return cur
   }
 
-  /** 违禁词命中后已要求改写、等改写后的 say 的链接。 */
-  const sayRewrite = new Set<string>()
-  const noticeTimes = new Map<string, number[]>()
+  const noticeLimiter = createWindowLimiter(NOTICE_LIMIT, NOTICE_WINDOW_MS)
+
+  /** 对方可见的代理文字（说明、标题）过场景违禁词：命中即 422，让代理改写后重发；机密命中已换成 T07 的不再查。 */
+  async function rejectForbidden(link: LinkRecord, where: string, text: string): Promise<void> {
+    if (!text) return
+    const hits = text === T.T07 ? [] : core.forbiddenHits(link, text)
+    if (hits.length === 0) return
+    await recordForbidden(stores, link, where, hits, text)
+    await core.alert('outbound_forbidden', link.id, A.outboundForbidden(link.label, hits, false))
+    throw new ValidationError([where + ' 含有不能发给对方的内容（' + hits.slice(0, 5).join('、') + '），没有发出。请去掉这些内容后重试。'])
+  }
+
+  const setRewritePending = (id: string, on: boolean): Promise<LinkRecord> =>
+    withLink(id, () => stores.links.update(id, (l) => { if (on) l.rewrite_pending = true; else delete l.rewrite_pending }))
 
   /** 把一条对方可见的代理文字写进存档（出站脱敏之后）；持链接锁保证 seq 连续。scanned 为真表示调用方已做过出站脱敏。 */
   async function deliver(link: LinkRecord, text: string, fileIds: string[], kind: 'chat' | 'file', scanned = false): Promise<number> {
@@ -78,13 +91,18 @@ export function createAgentFacade(core: Core): AgentFacade {
       const cur = await active(link)
       const safe = await core.scanText(cur, text)
       const hits = safe === T.T07 ? [] : core.forbiddenHits(cur, safe)
-      if (hits.length === 0) { sayRewrite.delete(cur.id); return { seq: await deliver(cur, safe, [], 'chat', true) } }
-      if (!sayRewrite.has(cur.id)) {
-        sayRewrite.add(cur.id)
+      if (hits.length === 0) {
+        if (cur.rewrite_pending) await setRewritePending(cur.id, false)
+        return { seq: await deliver(cur, safe, [], 'chat', true) }
+      }
+      await recordForbidden(stores, cur, 'say', hits, safe)
+      // 与回合回复共用 link.rewrite_pending：第一次命中置标记并要求改写，之后仍命中发 T14 并清除标记。
+      if (!cur.rewrite_pending) {
+        await setRewritePending(cur.id, true)
         await core.alert('outbound_forbidden', cur.id, A.outboundForbidden(cur.label, hits, false))
         throw new ValidationError([A.rewriteRequest(hits)])
       }
-      sayRewrite.delete(cur.id)
+      await setRewritePending(cur.id, false)
       await core.alert('outbound_forbidden', cur.id, A.outboundForbidden(cur.label, hits, true))
       return { seq: await deliver(cur, T.T14, [], 'chat', true) }
     },
@@ -104,6 +122,7 @@ export function createAgentFacade(core: Core): AgentFacade {
       }
       if ((await core.usage.checkUpload(cur, w.bytes)) !== 'ok') { await rm(w.path, { force: true }); throw new TooLargeError(max) }
       const safeNote = note ? await core.scanText(cur, note) : ''
+      try { await rejectForbidden(cur, '文件说明', safeNote) } catch (e) { await rm(w.path, { force: true }); throw e }
       await withLink(cur.id, async () => {
         await active(cur)
         await stores.files.add(cur.id, { id, name: clean, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client', ...(safeNote ? { note: safeNote } : {}) })
@@ -116,6 +135,8 @@ export function createAgentFacade(core: Core): AgentFacade {
     async registerArtifact(link, req: RegisterRequest) {
       const cur = await active(link)
       const at = core.clock.now().toISOString()
+      await rejectForbidden(cur, '产物标题', await core.scanText(cur, req.title))
+      await rejectForbidden(cur, '产物说明', await core.scanText(cur, req.note))
       if (req.kind === 'file') {
         const f = await stores.files.get(cur.id, req.file_id)
         if (!f || f.direction !== 'agent_to_client' || f.deleted_at) throw new ValidationError(['file_id 不是本链接发给对方的文件：' + req.file_id])
@@ -147,7 +168,7 @@ export function createAgentFacade(core: Core): AgentFacade {
 
     postEvent: (link, ev) => core.external.post(link, ev),
 
-    runAction: (link, name, input) => core.actions.run(link, name, input),
+    runAction: (link, name, input, signal) => core.actions.run(link, name, input, signal),
 
     async setStatus(link, raw) {
       const lines = raw.flatMap((s) => s.split(/\r\n|[\r\n\u0085\u2028\u2029]/))
@@ -170,9 +191,7 @@ export function createAgentFacade(core: Core): AgentFacade {
     async notice(link, text) {
       const cur = await active(link)
       const now = core.clock.now().getTime()
-      const times = (noticeTimes.get(cur.id) ?? []).filter((t) => t > now - NOTICE_WINDOW_MS)
-      if (times.length >= NOTICE_LIMIT) { noticeTimes.set(cur.id, times); throw new EngineError(429, 'too many notices') }
-      times.push(now); noticeTimes.set(cur.id, times)
+      if (!noticeLimiter.hit(cur.id, now)) throw new EngineError(429, 'too many notices')
       await core.alert('scenario_notice', cur.id, clip(text.replace(/\s+/g, ' ').trim(), NOTICE_MAX_CHARS))
       return { ok: true }
     },
