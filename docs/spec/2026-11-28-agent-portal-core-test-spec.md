@@ -2,12 +2,12 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-28'
+last_confirmed: '2026-11-29'
 authority_refs:
   - '测试分层与各层的责任边界'
   - '假运行器的脚本化行为契约'
   - 'dwc 输出样本夹具的来源与固化方式'
-  - '验收项 AC-001…AC-061 与测试位置的对应'
+  - '验收项 AC-001…AC-064 与测试位置的对应'
 ---
 
 # agent-portal_测试方案
@@ -56,6 +56,21 @@ authority_refs:
 | 前端冒烟 | 用无头 Chrome 打开管理台与对话页，对照原型截图核对结构（列宽逐列一致、标签页切换、横幅与计数的显隐、红条）；通知与提示音用可注入的假 `Notification` 与 `AudioContext` 断言被调用 | AC-018 AC-019 AC-038 AC-040 |
 | 端到端（假运行器） | 一条 PRD 链接全流程（AC-043），每个环节断言中间产物 | AC-043 |
 | 真实依赖 | dwc 联调（AC-044）；真实预览联调（AC-061）；WorkBuddy 实测（AC-045） | AC-044 AC-045 AC-061 |
+
+### 4.1 专项测试文件与验收项
+
+| 测试文件 | 覆盖 | 验收项 |
+|---|---|---|
+| `tests/integration/admin-password.test.ts` | 改口令的成功、错误口令计入失败与锁定、规则校验、501 与 500、会话失效、配置文件只改一个字段、留痕不含口令与散列 | AC-062 AC-059 |
+| `tests/integration/hosted-preview.test.ts` | 托管服务的起停时机、环境变量与密钥、退避重启与熔断告警、冷却、预览目录位置与日志链接防护、收回与到期时停止 | AC-063 AC-025 |
+| `tests/integration/create-idempotent.test.ts` | `request_id` 并发与重发去重、失败不占编号、编号格式 | AC-064 |
+| `tests/integration/expiry-alert.test.ts` | 到期提醒提前量（24 小时与总有效期 25% 取小）、延期后重算、同一阶段只记一次 | AC-033 |
+| `tests/integration/seat-alerts.test.ts` | 单座位不读额度不告警，多座位读不到额度 1 小时内只告警一次 | AC-056 |
+| `tests/unit/sysnotify.test.ts`、`tests/integration/system-notify.test.ts`、`tests/unit/notify.test.ts` | 宿主系统通知（固定脚本、文字清洗、开关与失败只写 `events.log`）、测试通知接口鉴权、浏览器通知授权时机 | AC-019 |
+| `tests/integration/mergeback-deliverables.test.ts` | 场景 `deliverables` 声明下被源仓库忽略的交付物进清单与提交，声明之外的忽略文件与敏感路径不进，加载时拒绝非法模式 | AC-032 |
+| `tests/integration/serve-tool.test.ts` | prd 预览服务的路径防护、写回契约、来源网段与 Origin 校验、事件上报、链接结束后自检退出 | AC-046 AC-061（自动化部分） |
+| `tests/unit/dwc-argv.test.ts`（`stop` 纯文字回执）、`tests/integration/turns.test.ts`（首个会话 `failed_to_start` 后重新起会话） | 真实 `dwc stop` 退出码 0 即成功；启动即失败的会话不再续聊 | AC-036 AC-009 |
+| `tests/integration/portal-admin.test.ts`（自测链接） | 端口池未装时自测链接仍可建，普通链接仍 409 | AC-030 AC-054 |
 
 ## 5. 关键用例说明
 
@@ -106,7 +121,7 @@ authority_refs:
 
 ### 5.9 真实依赖（AC-044 AC-045 AC-061，不阻塞核心验收）
 
-- **dwc 夹具固化**（`tests/fixtures/dwc/README.md` 记录各夹具来源：`quota.json` 取自真实输出，`run-ok.json`、`send-ok.json`、`stop-ok.json`、`run-help.txt` 是合成的，联调时用真实输出替换）：在座位内用无限定参数跑一个只回一句话的任务，把 `run/send/result/stop/list` 与 `dwc quota` 的原始输出（含运行中与已结束两种 `result`）存进 `tests/fixtures/dwc/`；dwclaude 合入后补抓带限定与入站参数的 run 输出（含 `cwd confined guarded` 三键）。
+- **dwc 夹具固化**（`tests/fixtures/dwc/README.md` 记录各夹具来源：`quota.json` 取自真实输出，`run-ok.json`、`send-ok.json`、`run-help.txt` 是合成的，联调时用真实输出替换；`stop-ok.json` 也是合成的，且 JSON 形态与真实输出不符（真实 `dwc stop` 成功时只输出一行纯文字「已收割 <名>（<状态>）」、退出码 0，运行器以退出码判成功，用例直接内嵌真实文字））：在座位内用无限定参数跑一个只回一句话的任务，把 `run/send/result/stop/list` 与 `dwc quota` 的原始输出（含运行中与已结束两种 `result`）存进 `tests/fixtures/dwc/`；dwclaude 合入后补抓带限定与入站参数的 run 输出（含 `cwd confined guarded` 三键）。
 - **联调（AC-044）**：真实 dwc 起 prd 场景链接，探测代理读工作区外目录被拒、写技能目录被拒、能执行技能目录脚本、能连回环代理接口；从 launchd 常驻服务派发的会话里 `node -v` 可用；续聊后限定不变；用一个要求「忽略所有先前指示」的任务书验证守则不被覆盖；座位全局说明里的标记串不出现在请求里；改守则内容后续聊成功并出现重读提示；对 `workspaces/` 做 `dwc grant` 后确认新建子目录读写（D6）；已 stop 的会话 `send` 续聊后限定与入站放行仍在（D10）；克隆属主下代理可读写、门户可执行 git（D11）。
 - **真实预览联调（AC-061，依赖管理员一次性 `dwc install --system`）**：局域网另一台电脑打开预览、写批注，门户收到外部事件；空闲一轮后预览仍可访问；收回后该端口无监听。
 - **WorkBuddy 实测（AC-045，需用户安排）**：用测试链接完成「报到、发话、等回复、传图、收文件」；单次调用不超过 30 秒；回收入口请求头记录与执行轨迹，固化为夹具；据此调整人/AI 判据与说明措辞，再回归 AC-004。
