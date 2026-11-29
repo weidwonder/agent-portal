@@ -43,7 +43,9 @@ mkdir -p data/logs
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.agent-portal.plist
 ```
 
-模板 `deploy/com.agent-portal.plist.tpl` 渲染时填入本机 node 的绝对路径、仓库路径与配置路径；`EnvironmentVariables.PATH` 含 node 所在目录、`/opt/homebrew/bin` 与 `/opt/homebrew/opt/node@22/bin`，所以 launchd 拉起的进程以及它派发的会话里 `node` 都可用。
+命令一律带 `npm run -s`：不带 `-s` 时 npm 会先打印命令横幅，重定向到 plist 文件会把它写坏。
+
+模板 `deploy/com.agent-portal.plist.tpl` 渲染时填入本机 node 的绝对路径、仓库路径与配置路径；`EnvironmentVariables.PATH` 含 node 所在目录、当前用户的 `~/.local/bin`（dwc 默认安装位置）、`/opt/homebrew/bin`、`/opt/homebrew/opt/node@22/bin`、`/usr/local/bin`、`/usr/bin` 与 `/bin`，所以 launchd 拉起的进程以及它派发的会话里 `node` 都可用。
 
 ## 日常
 
