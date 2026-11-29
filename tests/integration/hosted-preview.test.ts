@@ -4,7 +4,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { copyFile, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { renderCommand } from '../../src/core/hosted.js'
+import { LINK_ENDED_EXIT, renderCommand, SERVE_REFUSED_EXIT } from '../../src/core/hosted.js'
 import { loadScenarios } from '../../src/scenario/registry.js'
 import type { PortalEvent } from '../../src/types/events.js'
 import { agentCli, drive, makeEnv, newLink, sleep, type Env, type NewLink } from '../helpers/portalEnv.js'
@@ -239,7 +239,12 @@ test('日志超过上限时轮转成 .1，只留一份旧的', { timeout: 60_000
     for (let i = 0; i < 2; i++) {
       const pid = await lastPid(l.root)
       process.kill(pid, 'SIGKILL')
-      await drive(e, async () => (await lastPid(l.root)) !== pid && await reachable(l.port), { what: '重启', stepMs: 10 })
+      await drive(e, async () => {
+        const p = await lastPid(l.root)
+        let alive = true
+        try { process.kill(p, 0) } catch { alive = false }
+        return p !== pid && alive && await reachable(l.port)
+      }, { what: '重启', stepMs: 10 })
       await sleep(40)
     }
     assert.match(await readFile(join(l.root, '.preview-server.log.1'), 'utf8'), /托管服务/)
@@ -265,7 +270,7 @@ test('工作区 agent.json 被换成指向别处：托管服务上报事件仍�
   await new Promise<void>((r) => evil.listen(0, '127.0.0.1', r))
   const t = await makeTmp('hosted-tamper')
   const serve = join(import.meta.dirname, '..', '..', 'scenarios', 'prd', 'tools', 'serve.mjs')
-  const e = await makeEnv({ portal: { hosted: FAST, scenariosDir: await probeScenarios(t.dir, ['{node_path}', serve, '--root', '{preview_dir}', '--port', '{preview_port}', '--allow-cidr', '127.0.0.0/8', '--debounce-ms', '100', '--foreground']) } })
+  const e = await makeEnv({ portal: { hosted: FAST, scenariosDir: await probeScenarios(t.dir, ['{node_path}', serve, '--root', '{preview_dir}', '--port', '{preview_port}', '--allow-cidr', '127.0.0.0/8', '--debounce-ms', '100']) } })
   try {
     const l = await newLink(e)
     await drive(e, async () => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).status === 'active', { what: '链接就绪' })
@@ -284,4 +289,60 @@ test('工作区 agent.json 被换成指向别处：托管服务上报事件仍�
     await sleep(300)
     assert.deepEqual(hits, [], '被换掉的地址收不到任何请求')
   } finally { await new Promise<void>((r) => { evil.close(() => { r() }) }); await e.close(); await t.cleanup() }
+})
+
+test('预览目录不合格：连续多次 register 只发一条告警，链接事件每次都记', { timeout: 60_000 }, async () => {
+  const e = await makeEnv({ portal: { hosted: FAST } })
+  const outside = await makeTmp('hosted-outside')
+  const alerts: PortalEvent[] = []
+  e.portal.core.subscribe((x) => { if (x.type === 'alert' && x.code === 'hosted_service_failed') alerts.push(x) })
+  try {
+    const l = await newLink(e)
+    await drive(e, async () => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).status === 'active', { what: '链接就绪' })
+    await rm(join(l.root, 'preview'), { recursive: true, force: true })
+    await symlink(outside.dir, join(l.root, 'preview'))
+    for (let i = 0; i < 3; i++) assert.equal((await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '说明'])).code, 0)
+    assert.equal(alerts.length, 1)
+    assert.equal((await e.portal.core.stores.events.read(l.id)).filter((x) => x.kind === 'hosted_service_refused').length, 3)
+    assert.equal((await eventsLog(e)).split('\n').filter((x) => x.includes('hosted_service_failed')).length, 1)
+  } finally { await e.close(); await outside.cleanup() }
+})
+
+/** 起一个启动后立刻以指定退出码退出的托管服务，返回启动次数与链接事件种类。 */
+async function exitingService(code: number): Promise<{ starts: number; kinds: string[]; alerts: number; again: number }> {
+  const t = await makeTmp('hosted-exit')
+  const probe = join(t.dir, 'probe.mjs')
+  await writeFile(probe, 'process.exit(' + code + ')\n')
+  const e = await makeEnv({ portal: { hosted: { ...FAST, restartDelaysMs: [20] }, scenariosDir: await probeScenarios(t.dir, ['{node_path}', probe]) } })
+  const alerts: PortalEvent[] = []
+  e.portal.core.subscribe((x) => { if (x.type === 'alert') alerts.push(x) })
+  try {
+    const l = await newLink(e)
+    await drive(e, async () => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).status === 'active', { what: '链接就绪' })
+    await mkdir(join(l.root, 'preview'), { recursive: true })
+    await e.portal.core.hosted.ensure((await e.portal.core.stores.links.get(l.id))!)
+    await sleep(500) // 若会退避重启，20 毫秒的间隔足够再起几次
+    const kinds = (await e.portal.core.stores.events.read(l.id)).map((x) => x.kind)
+    const first = (await starts(l.root)).length
+    await e.portal.core.hosted.ensure((await e.portal.core.stores.links.get(l.id))!)
+    await sleep(200)
+    return { starts: first, kinds, alerts: alerts.length, again: (await starts(l.root)).length }
+  } finally { await e.close(); await t.cleanup() }
+}
+
+test('托管服务以「链接已结束」退出码退出：不重启、不告警，记 hosted_service_link_ended', { timeout: 60_000 }, async () => {
+  const r = await exitingService(LINK_ENDED_EXIT)
+  assert.equal(r.starts, 1)
+  assert.ok(r.kinds.includes('hosted_service_link_ended'))
+  assert.ok(!r.kinds.includes('hosted_service_restart'))
+  assert.equal(r.alerts, 0)
+})
+
+test('托管服务以「拒绝启动」退出码退出：不退避重启，按拒绝告警一次；冷却内再登记不重起', { timeout: 60_000 }, async () => {
+  const r = await exitingService(SERVE_REFUSED_EXIT)
+  assert.equal(r.starts, 1)
+  assert.ok(r.kinds.includes('hosted_service_refused'))
+  assert.ok(!r.kinds.includes('hosted_service_restart'))
+  assert.equal(r.alerts, 1)
+  assert.equal(r.again, 1, '冷却内再 ensure 不再启动')
 })

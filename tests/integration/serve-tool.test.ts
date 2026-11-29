@@ -11,6 +11,7 @@ import { FakeClock } from '../helpers/fakeClock.js'
 import { makeTmp } from '../helpers/tmpData.js'
 import { makeGitRepo } from '../helpers/gitFixture.js'
 import { httpRequest } from '../helpers/httpClient.js'
+import { LINK_ENDED_EXIT, SERVE_REFUSED_EXIT } from '../../src/core/hosted.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const SERVE = path.resolve(here, '../../scenarios/prd/tools/serve.mjs')
@@ -21,6 +22,8 @@ interface Mod {
   createPreviewServer(opts: Record<string, unknown>): Service
   ipInCidrs(ip: string, cidrs: unknown[]): boolean
   parseCidr(text: string): unknown
+  LINK_ENDED_EXIT: number
+  SERVE_REFUSED_EXIT: number
 }
 let baseHtml = ''
 /** 事件走真实的本机 HTTP，假时钟推进后要等请求落地。 */
@@ -323,7 +326,7 @@ describe('serve.mjs 命令行', () => {
       await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
       const port = (probe.address() as net.AddressInfo).port
       await new Promise<void>((r) => { probe.close(() => { r() }) })
-      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8', '--foreground'], { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir })
+      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8'], { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir })
       await new Promise<void>((resolve, reject) => {
         child.stdout.on('data', (d: Buffer) => { if (d.toString().includes('已启动')) resolve() })
         child.on('exit', (c) => { reject(new Error('exited ' + c)) })
@@ -356,7 +359,7 @@ describe('serve.mjs 命令行', () => {
     } finally { await new Promise<void>((r) => { api.close(() => { r() }) }); await t.cleanup() }
   })
 
-  test('不带 --foreground 也在前台运行（不后台化、不写进程号文件）；--root 的真实路径落在工作目录之外时拒绝启动', async () => {
+  test('服务在前台运行（不后台化、不写进程号文件）；--root 的真实路径落在工作目录之外时以拒绝专用退出码退出', async () => {
     const t = await makeTmp('serve-fg')
     const outside = await makeTmp('serve-outside')
     try {
@@ -372,7 +375,7 @@ describe('serve.mjs 命令行', () => {
 
       const bad = spawn(process.execPath, args(path.join(t.dir, 'swapped')), { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir })
       let badOut = ''; bad.stderr.on('data', (d: Buffer) => { badOut += d.toString() })
-      assert.equal(await new Promise((r) => bad.on('exit', (c) => { r(c) })), 2, badOut)
+      assert.equal(await new Promise((r) => bad.on('exit', (c) => { r(c) })), SERVE_REFUSED_EXIT, badOut)
       assert.match(badOut, /不在工作目录/)
       await assert.rejects(httpRequest('HEAD', 'http://127.0.0.1:' + port + '/secret.html'), '拒绝启动后端口上没有服务')
 
@@ -391,6 +394,17 @@ describe('serve.mjs 命令行', () => {
       }
     } finally { await t.cleanup(); await outside.cleanup() }
   })
+})
+
+test('serve.mjs 与门户各存一份的退出码值相等', () => {
+  assert.equal(mod.LINK_ENDED_EXIT, LINK_ENDED_EXIT)
+  assert.equal(mod.SERVE_REFUSED_EXIT, SERVE_REFUSED_EXIT)
+  assert.notEqual(LINK_ENDED_EXIT, SERVE_REFUSED_EXIT)
+})
+
+test('serve.mjs 不再接受 --foreground', async () => {
+  const c = spawn(process.execPath, [SERVE, '--root', '.', '--port', '1', '--allow-cidr', '127.0.0.0/8', '--foreground'], { stdio: 'ignore' })
+  assert.equal(await new Promise((r) => c.on('exit', (x) => { r(x) })), 2)
 })
 
 describe('prd 场景目录', () => {
@@ -419,7 +433,8 @@ describe('prd 场景目录', () => {
     assert.ok(instruction.includes('register --kind preview') && instruction.includes('{preview_dir}') && instruction.includes('{preview_url}'))
     const cmd = (m.hosted_service as { command: string[] }).command
     assert.deepEqual(cmd.slice(0, 2), ['{node_path}', '{scenario_dir}/tools/serve.mjs'])
-    for (const flag of ['--root', '--port', '--allow-cidr', '--foreground']) assert.ok(cmd.includes(flag), flag)
+    for (const flag of ['--root', '--port', '--allow-cidr']) assert.ok(cmd.includes(flag), flag)
+    assert.ok(!cmd.includes('--foreground'), '服务只在前台运行，没有这个参数')
     assert.ok(!cmd.includes('--agent-config'), '接口地址与密钥由门户用环境变量交给服务，不读工作区 agent.json')
     assert.ok(instruction.includes('{skills_dir}'))
     for (const secret of ['{token}', '{agent_key}', '{admin_name}']) assert.ok(!instruction.includes(secret))
