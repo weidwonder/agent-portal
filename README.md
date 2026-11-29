@@ -1,0 +1,114 @@
+# agent-portal
+
+**一条链接，把本机的 AI 专职代理借给同事用。** 产品经理、测试同事在自己电脑的 AI 客户端（WorkBuddy 等）里打开链接，就能和你机器上一个关在项目副本里的 Claude Code 代理对话，做完一件事：写 PRD、出可点击原型、改完再批注，最后由你一键合回源仓库。
+
+![Node](https://img.shields.io/badge/node-%E2%89%A522-339933?logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?logo=apple)
+![Tests](https://img.shields.io/badge/tests-559%20%2B%2059%20e2e-brightgreen)
+
+- **对方什么都不用装**：链接本身就是「技能」，对方的 AI 读完链接里的说明就知道怎么报到、发话、等回复、收文件。
+- **代理碰不到项目以外的东西**：每条链接一份独立的项目克隆，代理会话经 dwc 目录限定启动，外加一段场景改不掉的安全守则。
+- **你始终是最后一道关**：代理拿不准就进你的求助收件箱；你可以随时接管对话、插话、交还；成果只有你确认后才合回源仓库的新分支。
+
+## 它是怎么工作的
+
+```mermaid
+sequenceDiagram
+    participant PM as 对方（WorkBuddy）
+    participant P as agent-portal（你的 Mac）
+    participant A as 专职代理（dwc 限定会话）
+    participant You as 你（管理台）
+    You->>P: 新建链接（场景 + 项目 + 分支 + 有效期）
+    P->>P: 克隆项目到独立工作区
+    PM->>P: 打开链接，按说明报到、发话
+    P->>A: 起会话，注入安全守则 + 场景说明
+    A-->>P: 回复 / 发文件 / 登记原型
+    P-->>PM: 转交回复，原型局域网链接
+    PM->>P: 在原型页面上写批注
+    P->>A: 批注事件，代理按批注改稿
+    A->>You: 拿不准的事进求助收件箱
+    You->>P: 收回链接，确认合回
+    P->>P: 成果提交到源仓库新分支 portal/<链接>
+```
+
+管理台与对话页的样子见定稿原型：[docs/prototype/agent-portal-原型.html](docs/prototype/agent-portal-原型.html)（下载后用浏览器打开）。
+
+## 自带场景：PRD 与原型对话
+
+`scenarios/prd` 让产品经理和代理用业务话对话：代理先读项目现状，分批提问（每题带选项与推荐），写出 PRD，做出可点击的 HTML 原型。对方直接在原型页面上点选元素写批注，代理收到后自动改稿；定稿后 PRD 与原型落进克隆的 `docs/spec/`，由你合回。
+
+一次真实端测的节奏（座位 2nd，项目 DemoProject）：第一轮约 20 秒给出现状与第一批问题，约 70 秒出 PRD 草稿与原型，页面批注约 20 秒后触发代理改稿。
+
+## 前置条件
+
+- macOS，Node 22 以上（`node -v`）。常驻靠 launchd，系统通知靠 `osascript`。
+- 已安装 dwclaude 的 `dwc`，当前用户能执行 `dwc sub run --help`；代理会话只经 dwc 启动。
+- 要让对方打开原型，需要按 [deploy/README.md](deploy/README.md) 用 dwc 的 pf 锚点放行预览端口池。
+
+## 快速上手
+
+在仓库根执行（bash/zsh）：
+
+```sh
+npm ci                                   # 没有构建步骤，入口由 tsx 直接加载 TypeScript
+cp config.example.json config.json       # 填 public_base、projects、skills_dir、runner.dwc.seats
+printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --config config.json
+npm run -s cli -- check-config --config config.json
+npm start                                # 前台试跑；常驻部署见 deploy/README.md
+```
+
+浏览器打开 `http://127.0.0.1:7301/admin/` 登录管理台，点「新建链接」，把生成的链接发给对方。对方的 AI 客户端读到链接内容就会开始工作；没有 AI 客户端时，对方也可以在浏览器里直接打开链接对话。
+
+## 配置要点
+
+`config.json` 的完整样例见 [config.example.json](config.example.json)，下面是必须按本机填写的几项：
+
+| 键 | 说明 | 样例默认值 |
+|---|---|---|
+| `public_base` | 发给对方的链接前缀（局域网或 EasyTier 地址） | `http://192.168.50.20:7300` |
+| `listen.client` / `admin` / `agent` | 对外客户端口；管理与代理接口必须是回环地址，否则拒绝启动 | `0.0.0.0:7300` / `127.0.0.1:7301` / `127.0.0.1:7302` |
+| `preview_ports` | 原型预览端口池，每条链接分一个 | `7310`–`7349` |
+| `inbound.cidrs` | 允许访问预览与写回批注的网段 | `192.168.0.0/16`、`10.20.0.0/24` |
+| `projects` | 可以建链接的项目（名字 → git 仓库路径） | `{"Example": {"path": "/path/to/git/repo"}}` |
+| `skills_dir` | 交给代理只读使用的技能目录 | `/path/to/skills` |
+| `runner.dwc.seats` | 可派发代理会话的 dwc 座位；多个座位时按额度挑选 | `["seatA", "2nd"]` |
+| `link_limits` | 每条链接的每日回合、磁盘、单文件、往来文件上限 | `50` 回合 / `2048` MB / `50` MB / `500` MB |
+| `sensitive_patterns` | 克隆时清掉、合回时排除的敏感文件模式 | `.env*`、`*.pem`、`.ssh/` 等 |
+
+管理口令只以 scrypt 哈希存进 `admin.password_hash`，日常修改走管理台「设置 → 管理口令」，立即生效。
+
+## 写一个新场景
+
+核心不含任何场景名。新场景放在 `scenarios/<名>/`，目录内自带全部内容：
+
+| 文件 | 作用 |
+|---|---|
+| `scenario.json` | 标题、卡片文案、建链接参数（如项目、分支）、工作区方式、只读目录、托管服务（如预览）、交付物路径 `deliverables`、合回提示 |
+| `instruction.md` | 给代理的工作说明，可用 `{repo}`、`{preview_dir}`、`{agent_cli}`、`{params.<key>}` 等模板变量；未知变量建链接时直接报错 |
+| `client.md` | 追加给对方 AI 的说明（语气、注意事项） |
+| `tools/` | 场景工具，代理只读可执行 |
+
+代理在会话里用 `{agent_cli}` 调门户，命令有 `ask`（向管理员求助，阻塞等答复）、`say`、`send-file`、`register`（登记原型等产物）、`event`、`whoami`。目录契约与全部模板变量见 [核心 eng-spec](docs/spec/2026-11-28-agent-portal-core-eng-spec.md)。
+
+## 安全边界
+
+- 使用链接的人一律按外部用户对待。每个代理会话都注入 [core-text/guard.md](core-text/guard.md) 的安全守则，场景不能覆盖或关闭。
+- 代理只在本链接的工作区里读写；硬隔离靠 dwc 的目录限定，提示词只是第一道防线。
+- 管理接口只认回环地址的 `Host`；客户端口不支持前置反向代理（IP 锁与来源限流按连接来源计）。
+- 合回在门户自己的临时仓库里完成，不在代理可写的克隆里跑 git；敏感文件与追加排除的目录不会进入提交。
+
+## 开发
+
+```sh
+npm run typecheck   # tsc --noEmit
+npm test            # 单元 + 集成（假运行器，不连真实 dwc）
+npm run test:e2e    # 管理台冒烟与 PRD 全流程
+npm run test:real   # 连真实 dwc 的用例，需要本机已配置座位
+```
+
+设计拍板在 [docs/设计要点.md](docs/设计要点.md)，取舍记录在 [docs/decisions/](docs/decisions/)，变更见 [CHANGELOG.md](CHANGELOG.md)，部署与日常运维见 [deploy/README.md](deploy/README.md)。
+
+## 许可证
+
+尚未选定许可证。在仓库所有者选定并加入 `LICENSE` 之前，保留所有权利。
