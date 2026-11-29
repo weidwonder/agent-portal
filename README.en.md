@@ -31,7 +31,7 @@ sequenceDiagram
     A-->>P: Reply / send files / register a prototype
     P-->>PM: Relay the reply and the LAN prototype link
     PM->>P: Annotate directly on the prototype page
-    P->>A: Annotation event; the agent revises accordingly
+    P->>A: Annotation event, the agent revises accordingly
     A->>You: Anything it can't decide goes to the help inbox
     You->>P: Revoke the link and confirm the merge
     P->>P: Results committed to a new branch portal/<link> in the source repo
