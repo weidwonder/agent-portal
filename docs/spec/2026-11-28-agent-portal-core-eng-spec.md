@@ -133,6 +133,11 @@ flowchart TD
 | FR-047 | 管理口令修改：设置页填当前口令与两遍新口令即可改（接口见 §3.3 `POST /password`）；新口令规则同 `init-admin`（至少 8 位），不得与当前口令相同；当前口令错误按登录同一套失败延迟、全局失败计数与锁定处理；新散列原子写回配置文件的 `admin.password_hash` 并让运行中的服务立即换用，除当前会话外的管理会话全部失效；留痕 `admin_password_changed`，不含口令与散列。 |
 | FR-048 | 托管服务：场景在 `scenario.json` 声明 `hosted_service` 时，门户在宿主侧起停该服务（prd 的原型预览即是），不挂在代理会话的进程树下，回合结束后对方仍能打开；起服务前核对预览目录真实位置在工作区内；意外退出退避重启，超限告警；启停时机、环境变量、日志与冷却见 §4.13。 |
 | FR-049 | 新建链接防重：管理台每个新建弹层带一个 `request_id`，同一编号并发或 10 分钟内重发只建一条链接并返回同一份结果，失败不占用编号；界面在等待期间显示「创建中」并禁用按钮。 |
+| FR-050 | 宿主动作：场景在 `scenario.json` 用 `host_actions` 声明一组固定动作，门户以宿主身份替代理执行，代理只按名字调用、看不到动作用到的凭据；代理接口 `POST /agent/actions/<名>` 与命令 `action`；参数数组不经 shell、最小环境变量、同链接串行、每分钟限频、超时杀进程组、输出截断、留痕（输入原文管理台可见）；任务书通用部分自动列出动作清单。详见 §4.14。 |
+| FR-051 | 场景进度面板：代理或宿主动作用 `PUT /agent/status`（命令 `status`）覆盖式上报 ≤20 行、≤2 KB 的文字，存进链接记录并附更新时间；管理台详情对话上方显示「进度」区块，一览加一列显示第一行；未上报不显示。 |
+| FR-052 | 给管理员的提醒：`POST /agent/notices`（命令 `notice`）不阻塞，写 events.log、推管理台与系统通知（告警码 `scenario_notice`），每链接每分钟 ≤6 条；需要答复的事仍用求助。 |
+| FR-053 | 场景出站违禁词：场景用 `outbound_forbidden` 指向规则文件（正则与词表，加载期读取并编译）；代理回复与 `say` 命中时不发给对方，同一会话追加一次改写要求，改写后仍命中发固定话术 T14 并告警；「」内文字豁免词表、不豁免正则；不作用于管理员插话；机密与路径脱敏仍在先、fail-closed。详见 §4.8。 |
+| FR-054 | 仓库只带 prd 场景：`.gitignore` 忽略 `scenarios/*` 并放行 `scenarios/prd/`，其余场景目录（含场景自己的配置与凭据）只在本机；测试装配不依赖 `scenarios/` 下只有 prd。 |
 
 **编号规则**：`FR-###` / `AC-###` 永不复用、永不重排；撤销的条目原地保留并标「已撤销」。与 §6 的 `Invariant N` 是各自独立的编号。
 
@@ -146,7 +151,7 @@ flowchart TD
   agent-cli/portal.mjs             代理本机命令，纯 JS 单文件，无依赖，无构建（会话里只读执行）
   core-text/      核心文本：guard.md（守则源）、global-instructions.md（全局说明源）、preamble.md（任务书通用说明）、client-protocol.md.tpl、client-human.html.tpl
   web/admin/ web/chat/             无构建的前端（静态 HTML + ES module + CSS）
-  scenarios/<场景名>/              场景目录（§2.6）
+  scenarios/<场景名>/              场景目录（§2.6）；仓库只带 prd，其余默认 gitignore
   deploy/                          launchd 模板与说明
   config.json                      运行配置（gitignore；示例见 config.example.json）
   data/                            运行数据（gitignore；路径由配置 data_dir 决定）
@@ -167,6 +172,7 @@ flowchart TD
     usage.json                     用量计数（当日回合数及日期、已暂停原因）（原子写）
     events.jsonl                   状态迁移与运维事件（追加写）
     requests.jsonl                 链接入口请求头记录（追加写，单文件上限 1 MiB，满后保留最新一半）
+  scenario-data/<场景名>/           宿主动作的跨链接共享数据（模板变量 {scenario_data}；0700，只给门户进程与动作进程，不在任何限定根内）
   workspaces/<link_id>/            代理的可写根（--confine-rw）
     repo/                          场景为 git-clone 时的独立克隆（--cwd）
     inbox/                         对方上传的文件，名为 <seq>-<清洗名>
@@ -228,6 +234,8 @@ export interface LinkRecord {
   takeover?: { since: IsoTime; from_seq: number; last_admin_at?: IsoTime; idle_reminded_at?: IsoTime };
   stop_pending?: boolean;                        // 到期或收回时会话没能停下：每分钟重试，停下后清除
   prepare_error?: string;
+  progress?: { lines: string[]; updated_at: string };   // 场景进度面板（§4.15）；未上报没有此字段
+  rewrite_pending?: boolean;                            // 出站违禁词：已追加改写要求，等改写后的回复（§4.8）
   version: number;                               // 每次更新 +1
 }
 ```
@@ -391,7 +399,10 @@ scenarios/<name>/
   instruction.md    必需：给代理的工作说明
   client.md         必需：给对方 AI 的场景补充提示（拼在核心协议段之后）
   tools/            可选：场景工具（脚本、小程序），只读交付给代理
+  <其他>            可选：宿主动作的脚本、违禁词规则文件、场景私有配置（如 config.json、.secrets/）；不在 tools/ 下的内容不交付给代理
 ```
+
+仓库只跟踪 `scenarios/prd/`（`.gitignore`：`scenarios/*`、`!scenarios/prd/`）；其他场景目录只在本机，核心与测试不假设 `scenarios/` 下只有 prd。
 
 ```ts
 // src/types/scenario.ts
@@ -409,13 +420,23 @@ export interface ScenarioManifest {
   access?: { ro?: string[] };                                   // 额外只读目录，可含模板变量
   runner?: { seat?: string; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' };
   limits?: { turn_minutes?: number } & Partial<LinkLimits>;      // 覆盖该场景链接的默认用量上限
+  host_actions?: Record<string, HostAction>;                    // 宿主动作表（§4.14）
+  outbound_forbidden?: { file: string };                        // 场景出站违禁词规则文件（§4.8），路径可含 {scenario_dir}
   hosted_service?: { command: string[] };                       // 门户在宿主侧托管的常驻服务（预览等）；命令是参数数组模板，不经 shell，加载时校验变量名
   deliverables?: string[];                                      // 交付物路径（glob，相对仓库根）：被源仓库 .gitignore 忽略也进合回快照；加载时校验（不得含 ..、绝对路径、指向 .git）
   merge_hint?: string;                                          // 是否建议合回源仓库、合回前看什么：显示在合回确认层（核心不自动合）
 }
+export interface HostAction {
+  command: string[];          // 参数数组模板，变量同 hosted_service.command，不经 shell
+  description: string;        // 写进任务书动作清单的一句话
+  timeout_s?: number;         // 1–600，缺省 60
+  max_output_kb?: number;     // 1–256，缺省 16
+  max_per_minute?: number;    // 1–600，缺省 30；按「链接 + 动作」计
+}
 ```
 
-- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{params.<key>}`。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
+- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{scenario_data}`（`<data_dir>/scenario-data/<场景名>/`，同场景所有链接共享的跨链接数据目录，代理不可见；场景不得把它写进 `access.ro`、instruction 或给对方的文本）、`{params.<key>}`。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
+- **host_actions 与 outbound_forbidden 的加载期校验**：动作名匹配 `^[a-z][a-z0-9_]{0,39}$`；`command` 非空字符串数组且变量名同 `hosted_service.command` 的规则；`description` 非空；`timeout_s`、`max_output_kb`、`max_per_minute` 为范围内整数。`outbound_forbidden.file` 只允许 `{scenario_dir}` 变量，读不到、不是合法 JSON、正则无法编译、`terms` 与 `patterns` 同时为空都使整个场景目录加载失败（与其他清单错误同一处理）。规则文件格式：`{"terms"?: string[], "patterns"?: string[]}`。
 - **核心不识别场景名**：核心源码（`src/`、`agent-cli/`、`web/`）里出现场景名字符串视为缺陷，测试用扫描断言（AC-042）。
 - **项目与分支选项**：`project` 参数的选项取自配置 `projects` 的键；`branch` 参数的选项取自该项目 `git for-each-ref refs/heads`，管理台选定项目后再取。
 
@@ -430,14 +451,14 @@ src/
   scenario/   registry.ts render.ts options.ts
   workspace/  manager.ts gitclone.ts emptydir.ts ports.ts sensitive.ts mergeback.ts
   guard/      texts.ts firewall.ts     守则与全局说明文件的生成与校验、固定文字表；防火墙端口池自检
-  tasks/      compose.ts          任务书与批次文本、信封
+  tasks/      compose.ts actionsText.ts     任务书与批次文本、信封；宿主动作清单
   runner/     fake.ts dwc.ts dwc-parse.ts seats.ts claude.ts registry.ts     seats.ts：额度解析后的选座；fake.ts 是假运行器（由测试与装配传入）
-  engine/     turns.ts lifecycle.ts asks.ts takeover.ts external.ts outbound.ts ipguard.ts status.ts usage.ts escalation.ts
+  engine/     turns.ts lifecycle.ts asks.ts takeover.ts external.ts outbound.ts forbidden.ts ipguard.ts status.ts usage.ts escalation.ts
   http/       router.ts static.ts
     client/   routes.ts entry.ts wait.ts upload.ts chat.ts     监听 A
     agent/    routes.ts auth.ts adapt.ts                       监听 C
     admin/    routes.ts body.ts login.ts sse.ts files.ts merge.ts   监听 B
-  core/       portal.ts context.ts vars.ts client.ts agent.ts admin.ts lifecycle.ts     装配与三个门面、生命周期
+  core/       portal.ts context.ts vars.ts client.ts agent.ts admin.ts lifecycle.ts hosted.ts actions.ts     装配与三个门面、生命周期、托管服务、宿主动作
   server.ts main.ts cli.ts
 agent-cli/portal.mjs      代理命令
 core-text/                守则、全局说明、通用说明、客户端协议说明、人提示页模板
@@ -480,6 +501,9 @@ deploy/                   launchd 模板与部署说明
 | `PUT /agent/files?name=<名>&note=<说明>` | 发文件给对方 | 请求体即文件内容（流式） | `{"id","bytes","sha256"}` |
 | `POST /agent/artifacts` | 登记产物 | `{"kind":"preview","title","note","port","path"?}` 或 `{"kind":"file","title","note","file_id"}` | `{"id","url"?,"reachable"?}`（`url` 是完整的对方可访问地址） |
 | `POST /agent/events` | 外部事件（FR-035） | `{"title","text","dedupe_key"?}` | 202 `{"queued":true,"merged":bool}`；超频 429；链接非 active 410 |
+| `POST /agent/actions/<名>` | 执行宿主动作（FR-050） | JSON 对象，≤64 KB | 200 `{"exit_code":int\|null,"output","timed_out"?:true}`；未声明 404；超频 429；链接非 active 410；非对象 422；超大 413 |
+| `PUT /agent/status` | 覆盖式上报进度（FR-051） | `{"text"}` 或 `{"lines":[…]}`；≤20 行、≤2048 字节；空清除 | 200 `{"lines"}`；超限 422 |
+| `POST /agent/notices` | 给管理员的提醒（FR-052） | `{"text"}`（≤500 字，超出截断） | 200 `{"ok":true}`；每链接每分钟 6 条，超出 429；空文字 422 |
 | `GET /agent/whoami` | 自检 | — | `{"link_id","preview_port","workspace","ask_wait","file_mb"}`（`file_mb`：单个文件上限，给 `send-file` 的本地预检用） |
 
 - `register` 登记 `preview` 时 `port` MUST 等于链接的 `preview_port`，否则 422；可带 `path`（工作区 `repo/` 或 `preview/` 内的相对路径，仅用于展示），越界 422。服务对 `127.0.0.1:<port>` 发一次 `HEAD /` 探测并记 `reachable`，探测失败不拒绝登记，此后每 60 秒复测（只对已登记预览）。登记时门户确保该链接的托管服务（场景 `hosted_service`）在跑：没跑就起并等端口就绪，已在跑就沿用；托管服务的生命周期见 §4.13。返回与展示的完整地址 = `<public_base 的协议与主机>:<port>/<path>`（`public_base` 的端口部分替换为预览端口），代理原样转给对方。
@@ -494,6 +518,9 @@ deploy/                   launchd 模板与部署说明
 | `send-file` | `<路径> [--note <说明>]` | 流式上传；路径含 `/.portal/` 的段、非普通文件、超过上限的拒绝 |
 | `register` | `--kind preview --title … --note … [--path <相对路径>]` 或 `--kind file --file-id …` | 登记产物，打印完整地址 |
 | `event` | `--title … --text … [--dedupe-key …]` | 向服务报告外部事件（场景工具用） |
+| `action` | `<动作名> [--input <JSON 文件>]`，或标准输入给 JSON；都没有按 `{}` | 执行宿主动作：打印动作输出，**退出码即动作的退出码**，超时 124；未声明、超频、链接已结束打印原因退出 1，输入不是合法 JSON 退出 2 |
+| `status` | `--text <文字>` 或 `--text-file <文件>` | 覆盖式上报进度（多行；空文字清除），打印行数 |
+| `notice` | `--text <文字>` 或 `--text-file <文件>` | 给管理员一条提醒，打印 ok |
 | `whoami` | — | 打印预览端口、工作区、可用命令 |
 
 ### 3.3 管理接口（监听 B，前缀 `/admin/api`；静态页 `/admin/`）
@@ -506,8 +533,8 @@ deploy/                   launchd 模板与部署说明
 | `POST /password` | 改管理口令 `{current, next}` → `{ok:true}`：`next` 至少 8 位（同 `init-admin`），与 `current` 相同或不合规 422；`current` 错误 401，且与登录共用失败延迟、全局失败计数与锁定（锁定期间 429，正确口令也被拒）；装配未提供写回配置文件的能力 501；写回配置失败 500，口令与会话原样不动；成功后新散列原子写回配置 `admin.password_hash`（其余字段与文件权限不变），运行中的服务立即换用，除当前会话外的管理会话全部失效，`events.log` 记 `admin_password_changed`（只写事实，不含口令与散列） |
 | `GET /scenarios` | 场景列表（`title, summary, card, params`）；`GET /scenarios/<名>/options?param=branch&project=…` 取依赖选项 |
 | `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?, request_id?}` → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤；`request_id`（8–64 位字母数字与 `-_`，管理台每个新建弹层一个）相同的并发或 10 分钟内重发只建一条并返回同一份结果，失败不占用编号 |
-| `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,created_at,last_activity,expires_in_days,self_test,mode,paused,queued`（`queued`：超出并发上限、首条消息在排队） |
-| `GET /links/<id>` | 详情：链接、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性 |
+| `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,created_at,last_activity,expires_in_days,self_test,mode,paused,queued,progress_first?`（`queued`：超出并发上限、首条消息在排队；`progress_first`：进度面板第一行，未上报时缺省） |
+| `GET /links/<id>` | 详情：链接（含 `progress`）、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性、`action_log`（最近 50 条宿主动作：`ts, action, exit_code, ms, input_bytes, output_bytes, input`，`input` 为输入原文） |
 | `POST /links/<id>/extend` `…/restore` `…/unpause` `…/revoke` `…/retry-prepare` `…/ip-lock` | 延期 7 天（`{days:7}`；有效或已过期时可用；累计上限见设计 §3.4）、撤销收回（仅 `revoked` 且未清理）、恢复暂停（等同系统求助的「恢复并提高上限」）、收回、重试准备、锁定 / 解锁（`{locked:bool}`；无 IP 时 409） |
 | `POST /links/<id>/say` | 插话 `{text}` |
 | `POST /links/<id>/takeover` `…/cancel-takeover` `…/release` `GET …/release-preview` | 接管（`{cancel_ask?:bool}`）；取消接管（仅 `takeover_pending`，回到 auto，其余状态 409）；交还（`{note?}`）；交还前预览将同步的摘要与条数 |
@@ -605,7 +632,7 @@ export type AlertCode = 'runner_failed' | 'turn_timeout' | 'prepare_failed' | 'i
                       | 'outbound_blocked' | 'config_reload_failed' | 'send_unverified' | 'usage_paused' | 'ask_unanswered'
                       | 'takeover_idle' | 'login_flood' | 'port_pool_missing' | 'no_seat' | 'event_flood' | 'preview_unreachable'
                       | 'quota_unreadable' | 'cleanup_failed' | 'stop_failed'
-                      | 'hosted_service_failed';
+                      | 'hosted_service_failed' | 'scenario_notice' | 'outbound_forbidden';
 ```
 
 - 存储层接口（`src/store/*`）每个模块导出一个以 `link_id` 为参数的对象，签名在对应实现里定；跨模块只通过 §2.3 的类型。**同一链接的所有写操作 MUST 经 `withLink(id, fn)` 互斥**。
@@ -642,6 +669,7 @@ export type AlertCode = 'runner_failed' | 'turn_timeout' | 'prepare_failed' | 'i
 | T09 | 链接暂停（用量超限） | 这个链接暂时需要管理员处理，我已通知他，请稍候 |
 | T10 | 429 | 请求过于频繁，请稍后再试 |
 | T11 | 自测链接来源不是本机（403） | 这个链接不可用 |
+| T14 | 场景出站违禁词：改写后仍命中（FR-053） | 稍等，我这边处理一下，马上回来。 |
 
 - 起会话失败（T12）与脱敏命中（T07）使用不同文字，对方可据此区分「在重试」与「在整理回复」。
 - 回复超过 64 KB 时，正文取开头 2000 字，其后接 T13 说明：`（回复较长，这里只显示开头；完整内容共 {总字数} 字，见附件 {文件名}）`，完整内容存为发给对方的 `reply-<回合>.md`；T13 由 `renderT13` 渲染，在 `src/guard/texts.ts`，同样受固定文字扫描约束。
@@ -863,6 +891,10 @@ mergeBack(link, digest):
 
 1. **机密类**：全部链接的令牌（按集合精确匹配）、本链接的 `agent_key` 与 `envelope_tag`、配置里的 `admin.password_hash` 串（管理员口令明文只在登录请求里短暂存在，不进代理能读到的任何位置，哈希串是可扫描的替代物）。命中即整条替换为 T07，写 `outbound_blocked` 告警，原文只写入 `events.jsonl`（管理员可见，不含机密值本身，记命中类别与长度）。检查异常按未通过处理（fail-closed）。
 2. **路径类**：数据目录、工作区根、源项目路径、本机用户家目录的绝对路径前缀。命中则把命中的路径遮蔽为 `…/<末段>` 后照常发出，写一条 `events.jsonl` 记录（不告警），所以对方看不到服务器内部路径，也不会因路径误伤整条回复。
+3. **场景违禁词**（FR-053，`engine/forbidden.ts`）：场景声明 `outbound_forbidden` 时，加载期读规则文件并编译（词表按 NFKC 与大小写归一后做子串匹配，正则按原文匹配）；匹配前先去掉「」内的文字，该豁免只对词表有效，正则不豁免；检查本身出错按命中处理（fail-closed）。
+   - **先后**：先过 1、2（`scanText`），再查违禁词；机密类命中已整条换成 T07，不再查违禁词、不追加改写要求（机密优先）。路径遮蔽后的文本才是违禁词检查的对象。
+   - **回复路径**（`turns.ts` 的回合完成）：命中且链接没有 `rewrite_pending` → 该回复不交付、不写对方可见存档；向队列追加一条系统信封条目（`[系统·<暗号> · 改写要求] …`，`deliver_reply`），置 `rewrite_pending`，写 `outbound_forbidden` 告警；回合照常计数。改写后的回复再查：不再命中则正常交付并清除标记；仍命中则交付 T14、清除标记、再写一条告警。只作用于 `deliver_reply` 为真的回合，管理员插话与交还同步的回复不检查。
+   - **say 路径**（`core/agent.ts`）：第一次命中返回 422（正文是改写要求）并写告警，之后同一链接的下一次 `say` 再命中则发 T14 并告警；任一次通过后计数清零。
 
 ### 4.9 本机打开与路径防护
 
@@ -937,6 +969,21 @@ pause(link, reason):
 - **自检退出**：场景服务自己发现链接已结束（定期问门户得 401/410）时以固定的专用退出码退出（码值见 `scenarios/prd/tools/serve.mjs` 的 `LINK_ENDED_EXIT`，门户侧同值常量由测试钉住）；门户把该退出码当作正常结束，不重启、不告警、不计入意外退出次数，只记链接事件 `hosted_service_link_ended`。
 - **拒绝启动**：服务发现 `--root` 的真实路径落在工作目录之外时以另一个专用退出码退出（`SERVE_REFUSED_EXIT`，同样两处同值由测试钉住）；门户把它与「预览目录核对不通过」同样按拒绝处理：不退避重启，记链接事件 `hosted_service_refused`，`hosted_service_failed` 告警每个冷却期（10 分钟）只发一次，冷却内代理反复 `register` 只记事件、不再告警；两条拒绝路径的恢复不同：门户侧「预览目录核对不通过」时不留运行状态，目录改好后下一次 `register` 立即起服务，不必等冷却；服务自己以拒绝退出码退出的，冷却内不再拉起，满 10 分钟后下一次 `register` 才重起。门户还要求链接记录里的预览目录就是 `<工作区根>/preview`，否则同样拒绝。拒绝告警的冷却记录在链接收回、到期或清理时清掉。场景自己声明的托管命令同样受这两个退出码约定约束：以 3 退出视为链接已结束、以 4 退出视为拒绝启动，其余非零退出按意外退出处理。
 - **停止**：链接收回、到期、清理时先 SIGTERM，5 秒未退出再 SIGKILL，并确认端口已释放（仍可连通则发 `stop_failed` 告警）；门户退出时停掉全部托管服务。
+
+### 4.14 宿主动作（`core/actions.ts`）
+
+场景用 `host_actions` 声明固定动作，门户以宿主身份替代理执行；代理只能按名字调用，看不到动作用到的凭据与实现（动作脚本放在场景目录里不交付给代理，场景目录对代理只读，`access.ro` 不含场景的 `.secrets` 与 `config.json`）。
+
+- **调用**：`POST /agent/actions/<名>`，请求体是 JSON 对象（≤64 KB，非对象 422、超大 413）。先核对链接仍为 active（否则 410）、名字已声明（否则 404，`Object.hasOwn` 判断，`__proto__` 等同未声明），再按「链接 + 动作」做每分钟限频（默认 30，超出 429；准入即计数，不论之后是否排队），然后进该链接的串行队列：同一链接的动作一次只跑一个，排队期间链接被收回则 410。
+- **进程**：`command` 渲染后以参数数组 spawn，不经 shell；工作目录是链接工作区根；环境变量是 `PATH` `HOME` `LANG` `LC_ALL` `TMPDIR` `TZ` 加 `PORTAL_LINK_ID`、`PORTAL_PARAMS`（链接参数 JSON）、`PORTAL_WORKSPACE`、`PORTAL_AGENT_API`、`PORTAL_AGENT_KEY`（取自门户配置与链接记录，供动作回调 status 与 notice）；输入 JSON 原文经标准输入给，输入一律是不可信数据。起进程前建 `{scenario_data}` 目录（0700）。
+- **结果**：返回 `{exit_code, output}`，stdout 与 stderr 合并，超过 `max_output_kb` 截断并注明；超过 `timeout_s` 杀整个进程组，返回 `exit_code=null`、`timed_out=true` 与「超时」说明；进程无法启动返回 127。进程退出后管道在 300 毫秒内未关闭（孙进程占着）也结束等待。
+- **留痕**：每次执行向该链接 `events.jsonl` 追加 `kind=host_action`，`data` 含 `action、exit_code、ms、input_bytes、output_bytes、input`（输入原文）；管理台详情 `action_log` 取最近 50 条。输出内容不留存。
+- **任务书**：`tasks/actionsText.ts#renderActionList` 按场景声明生成「宿主动作」一节（名字、description、时限、调用方式、退出码含义、输出当数据看），追加在任务书通用说明之后、场景 instruction 之前；场景没有声明动作时不加。
+
+### 4.15 进度与提醒（`core/agent.ts`）
+
+- **进度**（FR-051）：`setStatus` 把多行文字按换行拆成行、去掉末尾空行，>20 行或合并后 >2048 字节抛 ValidationError（原值不变）；持链接锁覆盖写 `link.progress = {lines, updated_at}`，空数组删除该字段；写后推 `link_updated`。管理台详情在对话上方显示「进度」区块（行原样、附更新时间），一览行带 `progress_first`；进度只给管理员看，不进对方可见面。
+- **提醒**（FR-052）：`notice` 文字折叠空白、截到 500 字，经告警通道 `scenario_notice`（events.log、events.jsonl、SSE 告警事件、宿主系统通知标题「代理提醒」）；每链接每分钟 6 条，超出 429，不再告警。
 
 ## 5. 错误处理 / 降级 / 失败模型
 
@@ -1033,6 +1080,8 @@ Invariant 8: 对方不能冒充管理员或系统
 | `matchesDeliverable` | 函数 | `compileDeliverables` 与 `matchesCompiled`（模式只编译一次） | 已删除 | — |
 | `serve.mjs` 的 `--foreground` 参数 | 场景工具参数 | 服务一律前台运行，托管命令不再传入（§4.13、附录 D） | 已删除 | — |
 | 通知控件在管理台每页显示 | 管理台界面 | 只在求助收件箱标题栏显示（FR-014） | 已改写 | — |
+| `scenarios/` 整个目录入仓库 | 仓库跟踪范围 | `.gitignore` 只放行 `scenarios/prd/`（FR-054） | 已改写 | — |
+| 测试装配直接读仓库的 `scenarios/` 目录 | 测试夹具（`tests/helpers/portalEnv.ts`） | 把 prd 复制进临时场景目录再装配 | 已改写 | — |
 
 ### 8.3 数据迁移
 
@@ -1142,8 +1191,13 @@ stateDiagram-v2
 | AC-062 | 改管理口令：正确的当前口令加合规新口令 → 200，随后新口令可登录、旧口令 401；配置文件只有 `admin.password_hash` 变化（其余字段与权限不变）；除当前会话外的管理会话全部失效；`events.log` 一行 `admin_password_changed`，全文检索不到口令与散列；当前口令错误 401，延迟与全局失败计数和登录共用（改口令的错误与登录的错误合计 20 次后锁定，429，正确口令也被拒）；新口令不足 8 位或与当前口令相同 422；装配未提供写回能力 501；写回失败 500，口令与会话不变；未登录 401、伪造 Origin 403。 | FR-047、FR-026 |
 | AC-063 | 托管服务：未声明 `hosted_service` 的场景不起任何进程；声明的场景在 `register` 时才起（已在跑沿用）、门户启动与延期、撤销收回时对已登记预览的链接拉起；进程只以参数数组启动，环境变量只有最小集加 `PORTAL_AGENT_API`、`PORTAL_AGENT_KEY`，不读工作区 `agent.json`，命令行与日志不含密钥；意外退出按退避重启、稳定 60 秒后计数清零、连续 5 次后停止并写 `hosted_service_gave_up`、发 `hosted_service_failed`；熔断后 10 分钟内 `register` 不重起；自检退出码不重启不告警；预览目录（含符号链接指向工作区外）不在工作区内不起服务并告警；日志超 1 MiB 轮转、日志路径是符号链接时拒绝写入；收回、到期、清理、门户退出时 SIGTERM 后 SIGKILL 并确认端口释放，仍可连通发 `stop_failed`。 | FR-048 |
 | AC-064 | 新建链接防重：同一 `request_id` 并发两次只建一条链接且响应相同，10 分钟内重发返回同一份结果；不带编号的请求各建各的；失败（校验或准备失败）不占用编号，改正后同编号可再提交；编号格式不合法（非 8–64 位字母数字与 `-_`）422；界面在请求期间禁用按钮并显示「创建中」，连点只发一次请求。 | FR-049、FR-001 |
+| AC-065 | 宿主动作：加载期拒绝非法动作名、空命令、缺说明、越界数值与未知模板变量；执行时参数原样传入（不经 shell 展开）、环境变量只有最小集加 `PORTAL_LINK_ID` `PORTAL_PARAMS` `PORTAL_WORKSPACE` `PORTAL_AGENT_API` `PORTAL_AGENT_KEY`、工作目录是工作区、输入 JSON 经标准输入；`{scenario_data}` 目录 0700 且不在代理限定目录内；退出码原样返回、超时杀进程并返回 `exit_code=null`、输出按 `max_output_kb` 截断；未声明 404、超频 429、输入非对象 422、超过 64 KB 413、链接收回后 410；同一链接并发调用不交错；events.jsonl 记动作名、退出码、耗时、输入输出字节数，管理台详情 `action_log` 含输入原文；命令 `action` 把动作退出码作为自己的退出码（超时 124）；任务书含由声明生成的动作清单，没有声明的场景任务书不变。 | FR-050 |
+| AC-066 | 场景进度：覆盖式保存并附更新时间；超过 20 行或 2 KB 返回 422 且原值不变；空数组清除；一览行带第一行，未上报不带；动作进程可凭环境变量回调；命令 `status` 去掉末尾空行。 | FR-051 |
+| AC-067 | 提醒：每条写 events.log 一行 `scenario_notice` 并推 alert 事件；第 7 条一分钟内返回 429；空文字 422；一分钟后恢复。 | FR-052 |
+| AC-068 | 场景出站违禁词：加载期缺文件、坏 JSON、坏正则、未知变量都报错；代理回复命中时对方收不到原文，同一会话收到带本会话暗号的改写要求，改写通过则正常交付，仍命中则交付 T14，各写一条 `outbound_forbidden` 告警；「」内的词表词不命中、正则照常命中；机密命中（T07）不再查违禁词、不追加改写要求；`say` 第一次命中返回 422、改写后仍命中发 T14、通过后计数重置；管理员插话不检查。 | FR-053 |
+| AC-069 | `git ls-files scenarios` 只含 `scenarios/prd/` 下的文件；测试默认把 prd 复制进临时场景目录，本机另有私有场景不影响测试结果。 | FR-054 |
 
-**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/AC-058；FR-009→AC-012/AC-058；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/AC-057；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056；FR-047→AC-062；FR-048→AC-063/AC-061；FR-049→AC-064。
+**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/AC-058；FR-009→AC-012/AC-058；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/AC-057；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056；FR-047→AC-062；FR-048→AC-063/AC-061；FR-049→AC-064；FR-050→AC-065；FR-051→AC-066；FR-052→AC-067；FR-053→AC-068；FR-054→AC-069。
 
 ## 12. 待澄清点
 

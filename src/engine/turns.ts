@@ -1,11 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { Readable } from 'node:stream'
-import { renderT13, T } from '../guard/texts.js'
+import { A, renderT13, T } from '../guard/texts.js'
 import type { Stores } from '../store/index.js'
 import type { TurnEngine } from '../types/engine.js'
 import { idleTurn } from '../store/turn.js'
-import { composeBatch, composeTask } from '../tasks/compose.js'
+import { composeBatch, composeTask, neutralizeEnvelope } from '../tasks/compose.js'
 import type { PortalEvent } from '../types/events.js'
 import type { LinkId, LinkRecord } from '../types/link.js'
 import type { QueueItem, TurnState } from '../types/message.js'
@@ -34,6 +34,8 @@ export interface TurnDeps {
   buildSpec(link: LinkRecord, a: { task_text: string; task_file: string; seat: string }): Promise<RunnerStartSpec>
   /** 出站脱敏：返回应当交付的文本（命中时已换成固定等待语并告警）。 */
   scanReply(link: LinkRecord, reply: string): Promise<string>
+  /** 场景出站违禁词：返回回复命中的词或片段；没有规则返回空数组。 */
+  forbiddenHits?(link: LinkRecord, text: string): string[]
   usage: UsageGuard
   alert: Alerter
   emit(e: PortalEvent): void
@@ -249,6 +251,15 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     return 'stop'
   }
 
+  /** 违禁词命中：回复不交付，同一会话追加一次改写要求（系统信封、带本会话暗号），并告警。 */
+  async function requestRewrite(link: LinkRecord, hits: string[]): Promise<void> {
+    const tag = link.envelope_tag
+    const text = '[系统·' + tag + ' · 改写要求] ' + neutralizeEnvelope(A.rewriteRequest(hits), tag)
+    await stores.queue.add(link.id, { id: d.ids.generic('q'), ts: iso(), kind: 'external_event', text, file_ids: [], deliver_reply: true, status: 'pending' })
+    await stores.links.update(link.id, (l) => { l.rewrite_pending = true })
+    await d.alert('outbound_forbidden', link.id, A.outboundForbidden(link.label, hits, false))
+  }
+
   /** 回合完成：去重、脱敏、交付或只存档、条目置 done、计数；接管等待则转 manual。 */
   async function finish(link: LinkRecord, t: TurnState, s: TurnSnapshot): Promise<void> {
     if (s.round <= t.delivered_round) {
@@ -260,20 +271,33 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     if (reply.trim()) {
       if (t.deliver_reply) {
         let text = await d.scanReply(link, reply)
-        const fileIds: string[] = []
-        if (Buffer.byteLength(text) > MAX_REPLY_BYTES) {
-          const fileId = d.ids.fileId(); const name = 'reply-' + s.round + '.md'
-          const w = await stores.files.writeBodyStream(link.id, fileId, name, Readable.from([Buffer.from(text)]), Buffer.byteLength(text))
-          await stores.files.add(link.id, { id: fileId, name, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client' })
-          fileIds.push(fileId)
-          const all = [...text]
-          text = all.slice(0, REPLY_HEAD_CHARS).join('') + '\n\n' + renderT13({ chars: all.length, file: name })
+        // 场景违禁词在机密与路径脱敏之后查；机密命中（已换成 T07）不再查。命中：第一次追加改写要求并不发，改写后仍命中发 T14。
+        const hits = text === T.T07 ? [] : (d.forbiddenHits?.(link, text) ?? [])
+        const rewrite = hits.length > 0 && !link.rewrite_pending
+        if (rewrite) await requestRewrite(link, hits)
+        else {
+          if (hits.length > 0) {
+            await d.alert('outbound_forbidden', link.id, A.outboundForbidden(link.label, hits, true))
+            text = T.T14
+          }
+          if (link.rewrite_pending) await stores.links.update(link.id, (l) => { delete l.rewrite_pending })
         }
-        // 写入回复与记下 delivered_round 之间崩溃时重进：该回合的回复已在存档里，不再追加第二份。
-        const already = (await stores.messages.readAll(link.id)).some((m) => m.role === 'agent' && m.kind === 'chat' && m.turn === s.round)
-        if (!already) {
-          await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
-          d.emit({ type: 'message', link_id: link.id })
+        const fileIds: string[] = []
+        if (!rewrite) {
+          if (Buffer.byteLength(text) > MAX_REPLY_BYTES) {
+            const fileId = d.ids.fileId(); const name = 'reply-' + s.round + '.md'
+            const w = await stores.files.writeBodyStream(link.id, fileId, name, Readable.from([Buffer.from(text)]), Buffer.byteLength(text))
+            await stores.files.add(link.id, { id: fileId, name, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client' })
+            fileIds.push(fileId)
+            const all = [...text]
+            text = all.slice(0, REPLY_HEAD_CHARS).join('') + '\n\n' + renderT13({ chars: all.length, file: name })
+          }
+          // 写入回复与记下 delivered_round 之间崩溃时重进：该回合的回复已在存档里，不再追加第二份。
+          const already = (await stores.messages.readAll(link.id)).some((m) => m.role === 'agent' && m.kind === 'chat' && m.turn === s.round)
+          if (!already) {
+            await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
+            d.emit({ type: 'message', link_id: link.id })
+          }
         }
       } else {
         await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text: reply, file_ids: [], client_visible: false, takeover: false, turn: s.round })

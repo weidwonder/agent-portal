@@ -38,6 +38,10 @@ export interface LinkRecord {
   ip_lock: { locked: boolean; ip?: string; at?: IsoTime }
   takeover?: { since: IsoTime; from_seq: number; last_admin_at?: IsoTime; idle_reminded_at?: IsoTime }
   prepare_error?: string
+  /** 场景进度面板：代理或宿主动作用 PUT /agent/status 覆盖式上报；未上报时没有此字段。 */
+  progress?: { lines: string[]; updated_at: IsoTime }
+  /** 出站违禁词：上一份回复命中后已追加改写要求，正在等改写后的回复。 */
+  rewrite_pending?: boolean
   version: number // 每次更新 +1
 }
 

@@ -15,6 +15,7 @@ export async function renderDetail(app, id) {
   const chat = h('div', { class: 'ap-chat', id: 'ap-chat' })
   const banner = h('div', { class: 'ap-banner', id: 'ap-banner', hidden: true })
   const pausedBar = h('div', { class: 'ap-banner', id: 'ap-paused', hidden: true })
+  const progress = h('div', { class: 'ap-card ap-progress', id: 'ap-progress', hidden: true })
   const say = h('textarea', { class: 'ap-in ap-ta2', id: 'ap-say', placeholder: '以管理员身份插话，对方和代理都会看到' })
   const sayBtn = btn('发送', { icon: 'arrow-right', cls: 'ap-primary', act: 'admin-say', onclick: async () => {
     const text = say.value.trim()
@@ -71,6 +72,15 @@ export async function renderDetail(app, id) {
     pausedBar.hidden = !p
     if (p) replace(pausedBar, icon('alert-triangle'), '已暂停：' + (USAGE[p.reason] || p.reason) + '达到上限。',
       d.actions.unpause ? btn('恢复', { cls: 'ap-sm', act: 'unpause', onclick: act(() => app.api.unpause(id), '已恢复') }) : null)
+  }
+
+  /** 场景进度面板：代理或宿主动作上报的多行文字；没上报过就不显示。 */
+  function drawProgress() {
+    const p = d.link.progress
+    progress.hidden = !p
+    if (!p) return
+    replace(progress, h('div', { class: 'ap-prow' }, h('div', { class: 'ap-ct' }, '进度'), h('span', { class: 'ap-muted ap-xs', id: 'ap-progress-at' }, '更新于 ' + fmtDayTime(p.updated_at))),
+      h('pre', { class: 'ap-progress-body', id: 'ap-progress-lines' }, p.lines.join('\n')))
   }
 
   const act = (fn, done) => async () => {
@@ -195,7 +205,14 @@ export async function renderDetail(app, id) {
       a.restore ? btn('撤销收回', { icon: 'arrow-left', act: 'restore', onclick: async () => {
         if (await confirmDialog({ title: '撤销收回', text: '链接恢复可用，对方可以继续对话。', confirmText: '撤销收回' })) await act(() => app.api.restore(id), '已恢复')()
       } }) : null))
-    replace(side, session, arts, files, ops)
+    const log = d.action_log || []
+    const actionLog = log.length === 0 ? null : h('div', { class: 'ap-card', id: 'ap-action-log' }, h('div', { class: 'ap-ct' }, '宿主动作记录'),
+      h('div', { class: 'ap-muted ap-xs ap-gap' }, '代理调用的宿主动作，最近 ' + log.length + ' 条；点开看输入原文'),
+      log.slice().reverse().map((x) => h('details', { class: 'ap-item', 'data-action': x.action },
+        h('summary', {}, fmtTime(x.ts) + ' ' + x.action + ' · ' + (x.exit_code === null ? '超时' : '退出码 ' + x.exit_code) + ' · ' + x.ms + ' 毫秒'),
+        h('div', { class: 'ap-muted ap-xs' }, '输入 ' + fmtBytes(x.input_bytes) + '，输出 ' + fmtBytes(x.output_bytes)),
+        h('pre', { class: 'ap-doc' }, x.input))))
+    replace(side, session, actionLog, arts, files, ops)
   }
 
   function kv(k, ...v) { return h('div', {}, h('dt', {}, k), h('dd', {}, v)) }
@@ -206,7 +223,7 @@ export async function renderDetail(app, id) {
     replace(barBadge, d.link.self_test ? h('span', { class: 'ap-badge ap-b-help ap-mtag' }, '自测') : null, badge(d.display_status, d.link.paused), modeTag(d.link.mode), queueTag(d.queued))
   }
 
-  function draw() { drawChat(); drawBanners(); drawSide(); drawBar() }
+  function draw() { drawProgress(); drawChat(); drawBanners(); drawSide(); drawBar() }
 
   let reloading = null
   async function reload() {
@@ -223,7 +240,7 @@ export async function renderDetail(app, id) {
     headerExtra: barBadge,
     el: h('div', { class: 'status is-default' },
       h('div', { class: 'ap-split' },
-        h('div', { class: 'ap-chatcol' }, banner, pausedBar, chat, h('div', { class: 'ap-composer' }, say, sayBtn)),
+        h('div', { class: 'ap-chatcol' }, progress, banner, pausedBar, chat, h('div', { class: 'ap-composer' }, say, sayBtn)),
         side)),
     onEvent: (e) => { if ((e.type === 'link_updated' || e.type === 'message') && e.link_id === id) reload() },
     onResync: reload,

@@ -5,6 +5,12 @@
 ## 未发布
 
 - 新增：英文 README（`README.en.md`），与中文 `README.md` 顶部互相链接。
+- 新增：场景宿主动作 `host_actions`——场景在 `scenario.json` 声明固定命令，门户以宿主身份替代理执行（`POST /agent/actions/<名>`，命令 `action`）：参数数组不经 shell、最小环境变量加 `PORTAL_LINK_ID`/`PORTAL_PARAMS`/`PORTAL_WORKSPACE`/`PORTAL_AGENT_API`/`PORTAL_AGENT_KEY`、输入 JSON 经标准输入、同链接串行、每链接每动作每分钟限频（默认 30，可声明覆盖）、超时杀进程组、输出截断；未声明 404、超频 429、链接非 active 410；每次执行在 `events.jsonl` 留痕（动作名、退出码、耗时、输入输出字节数），管理台详情新增 `action_log`（含输入原文）；任务书通用部分按声明自动生成动作清单；新增模板变量 `{scenario_data}`（`<data_dir>/scenario-data/<场景名>/`，权限 0700，代理不可见）。
+- 新增：场景进度面板——`PUT /agent/status`（命令 `status`）覆盖式上报 ≤20 行、≤2 KB，链接记录新增 `progress`；管理台详情顶部显示「进度」，一览新增一列显示第一行（一览行新增 `progress_first`）。
+- 新增：给管理员的提醒——`POST /agent/notices`（命令 `notice`），新告警码 `scenario_notice`，写 events.log、推管理台与系统通知，每链接每分钟 6 条。
+- 新增：场景出站违禁词 `outbound_forbidden`（规则文件含正则与词表，加载期编译，「」内文字豁免词表不豁免正则）——代理回复命中时不发给对方，同一会话追加一次改写要求，改写后仍命中发固定话术 T14（「稍等，我这边处理一下，马上回来。」）；`say` 第一次命中返回 422 要求改写；新告警码 `outbound_forbidden`；机密命中（T07）仍优先，管理员插话不检查。
+- 变更：仓库只跟踪 `scenarios/prd/`（`.gitignore` 忽略 `scenarios/*`），其余场景目录只在本机；测试装配把 prd 复制进临时场景目录，不再读仓库的 `scenarios/`。
+- 内部：固定文字表新增 T14；`engine/forbidden.ts`、`core/actions.ts`、`tasks/actionsText.ts` 新增。
 
 ## 0.1.0 — 2026-11-29
 

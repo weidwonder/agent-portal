@@ -89,7 +89,7 @@ npm start                                # 前台试跑；常驻部署见 deploy
 
 ## 写一个新场景
 
-核心不含任何场景名。新场景放在 `scenarios/<名>/`，目录内自带全部内容：
+核心不含任何场景名。新场景放在 `scenarios/<名>/`，目录内自带全部内容。仓库只带 `scenarios/prd/`，`scenarios/` 下的其他目录默认被 `.gitignore` 忽略、只在本机（场景自己的配置与凭据放在场景目录里也随之不入仓库）：
 
 | 文件 | 作用 |
 |---|---|
@@ -100,7 +100,14 @@ npm start                                # 前台试跑；常驻部署见 deploy
 
 `scenario.json` 声明了 `hosted_service`（如预览服务）时，门户以参数数组启动它并管理起停；该命令以退出码 3 退出表示链接已结束、以 4 退出表示拒绝启动，门户都不会重启它。
 
-代理在会话里用 `{agent_cli}` 调门户，命令有 `ask`（向管理员求助，阻塞等答复）、`say`、`send-file`、`register`（登记原型等产物）、`event`、`whoami`。目录契约与全部模板变量见 [核心 eng-spec](docs/spec/2026-11-28-agent-portal-core-eng-spec.md)。
+`scenario.json` 还能声明几项与具体场景无关的通用能力：
+
+- **宿主动作** `host_actions`：一组固定命令（参数数组、不经 shell），由门户以宿主身份替代理执行，代理只能按名字调用，看不到动作用到的凭据；同一链接串行、每分钟限频、超时杀进程、输出截断，输入与结果留痕。任务书里会自动列出动作清单，代理用 `{agent_cli} action <名> --input <JSON 文件>` 调用。跨链接共享的数据放模板变量 `{scenario_data}` 指向的目录，代理看不到它。
+- **进度面板**：代理或动作用 `status` 上报几行文字，管理台详情页顶部显示，一览多一列显示第一行。
+- **提醒**：`notice` 给管理员发一条不需要答复的提醒（写 `events.log`、推管理台与系统通知）。
+- **出站违禁词** `outbound_forbidden`：指向一份规则文件（正则与词表），代理的回复命中时不发给对方，先在同一会话里要求改写，改写后仍命中才发固定话术。
+
+代理在会话里用 `{agent_cli}` 调门户，命令有 `ask`（向管理员求助，阻塞等答复）、`say`、`send-file`、`register`（登记原型等产物）、`event`、`action`、`status`、`notice`、`whoami`。目录契约与全部模板变量见 [核心 eng-spec](docs/spec/2026-11-28-agent-portal-core-eng-spec.md)。
 
 ## 安全边界
 

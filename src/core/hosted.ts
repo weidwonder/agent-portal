@@ -41,7 +41,7 @@ const LOG_NAME = '.preview-server.log'
 export const LINK_ENDED_EXIT = 3
 /** 托管进程以此退出码表示「拒绝启动」（serve.mjs 发现 --root 的真实路径在工作目录之外）：按拒绝处理（告警、冷却），不退避重启。与 serve.mjs 的 SERVE_REFUSED_EXIT 同值，由测试钉住。 */
 export const SERVE_REFUSED_EXIT = 4
-const MINIMAL_ENV_KEYS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TZ']
+export const MINIMAL_ENV_KEYS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TZ']
 
 interface LogSink {
   write(chunk: Buffer | string): void

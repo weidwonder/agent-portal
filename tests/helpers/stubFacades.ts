@@ -89,6 +89,9 @@ export function stubAgentFacade(w: StubWorld = createStubWorld()): AgentFacade {
     },
     async registerArtifact() { w.calls.push('agent.registerArtifact'); return { id: 'art_1', reachable: true } },
     async postEvent() { w.calls.push('agent.postEvent'); return { queued: true, merged: false } },
+    async runAction() { w.calls.push('agent.runAction'); return { exit_code: 0, output: 'ok' } },
+    async setStatus(_link, lines) { w.calls.push('agent.setStatus'); return { lines: lines.length } },
+    async notice() { w.calls.push('agent.notice'); return { ok: true as const } },
   }
 }
 

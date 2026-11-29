@@ -7,3 +7,6 @@ __pycache__/
 node_modules
 .worktrees/
 dist/
+# 场景只带 prd 入仓库；其余场景目录（含私有配置与凭据）只在本机
+scenarios/*
+!scenarios/prd/

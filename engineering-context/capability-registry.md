@@ -19,6 +19,8 @@
 | 信封防伪 | src/tasks/compose.ts#neutralizeEnvelope | 在外部事件或交还同步里自造改写 |
 | 端口池防火墙自检 | src/guard/firewall.ts#checkFirewall | 无 |
 | 告警与 events.log 追加 | src/engine/asks.ts#raiseAlert | 直接调用 stores.events.log 写告警行 |
+| 场景宿主动作执行 | src/core/actions.ts#createHostActions | 在场景工具或代理会话里自己 spawn 带凭据的命令 |
+| 场景出站违禁词 | src/engine/forbidden.ts#forbiddenHits | 在门面里各自做词表匹配，绕过机密优先顺序 |
 
 ## 能力表（完整形态）
 

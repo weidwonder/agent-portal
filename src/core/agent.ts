@@ -3,7 +3,9 @@ import { rm } from 'node:fs/promises'
 import type { AgentFacade, RegisterRequest } from '../types/api.js'
 import type { ArtifactRecord } from '../types/message.js'
 import type { LinkRecord } from '../types/link.js'
-import { HttpError, TooLargeError, ValidationError } from '../util/errors.js'
+import { A, T } from '../guard/texts.js'
+import { clip } from '../engine/external.js'
+import { EngineError, HttpError, TooLargeError, ValidationError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import { safeJoin, sanitizeFileName } from '../util/safepath.js'
 import type { Core } from './context.js'
@@ -11,6 +13,11 @@ import { endLink } from './lifecycle.js'
 
 const MiB = 1024 * 1024
 const PROBE_TIMEOUT_MS = 3000
+const STATUS_MAX_LINES = 20
+const STATUS_MAX_BYTES = 2048
+const NOTICE_MAX_CHARS = 500
+const NOTICE_LIMIT = 6
+const NOTICE_WINDOW_MS = 60_000
 
 /** 对 127.0.0.1:<port> 发一次 HEAD /：有响应（不论状态码）即视为可达。 */
 export function probePreview(port: number): Promise<boolean> {
@@ -38,9 +45,13 @@ export function createAgentFacade(core: Core): AgentFacade {
     return cur
   }
 
-  /** 把一条对方可见的代理文字写进存档（出站脱敏之后）；持链接锁保证 seq 连续。 */
-  async function deliver(link: LinkRecord, text: string, fileIds: string[], kind: 'chat' | 'file'): Promise<number> {
-    const safe = await core.scanText(link, text)
+  /** 违禁词命中后已要求改写、等改写后的 say 的链接。 */
+  const sayRewrite = new Set<string>()
+  const noticeTimes = new Map<string, number[]>()
+
+  /** 把一条对方可见的代理文字写进存档（出站脱敏之后）；持链接锁保证 seq 连续。scanned 为真表示调用方已做过出站脱敏。 */
+  async function deliver(link: LinkRecord, text: string, fileIds: string[], kind: 'chat' | 'file', scanned = false): Promise<number> {
+    const safe = scanned ? text : await core.scanText(link, text)
     const seq = await withLink(link.id, async () => {
       await active(link)
       return (await stores.messages.append(link.id, { role: 'agent', kind, text: safe, file_ids: fileIds, client_visible: true, takeover: false })).seq
@@ -59,9 +70,23 @@ export function createAgentFacade(core: Core): AgentFacade {
     ask: (link, req) => core.asks.create(link, req),
     awaitAsk: (link, askId, waitMs, signal) => core.asks.await(link, askId, waitMs, signal),
 
+    /**
+     * 对方可见的代理话语：先过机密与路径脱敏（机密命中即换成固定文字，不再查违禁词），再过场景违禁词。
+     * 违禁词第一次命中不发，向代理返回 422 要求改写；改写后仍命中发固定话术 T14 并告警。
+     */
     async say(link, text) {
-      await active(link)
-      return { seq: await deliver(link, text, [], 'chat') }
+      const cur = await active(link)
+      const safe = await core.scanText(cur, text)
+      const hits = safe === T.T07 ? [] : core.forbiddenHits(cur, safe)
+      if (hits.length === 0) { sayRewrite.delete(cur.id); return { seq: await deliver(cur, safe, [], 'chat', true) } }
+      if (!sayRewrite.has(cur.id)) {
+        sayRewrite.add(cur.id)
+        await core.alert('outbound_forbidden', cur.id, A.outboundForbidden(cur.label, hits, false))
+        throw new ValidationError([A.rewriteRequest(hits)])
+      }
+      sayRewrite.delete(cur.id)
+      await core.alert('outbound_forbidden', cur.id, A.outboundForbidden(cur.label, hits, true))
+      return { seq: await deliver(cur, T.T14, [], 'chat', true) }
     },
 
     async sendFile(link, name, note, body) {
@@ -121,5 +146,35 @@ export function createAgentFacade(core: Core): AgentFacade {
     },
 
     postEvent: (link, ev) => core.external.post(link, ev),
+
+    runAction: (link, name, input) => core.actions.run(link, name, input),
+
+    async setStatus(link, raw) {
+      const lines = raw.flatMap((s) => s.split(/\r\n|[\r\n\u0085\u2028\u2029]/))
+      while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
+      const errors: string[] = []
+      if (lines.length > STATUS_MAX_LINES) errors.push('进度最多 ' + STATUS_MAX_LINES + ' 行')
+      if (Buffer.byteLength(lines.join('\n')) > STATUS_MAX_BYTES) errors.push('进度最多 ' + STATUS_MAX_BYTES + ' 字节')
+      if (errors.length > 0) throw new ValidationError(errors)
+      await withLink(link.id, async () => {
+        await active(link)
+        await stores.links.update(link.id, (l) => {
+          if (lines.length > 0) l.progress = { lines, updated_at: core.clock.now().toISOString() }
+          else delete l.progress
+        })
+      })
+      core.emit({ type: 'link_updated', link_id: link.id })
+      return { lines: lines.length }
+    },
+
+    async notice(link, text) {
+      const cur = await active(link)
+      const now = core.clock.now().getTime()
+      const times = (noticeTimes.get(cur.id) ?? []).filter((t) => t > now - NOTICE_WINDOW_MS)
+      if (times.length >= NOTICE_LIMIT) { noticeTimes.set(cur.id, times); throw new EngineError(429, 'too many notices') }
+      times.push(now); noticeTimes.set(cur.id, times)
+      await core.alert('scenario_notice', cur.id, clip(text.replace(/\s+/g, ' ').trim(), NOTICE_MAX_CHARS))
+      return { ok: true }
+    },
   }
 }

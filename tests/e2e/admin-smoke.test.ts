@@ -200,9 +200,9 @@ describe('管理台冒烟', () => {
     w.rows[1].ip_lock = { locked: true, ip: '10.0.0.2' }
     const t = await boot({ world: w })
     const ths = t.all('table.ap-table th'), cols = t.all('table.ap-table col'), tds = t.all('#ap-rows tr')[0].children
-    assert.equal(ths.length, 8)
-    assert.equal(cols.length, 8)
-    assert.equal(tds.length, 8)
+    assert.equal(ths.length, 9)
+    assert.equal(cols.length, 9)
+    assert.equal(tds.length, 9)
     const widths = cols.map((c) => Number(/width:(\d+)%/.exec(c.getAttribute('style')!)![1]))
     assert.equal(widths.reduce((a, b) => a + b, 0), 100)
     assert.equal(t.all('img').length, 0)
@@ -338,6 +338,27 @@ describe('管理台冒烟', () => {
     t.q('[data-act=admin-say]').click()
     await flush()
     assert.deepEqual(t.w.calls.find((c) => c.path === '/links/lk_00000001/say')!.body, { text: '补充一条' })
+  })
+
+  it('详情：未上报进度时不显示进度区块与动作记录（FR-051 FR-050）', async () => {
+    const t = await boot()
+    await t.go('#/links/lk_00000001')
+    assert.equal(t.q('#ap-progress').hidden, true)
+    assert.equal(t.all('#ap-action-log').length, 0)
+  })
+
+  it('详情：进度区块在对话上方；宿主动作记录列出输入原文（FR-051 FR-050）', async () => {
+    const w2 = makeWorld()
+    w2.detail.link = { ...w2.detail.link, progress: { lines: ['当前：S1-A 第 2 步', '通过 1　有问题 0'], updated_at: '2026-11-26T02:05:00.000Z' } }
+    w2.detail.action_log = [{ ts: '2026-11-26T02:05:00.000Z', action: 'record_step', exit_code: 0, ms: 12, input_bytes: 20, output_bytes: 5, input: '{"step":2}' }]
+    const t = await boot({ world: w2 })
+    await t.go('#/links/lk_00000001')
+    assert.equal(t.q('#ap-progress').hidden, false)
+    assert.equal(t.q('#ap-progress-lines').textContent, '当前：S1-A 第 2 步\n通过 1　有问题 0')
+    assert.match(t.q('#ap-progress-at').textContent, /更新于/)
+    assert.ok(t.q('.ap-chatcol').children[0] === t.q('#ap-progress'), '进度区块在对话上方')
+    assert.match(t.q('#ap-action-log').textContent, /record_step/)
+    assert.match(t.q('#ap-action-log').textContent, /\{"step":2\}/)
   })
 
   it('详情：有待答求助时接管按钮变为「取消求助并接管」，确认后带 cancel_ask', async () => {
@@ -774,6 +795,7 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     const w = makeWorld()
     w.rows[0].client = { ip: '10.0.0.5', host_name: '甲的电脑' }
     w.rows[0].expires_in_days = 12
+    w.rows[0].progress_first = '当前：第 2 步'
     w.rows[1].client = {}; delete w.rows[1].last_activity; w.rows[1].created_at = new Date(Date.now() - 86_400_000).toISOString()
     w.rows[3].display_status = 'expired'
     const t = await boot({ world: w })
@@ -786,15 +808,17 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     assert.equal(c0[1].classList.contains('ap-mono'), false, 'IP 的等宽样式在 .ap-ip 上，单元格本身不是')
     assert.deepEqual(c0[3].querySelectorAll('.ap-mono').map((e) => e.textContent), ['Ace', 'feat/a'])
     assert.equal(c0[3].textContent, 'Ace · feat/a')
-    assert.equal(c0[6].textContent, '剩 12 天')
-    const open = c0[7].querySelector('.ap-btn.ap-sm')!
+    assert.equal(c0[4].textContent, '当前：第 2 步', '进度列显示进度面板第一行')
+    assert.equal(r1.children[4].textContent, '', '未上报的行进度列为空')
+    assert.equal(c0[7].textContent, '剩 12 天')
+    const open = c0[8].querySelector('.ap-btn.ap-sm')!
     assert.equal(open.textContent, '查看')
-    assert.equal(c0[7].classList.contains('ap-right'), true)
+    assert.equal(c0[8].classList.contains('ap-right'), true)
     assert.equal(r1.children[1].querySelector('.ap-lock'), null, '还没上报 IP 的行不显示锁')
     assert.equal(r1.children[1].textContent, '—')
-    assert.match(r1.children[5].textContent, /^昨天 \d{2}:\d{2} 创建$/)
-    assert.equal(r3.children[6].textContent, '已过期')
-    assert.equal(r3.children[6].classList.contains('ap-muted'), true)
+    assert.match(r1.children[6].textContent, /^昨天 \d{2}:\d{2} 创建$/)
+    assert.equal(r3.children[7].textContent, '已过期')
+    assert.equal(r3.children[7].classList.contains('ap-muted'), true)
   })
 
   it('详情：侧栏会话信息按原型分行；产物有打开与文件操作；往来文件的操作在文字列里；运行日志是右侧抽屉', async () => {

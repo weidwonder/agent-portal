@@ -5,7 +5,7 @@ import { openNewLink } from './new.mjs'
 const FILTERS = [['all', '全部'], ['help', '等管理员回答'], ['work', '代理在干活'], ['talk', '对话中'], ['wait', '等待对方打开'], ['done', '已完成'], ['end', '已过期 / 已收回']]
 const matches = (r, k) => (k === 'all' ? true : k === 'end' ? r.display_status === 'expired' || r.display_status === 'revoked' : r.display_status === k)
 // 与原型一致的列宽；表头与数据行同在一张表里，列宽天然逐列相同。
-const COLS = [['给谁', 13], ['对方 IP', 12], ['场景', 11], ['项目与分支', 22], ['状态', 12], ['最后活动', 11], ['有效期', 9], ['', 10]]
+const COLS = [['给谁', 12], ['对方 IP', 11], ['场景', 9], ['项目与分支', 16], ['进度', 14], ['状态', 11], ['最后活动', 10], ['有效期', 7], ['', 10]]
 
 export const projectAndBranch = (row) => {
   const p = row.params || {}
@@ -75,6 +75,7 @@ export async function renderList(app) {
         hasIp ? h('button', { class: 'ap-lock' + (locked ? ' is-locked' : ''), type: 'button', 'data-act': 'row-lock', 'aria-label': '锁定 IP', title: locked ? '已锁定到这台电脑，点击解除' : '点一下锁定：只允许这个 IP 访问此链接', onclick: toggleLock }, lockIcons()) : null),
       h('td', {}, r.scenario),
       h('td', { title: projectAndBranch(r) }, where.flatMap((x, i) => (i ? [' · ', h('span', { class: 'ap-mono' }, x)] : [h('span', { class: 'ap-mono' }, x)]))),
+      h('td', { class: 'ap-muted ap-ellipsis', 'data-col': 'progress', ...(r.progress_first ? { title: r.progress_first } : {}) }, r.progress_first || ''),
       h('td', {}, badge(r.display_status, r.paused), modeTag(r.mode), queueTag(r.queued)),
       h('td', { class: 'ap-muted' }, r.last_activity ? relTime(r.last_activity) : fmtDayTime(r.created_at) + ' 创建'),
       h('td', { class: ended ? 'ap-muted' : '' }, ended ? (r.display_status === 'expired' ? '已过期' : '已收回') : '剩 ' + r.expires_in_days + ' 天'),

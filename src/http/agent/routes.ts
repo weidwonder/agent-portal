@@ -25,23 +25,24 @@ export interface AgentRouteOptions {
 
 const DEFAULT_ASK_WAIT = 100
 const JSON_BODY_LIMIT = 256 * 1024
+const ACTION_BODY_LIMIT = 64 * 1024
 
 const fail = (status: number, errors: string[]): RouteResult => ({ status, json: { errors } })
 
-async function readJson(body: Readable): Promise<unknown> {
+async function readJson(body: Readable, limit = JSON_BODY_LIMIT): Promise<unknown> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const c of body as AsyncIterable<Buffer>) {
     size += c.length
-    if (size > JSON_BODY_LIMIT) throw new TooLargeError(JSON_BODY_LIMIT)
+    if (size > limit) throw new TooLargeError(limit)
     chunks.push(c)
   }
   const text = Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, '')
   try { return JSON.parse(text) } catch { throw new ValidationError(['请求体不是有效的 JSON']) }
 }
 
-async function readObject(body: Readable): Promise<Record<string, unknown>> {
-  const v = await readJson(body)
+async function readObject(body: Readable, limit?: number): Promise<Record<string, unknown>> {
+  const v = await readJson(body, limit)
   if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new ValidationError(['请求体必须是 JSON 对象'])
   return v as Record<string, unknown>
 }
@@ -126,6 +127,23 @@ export function buildAgentRoutes(f: AgentFacade, opts: AgentRouteOptions = {}): 
       if (errors.length) return fail(422, errors)
       const ev = { title: o.title as string, text: o.text as string, ...(isStr(o.dedupe_key) ? { dedupe_key: o.dedupe_key } : {}) }
       return { status: 202, json: await f.postEvent(link, ev) }
+    }),
+    route('POST', '/agent/actions/:name', async (link, req, p) => {
+      const o = await readObject(req.body, ACTION_BODY_LIMIT)
+      return { status: 200, json: await f.runAction(link, p.name, o) }
+    }),
+    route('PUT', '/agent/status', async (link, req) => {
+      const o = await readObject(req.body)
+      let lines: string[]
+      if (isStr(o.text)) lines = [o.text]
+      else if (Array.isArray(o.lines) && o.lines.every(isStr)) lines = o.lines as string[]
+      else return fail(422, ['需要 text（字符串）或 lines（字符串数组）'])
+      return { status: 200, json: await f.setStatus(link, lines) }
+    }),
+    route('POST', '/agent/notices', async (link, req) => {
+      const o = await readObject(req.body)
+      if (!isStr(o.text) || o.text.trim() === '') return fail(422, ['text 必须是非空字符串'])
+      return { status: 200, json: await f.notice(link, o.text) }
     }),
     route('GET', '/agent/whoami', async (link) => ({
       status: 200,
