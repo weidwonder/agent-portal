@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, renameSync, writeSync } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { LinkRecord } from '../types/link.js'
 import { renderTemplate } from '../scenario/render.js'
 import { probePreview } from './agent.js'
@@ -37,8 +37,10 @@ export interface HostedServices {
 }
 
 const LOG_NAME = '.preview-server.log'
-/** 托管进程以此退出码表示「链接已结束」（serve.mjs 自检发现门户已收回链接）：不重启，也不当作意外退出。 */
+/** 托管进程以此退出码表示「链接已结束」（serve.mjs 自检发现门户已收回链接）：不重启，也不当作意外退出。与 scenarios/prd/tools/serve.mjs 的 LINK_ENDED_EXIT 同值，由测试钉住。 */
 export const LINK_ENDED_EXIT = 3
+/** 托管进程以此退出码表示「拒绝启动」（serve.mjs 发现 --root 的真实路径在工作目录之外）：按拒绝处理（告警、冷却），不退避重启。与 serve.mjs 的 SERVE_REFUSED_EXIT 同值，由测试钉住。 */
+export const SERVE_REFUSED_EXIT = 4
 const MINIMAL_ENV_KEYS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TZ']
 
 interface LogSink {
@@ -143,6 +145,8 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
   const termMs = o.termTimeoutMs ?? 5000
   const logMax = o.logMaxBytes ?? 1024 * 1024
   const cooldownMs = o.failCooldownMs ?? 10 * 60_000
+  /** 各链接最近一次发拒绝告警的时间：冷却内的拒绝只记链接事件，不再告警，代理循环 register 刷不了屏。 */
+  const refusedAt = new Map<string, number>()
   const states = new Map<string, State>()
   /** 同一链接的 ensure/stop 串行，免得并发登记起出两个进程。 */
   const chains = new Map<string, Promise<unknown>>()
@@ -177,6 +181,7 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
         resolve()
         if (st.stopping) return
         if (code === LINK_ENDED_EXIT) void onLinkEnded(st)
+        else if (code === SERVE_REFUSED_EXIT) void onServeRefused(st)
         else void onUnexpectedExit(st, argv, cwd, extraEnv)
       }
       child.on('error', (e) => { finish(null, null, e) })
@@ -195,7 +200,9 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
   async function previewProblem(link: LinkRecord): Promise<string | null> {
     const ws = link.workspace
     if (!ws) return '链接没有工作区'
-    const preview = ws.preview ?? join(ws.root, 'preview')
+    // 只认工作区根下的 preview：命令里的 {preview_dir} 取 ws.preview，二者不是同一位置就拒绝，核对与服务实际使用的是同一个目录。
+    const preview = join(ws.root, 'preview')
+    if (ws.preview !== undefined && resolve(ws.preview) !== resolve(preview)) return '预览目录不在工作区根下的 preview 位置'
     try {
       const st = await lstat(preview)
       if (st.isSymbolicLink()) return '预览目录是符号链接'
@@ -205,10 +212,25 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
     } catch (e) { return '预览目录无法核对：' + (e instanceof Error ? e.message : String(e)) }
   }
 
-  async function refusePreview(link: LinkRecord, problem: string): Promise<void> {
-    const text = '预览目录不符合要求，托管服务不予启动：' + problem + '（' + link.label + '）'
+  /** 拒绝启动：每次都记链接事件；告警（events.log 与系统通知）每个冷却期只发一次。 */
+  async function refuse(link: LinkRecord, text: string): Promise<void> {
     await eventLog(link.id, 'hosted_service_refused', text)
+    const last = refusedAt.get(link.id)
+    if (last !== undefined && Date.now() - last < cooldownMs) return
+    refusedAt.set(link.id, Date.now())
     await getCore().alert('hosted_service_failed', link.id, text)
+  }
+
+  const refusePreview = (link: LinkRecord, problem: string): Promise<void> =>
+    refuse(link, '预览目录不符合要求，托管服务不予启动：' + problem + '（' + link.label + '）')
+
+  /** 服务自己拒绝启动（预览目录越界）：不是故障，不退避重启；记失败时间，冷却内 ensure 不再拉起。 */
+  async function onServeRefused(st: State): Promise<void> {
+    st.failed = true
+    st.failedAt = Date.now()
+    st.log.close()
+    const link = await getCore().stores.links.get(st.linkId)
+    await refuse(link ?? ({ id: st.linkId, label: st.linkId } as LinkRecord), '托管服务自行拒绝启动：预览目录的真实位置不在工作目录之内（' + (link?.label ?? st.linkId) + '）')
   }
 
   async function onUnexpectedExit(st: State, argv: string[], cwd: string, extraEnv: Record<string, string>): Promise<void> {
@@ -273,6 +295,7 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
     if (existing && !existing.failed && !existing.stopping && (existing.child || existing.timer)) { await waitReady(existing); return }
     // 熔断后冷却期内不重起：代理反复登记不能绕过「连续意外退出就停」。
     if (existing?.failed && Date.now() - existing.failedAt < cooldownMs) return
+    refusedAt.delete(cur.id)
     if (existing) { if (existing.timer) clearTimeout(existing.timer); existing.log.close(); states.delete(cur.id) }
     let argv: string[]
     try { argv = renderCommand(svc.command, templateVars(core, cur, m)) } catch (e) {

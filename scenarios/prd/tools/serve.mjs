@@ -20,8 +20,10 @@ const EVENT_TITLE = '页面批注'
 const EVENT_RETRY_MS = 20_000
 const EVENT_MAX_ATTEMPTS = 3
 const ALIVE_CHECK_MS = 30_000
-/** 自检发现链接已结束而退出时的退出码：门户据此区分「链接已结束」与意外退出，前者不重启。 */
+/** 自检发现链接已结束而退出时的退出码：门户据此区分「链接已结束」与意外退出，前者不重启。与 src/core/hosted.ts 的 LINK_ENDED_EXIT 同值，由测试钉住。 */
 export const LINK_ENDED_EXIT = 3
+/** 拒绝启动（--root 的真实路径在工作目录之外）时的退出码：门户按拒绝处理（告警并冷却），不退避重启。与 src/core/hosted.ts 的 SERVE_REFUSED_EXIT 同值，由测试钉住。 */
+export const SERVE_REFUSED_EXIT = 4
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
@@ -152,7 +154,7 @@ function readBody(req) {
 /* ---------- 服务 ---------- */
 
 /**
- * opts: { root, host?, port, allowCidrs: string[], agentConfig?: {api,key}, clock?, fetch?, debounceMs?, log? }
+ * opts: { root, rootReal?, host?, port, allowCidrs: string[], agentConfig?: {api,key}, clock?, fetch?, debounceMs?, log? }
  * clock: { setTimer(fn, ms) => cancel }，默认系统定时器；测试注入假时钟。
  * 返回 { server, listen(), close() }；close() 会把尚在去抖的事件立即上报后再关闭。
  */
@@ -164,7 +166,7 @@ export function createPreviewServer(opts) {
   const debounceMs = opts.debounceMs ?? DEBOUNCE_MS
   const log = opts.log ?? ((s) => process.stderr.write(s + '\n'))
   const agent = opts.agentConfig ?? null
-  let rootReal = null
+  let rootReal = opts.rootReal ?? null // 命令行已核对过的根真实路径；缺省时首次使用时解析
   let writeChain = Promise.resolve()
   let tmpSeq = 0
   const pending = new Map() // 相对路径 → { cancel }
@@ -357,7 +359,6 @@ function parseArgs(argv) {
     else if (a === '--allow-cidr') { o.allowCidrs.push(v()); while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) o.allowCidrs.push(argv[++i]) }
     else if (a === '--agent-config') o.agentConfig = v()
     else if (a === '--debounce-ms') o.debounceMs = Number(v())
-    else if (a === '--foreground') continue // 接受并忽略：服务一律在前台运行，由门户托管命令传入以保持兼容
     else throw new Error('未知参数 ' + a)
   }
   if (!o.root) throw new Error('缺少 --root')
@@ -373,20 +374,21 @@ async function main() {
     args = parseArgs(process.argv.slice(2))
     agentConfig = findAgentConfig(args.root, args.agentConfig)
   } catch (e) {
-    process.stderr.write('用法：node serve.mjs --root <目录> --port <端口> --allow-cidr <网段>... [--agent-config <.portal/agent.json>] [--foreground]\n' + (e && e.message) + '\n')
+    process.stderr.write('用法：node serve.mjs --root <目录> --port <端口> --allow-cidr <网段>... [--agent-config <.portal/agent.json>]\n' + (e && e.message) + '\n')
     process.exit(2)
   }
   // 服务由门户以宿主身份托管、工作目录是工作区根：根目录的真实路径必须落在工作目录的真实路径之内，
   // 防止代理把预览目录换成指向工作区外的符号链接，让宿主目录被公开读写。
+  let rootReal
   try {
     const cwdReal = await realpath(process.cwd())
-    const rootReal = await realpath(path.resolve(args.root))
+    rootReal = await realpath(path.resolve(args.root))
     if (!within(cwdReal, rootReal)) throw new Error('--root 的真实路径 ' + rootReal + ' 不在工作目录 ' + cwdReal + ' 之内')
   } catch (e) {
     process.stderr.write('预览服务拒绝启动：' + (e && e.message) + '\n')
-    process.exit(2)
+    process.exit(SERVE_REFUSED_EXIT)
   }
-  const svc = createPreviewServer({ ...args, agentConfig })
+  const svc = createPreviewServer({ ...args, rootReal, agentConfig })
   try { await svc.listen() } catch (e) {
     process.stderr.write('预览服务启动失败：' + (e && e.message) + '\n')
     process.exit(1)
