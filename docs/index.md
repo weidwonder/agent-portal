@@ -8,4 +8,5 @@
 - [coding plan](plan/2026-11-28-agent-portal-coding-plan.md) — 可并行的实现切片、接口、依赖与验收命令
 - [取舍记录](decisions/2026-11-28-agent-portal-取舍记录.md) — 全自动决定的取舍与否决方案；需求评审（双轴）43 条处置与已接受的残余风险
 - [测试场景覆盖度](report/测试场景覆盖度.md) — 未执行与靠合成夹具的测试场景
+- [bug 修复历史](report/bug修复历史.md) — 追加式账本：根因、处理方案、回归测试、样本；修 bug 前先按关键词检索
 - [TODO](TODO.md) — 还没做的事
