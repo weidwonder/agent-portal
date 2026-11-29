@@ -170,11 +170,11 @@ test('选不出席位：告警 no_seat，按起会话失败重试；有席位后
   assert.equal(w.startCalls, 0)
   assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'no_seat'))
   assert.equal((await w.link(id)).agent.start_failures, 1)
-  w.seatResult.value = 'wayne'
+  w.seatResult.value = 'seatB'
   await w.drive(id, 5)
   assert.equal(w.startCalls, 1)
-  assert.equal((await w.link(id)).seat, 'wayne')
-  assert.equal(w.runner.received[0].spec!.seat, 'wayne')
+  assert.equal((await w.link(id)).seat, 'seatB')
+  assert.equal(w.runner.received[0].spec!.seat, 'seatB')
 }))
 
 test('续聊沿用首次选定的席位：不再选座', async () => withWorld(async (w) => {

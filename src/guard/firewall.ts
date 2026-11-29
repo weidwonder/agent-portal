@@ -25,7 +25,7 @@ const tokens = (line: string): string[] => line.split(/[\s,{}()]+/).filter(Boole
 function grants(line: string, port: number, cidr: string): boolean {
   const toks = tokens(line)
   if (toks.includes(port + '@' + cidr)) return true
-  if (!toks.includes(cidr)) return false // 整词比对：10.20.0.0/24 不匹配 110.15.0.0/24
+  if (!toks.includes(cidr)) return false // 整词比对：10.20.0.0/24 不匹配 110.20.0.0/24
   const at = toks.indexOf('port')
   if (at < 0) return false
   return toks.slice(at + 1).some((t) => {

@@ -55,11 +55,11 @@ test('AC-054 放行条支持列表、范围与「端口@网段」写法；注释
   } finally { await tmp.cleanup() }
 })
 
-test('AC-054 网段不能被更大的网段字符串子串误判（10.20.0.0/24 vs 110.15.0.0/24）', async () => {
+test('AC-054 网段不能被更大的网段字符串子串误判（10.20.0.0/24 vs 110.20.0.0/24）', async () => {
   const tmp = await makeTmp('fw')
   try {
     const f = join(tmp.dir, 'anchor')
-    await writeFile(f, rule(7310, '110.15.0.0/24'))
+    await writeFile(f, rule(7310, '110.20.0.0/24'))
     const r = await checkFirewall(cfg(f, { preview_ports: { from: 7310, to: 7310 }, inbound: { cidrs: ['10.20.0.0/24'], anchor_file: f } }))
     assert.deepEqual(r, { ok: false, missing: ['7310@10.20.0.0/24'] })
   } finally { await tmp.cleanup() }
