@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-28'
+last_confirmed: '2026-11-29'
 authority_refs:
   - '核心数据模型与目录布局（链接、消息、队列、求助、文件、产物）'
   - '客户端接口（监听 A）、代理接口（监听 C）、管理接口（监听 B）的路由与载荷'
@@ -97,7 +97,7 @@ flowchart TD
 | FR-011 | 代理接口（仅回环、链接专属密钥）与代理本机命令：ask、say、send-file、register、event；接口地址与密钥写在工作区 `.portal/agent.json`，不进任何给对方的文本。 |
 | FR-012 | 求助：阻塞式提问（1–4 题，每题短标题、选项带说明、单选/多选/自由文字）；对方看到由模板生成的等待语（同一提问只发一次，超 10 分钟再发一句；30 分钟无人答复再提醒管理员并告知对方「管理员暂时不在」，见 FR-036）；命令单次阻塞不超过 100 秒并可续等；答复附带等待期间对方新发的消息；接管、收回、到期时命令返回 cancelled。 |
 | FR-013 | 求助收件箱：多题分标签页，答过的打对勾；单选点中约 0.3 秒自动跳下一未答题；多选与自由题有「下一题」；单选有「其他（自己写）」、多选有「补充说明」且可与选项同填；最后一题答好即可发送；没有待处理时不显示红色计数与横幅，已处理历史照常显示。 |
-| FR-014 | 提醒：新求助时浏览器通知 + 三声提示音 + 标题闪烁「【新求助】」+ 页面顶部横幅；标题栏右侧一排控件（通知开关、发一条测试通知、提示音开关、试听）；通知被拒时提示怎么打开；其他告警事件进同一通道并追加 `data/events.log`。宿主为 macOS 时，新求助、求助超时升级与其他告警同时弹 macOS 系统通知（`osascript` 的 `display notification`，通知文字只经参数传入，不含令牌与密钥；配置 `notify.system` 可关，默认开；失败只写 `events.log`）；「发一条测试通知」同时触发一条系统通知。浏览器通知开关默认开，登录后第一次点击或点测试按钮时申请授权。 |
+| FR-014 | 提醒：新求助时浏览器通知 + 三声提示音 + 标题闪烁「【新求助】」+ 页面顶部横幅；求助收件箱标题栏右侧一排控件（通知开关、发一条测试通知、提示音开关、试听），其他页面不显示这些控件，提醒本身在任何页面照常触发；通知被拒时提示怎么打开；其他告警事件进同一通道并追加 `data/events.log`。宿主为 macOS 时，新求助、求助超时升级与其他告警同时弹 macOS 系统通知（`osascript` 的 `display notification`，通知文字只经参数传入，不含令牌与密钥；配置 `notify.system` 可关，默认开；失败只写 `events.log`）；「发一条测试通知」同时触发一条系统通知。浏览器通知开关默认开，登录后第一次点击或点测试按钮时申请授权。 |
 | FR-015 | 接管与交还：接管后代理暂停自动回复，对方的话只到管理员、管理员回复直达对方，对方无感知；回合在跑时等本轮结束再生效（等待期间管理员可取消接管），阻塞在求助时可「取消求助并接管」；交还时把接管期间全部往来（含外部事件）汇总成一条同步给代理，代理对该同步的回复不转给对方；接管 30 分钟无管理员操作则提醒交还（FR-036）。 |
 | FR-016 | 插话：详情页输入框发的话，对方与代理都会看到；对方看到的口吻与代理回复一致，代理的信封标明是管理员插话且对方已看到。 |
 | FR-017 | 文件往来：代理发给对方的、对方发来的文件都按链接存档（含 sha256、方向、时间）；详情页「往来文件」可下载、全部下载（压缩包）、在访达中显示、删除（单个或整链接）；「用本机默认软件打开」仅对图片、PDF、纯文本、Markdown 提供；没有「导出 PRD+原型」按钮。 |
@@ -107,7 +107,7 @@ flowchart TD
 | FR-021 | 技能目录整体只读（可读可执行不可写）交给代理；场景 `tools/` 与核心代理命令目录同样只读交付。 |
 | FR-022 | dwc 运行器限定：起会话必带 `--cwd` `--confine-rw` `--confine-ro` `--append-system-prompt-file` `--global-instructions` 与每个入站网段一条 `--allow-inbound <预览端口>@<CIDR>`，并核验输出 confined 与 guarded 为真；缺能力即拒绝启动（fail-closed）；仅当配置显式打开 allow_unconfined 且链接为管理员自建的「本机自测」链接时允许无限定启动，自测链接只接受本机地址的请求，管理台红条提示。 |
 | FR-023 | PRD 场景工作区为独立本地克隆（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在门户自建的临时仓库里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
-| FR-024 | 到期、收回、延期：到期与收回立即生效（客户端路由 410、会话 stop、预览端口服务被收割），保留期（默认 7 天）内可延期恢复（过期）或撤销收回（收回），期满清理工作区并释放端口；延期规则见设计 §3.4；存档对话与往来文件不清理。 |
+| FR-024 | 到期、收回、延期：到期与收回立即生效（客户端路由 410、会话 stop、预览服务停止：托管服务由门户停，见 FR-048；未声明托管服务的场景由运行器在 stop 时收割端口上的监听进程），保留期（默认 7 天）内可延期恢复（过期）或撤销收回（收回），期满清理工作区并释放端口；延期规则见设计 §3.4；存档对话与往来文件不清理。 |
 | FR-025 | 出站脱敏闸：对方可见文本出站前扫描所有链接令牌、本链接代理密钥与信封暗号、管理员口令哈希串，命中则改发固定文字并告警（fail-closed）；服务器内部路径（数据目录、工作区根、用户家目录）命中则遮蔽后照发。 |
 | FR-026 | 三个监听：客户端 0.0.0.0（可配）、管理台 127.0.0.1、代理接口 127.0.0.1；管理台口令登录（所有请求校验 Host，写接口另校验 Origin 同源，登录失败全局计数、递增延迟、累计过多锁定）；客户端口上没有管理与代理路由；使用不存在令牌的请求按来源 IP 限流，持有有效令牌的请求不受影响。 |
 | FR-027 | 运行器抽象与三个实现：dwc（本机唯一启用）、直接 claude（本机配置禁用、能力声明不满足硬限定）、脚本化假运行器；dwc 命令前缀可配置（宿主 `dwc sub` / 座位内 `dwc-sub`）；核心逻辑不依赖具体运行器。 |
@@ -130,6 +130,9 @@ flowchart TD
 | FR-044 | 端口池与防火墙自检：启动与建链接前核对 `preview_ports` 池内全部端口对 `inbound.cidrs` 全部网段已装进防火墙锚点；未装则禁止建链接并提示管理员一次性执行安装（§8.4）；运行中派发被 dwc 以「放行未装入」拒绝时置同样状态。 |
 | FR-045 | 对方可见固定文字集中在 §3.6 一张表，实现只引用该表的编号，不得散落自拟。 |
 | FR-046 | 选座：首次起会话前按设计 §3.3 的选座规则从 `runner.dwc.seats` 选定席位并记入链接，续聊沿用；场景固定席位或座位列表只有一个座位时跳过选座（不读额度、不告警）；额度读不到时取座位列表第一个并告警，同一原因 1 小时内只告警一次。 |
+| FR-047 | 管理口令修改：设置页填当前口令与两遍新口令即可改（接口见 §3.3 `POST /password`）；新口令规则同 `init-admin`（至少 8 位），不得与当前口令相同；当前口令错误按登录同一套失败延迟、全局失败计数与锁定处理；新散列原子写回配置文件的 `admin.password_hash` 并让运行中的服务立即换用，除当前会话外的管理会话全部失效；留痕 `admin_password_changed`，不含口令与散列。 |
+| FR-048 | 托管服务：场景在 `scenario.json` 声明 `hosted_service` 时，门户在宿主侧起停该服务（prd 的原型预览即是），不挂在代理会话的进程树下，回合结束后对方仍能打开；起服务前核对预览目录真实位置在工作区内；意外退出退避重启，超限告警；启停时机、环境变量、日志与冷却见 §4.13。 |
+| FR-049 | 新建链接防重：管理台每个新建弹层带一个 `request_id`，同一编号并发或 10 分钟内重发只建一条链接并返回同一份结果，失败不占用编号；界面在等待期间显示「创建中」并禁用按钮。 |
 
 **编号规则**：`FR-###` / `AC-###` 永不复用、永不重排；撤销的条目原地保留并标「已撤销」。与 §6 的 `Invariant N` 是各自独立的编号。
 
@@ -500,9 +503,10 @@ deploy/                   launchd 模板与部署说明
 | 方法与路径 | 作用 |
 |---|---|
 | `POST /login` `POST /logout` `GET /me` | 口令登录；cookie `HttpOnly; SameSite=Strict`；会话在内存，重启需重新登录；`GET /me` 返回管理员名、自测与 claude 能力开关、`link_limits`（新建链接界面的默认用量上限） |
+| `POST /password` | 改管理口令 `{current, next}` → `{ok:true}`：`next` 至少 8 位（同 `init-admin`），与 `current` 相同或不合规 422；`current` 错误 401，且与登录共用失败延迟、全局失败计数与锁定（锁定期间 429，正确口令也被拒）；装配未提供写回配置文件的能力 501；写回配置失败 500，口令与会话原样不动；成功后新散列原子写回配置 `admin.password_hash`（其余字段与文件权限不变），运行中的服务立即换用，除当前会话外的管理会话全部失效，`events.log` 记 `admin_password_changed`（只写事实，不含口令与散列） |
 | `GET /scenarios` | 场景列表（`title, summary, card, params`）；`GET /scenarios/<名>/options?param=branch&project=…` 取依赖选项 |
 | `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?, request_id?}` → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤；`request_id`（8–64 位字母数字与 `-_`，管理台每个新建弹层一个）相同的并发或 10 分钟内重发只建一条并返回同一份结果，失败不占用编号 |
-| `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,last_activity,expires_in_days,self_test,mode,paused,queued`（`queued`：超出并发上限、首条消息在排队） |
+| `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,created_at,last_activity,expires_in_days,self_test,mode,paused,queued`（`queued`：超出并发上限、首条消息在排队） |
 | `GET /links/<id>` | 详情：链接、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性 |
 | `POST /links/<id>/extend` `…/restore` `…/unpause` `…/revoke` `…/retry-prepare` `…/ip-lock` | 延期 7 天（`{days:7}`；有效或已过期时可用；累计上限见设计 §3.4）、撤销收回（仅 `revoked` 且未清理）、恢复暂停（等同系统求助的「恢复并提高上限」）、收回、重试准备、锁定 / 解锁（`{locked:bool}`；无 IP 时 409） |
 | `POST /links/<id>/say` | 插话 `{text}` |
@@ -511,7 +515,7 @@ deploy/                   launchd 模板与部署说明
 | `POST /links/<id>/files/<fid>/open` `…/reveal` | 用本机默认软件打开（仅图片、PDF、纯文本、Markdown，其余 403）/ 在访达中显示；只认文件编号（§4.9） |
 | `GET /links/<id>/log?tail=n` `GET …/requests` | 会话日志尾部（读 dwc 日志路径）、入口请求头记录 |
 | `GET /links/<id>/merge-preview` `POST …/merge-back` | 合回源仓库：预览相对基线的改动文件清单（含是否文档类）、提交数、目标分支名、场景 `merge_hint`；执行需带预览返回的 `digest` 确认，清单变化则 409 要求重看（§4.7） |
-| `GET /asks?status=pending\|history` `POST /asks/<id>/answer` | 求助列表（含系统求助，标 `origin`）、答复 `{answers:[AskAnswer]}`；系统求助的答复在服务端转为恢复或保持暂停 |
+| `GET /asks?status=pending\|history` `POST /asks/<id>/answer` | 求助列表（含系统求助，标 `origin`；每项带 `link_id`、`link_label`、`link_params`）、答复 `{answers:[AskAnswer]}`；系统求助的答复在服务端转为恢复或保持暂停 |
 | `GET /settings` `PUT /settings` | `{admin_name}` |
 | `POST /notify-test` | 发一条测试事件（走 SSE，验证页内提醒） |
 | `POST /notify-system-test` | 在宿主上弹一条 macOS 系统通知，返回 `{ok, system: sent\|disabled\|unsupported\|failed}`；走与其他写接口相同的登录与同源校验 |
@@ -600,7 +604,8 @@ export type PortalEvent =
 export type AlertCode = 'runner_failed' | 'turn_timeout' | 'prepare_failed' | 'ip_mismatch' | 'new_ip' | 'expiring' | 'expired'
                       | 'outbound_blocked' | 'config_reload_failed' | 'send_unverified' | 'usage_paused' | 'ask_unanswered'
                       | 'takeover_idle' | 'login_flood' | 'port_pool_missing' | 'no_seat' | 'event_flood' | 'preview_unreachable'
-                      | 'quota_unreadable' | 'cleanup_failed' | 'stop_failed';
+                      | 'quota_unreadable' | 'cleanup_failed' | 'stop_failed'
+                      | 'hosted_service_failed';
 ```
 
 - 存储层接口（`src/store/*`）每个模块导出一个以 `link_id` 为参数的对象，签名在对应实现里定；跨模块只通过 §2.3 的类型。**同一链接的所有写操作 MUST 经 `withLink(id, fn)` 互斥**。
@@ -924,11 +929,12 @@ pause(link, reason):
 
 ### 4.13 托管服务（`core/hosted.ts`）
 
-场景在 `scenario.json` 声明 `hosted_service`（`command` 为参数数组模板）时，门户在宿主侧起停该服务，不挂在代理会话的进程树下（运行器在回合结束时回收会话派生的全部进程，代理自己起的预览服务会随之消失）。未声明的场景不受影响。
+场景在 `scenario.json` 声明 `hosted_service`（`command` 为参数数组模板）时，门户在宿主侧起停该服务，不挂在代理会话的进程树下（运行器在回合结束时回收会话派生的全部进程，代理自己起的预览服务会随之消失）。未声明的场景不受影响，这类场景里会话内起的服务只能依赖运行器收割（见 §8.2）。托管是 prd 预览唯一的拉起方式：`serve.mjs` 只前台运行，没有后台化与 pid 文件，也不由代理自己运行。
 
-- **启动**：代理 `register --kind preview` 时确保服务在跑（没跑就起并等端口就绪，已在跑沿用）；门户启动时对仍有效且已登记预览的链接拉起；延期或撤销收回让链接重新生效时，已登记过预览的重新拉起。
-- **进程**：只以参数数组 spawn，不经 shell；工作目录是链接工作区；环境变量仅 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ` 加 `PORTAL_AGENT_API`、`PORTAL_AGENT_KEY`（代理接口地址与该链接的代理密钥，取自门户自己的配置与链接记录，不读工作区的 `.portal/agent.json`，因为受限代理可改写该目录；密钥不出现在命令行参数与日志里），门户的其他密钥与配置口令不带入；stdout 与 stderr 追加到工作区 `.preview-server.log`，超过 1 MiB 轮转为 `.log.1`。
-- **意外退出**：按 1、2、5、15、30 秒退避重启；进程连续存活 60 秒后计数清零；连续 5 次仍退出则停止自动重启，写 `events.log`（`hosted_service_gave_up`）并发 `hosted_service_failed` 告警通知管理员；代理再次 `register` 会重新拉起。
+- **启动**：代理 `register --kind preview` 时确保服务在跑（没跑就起并等端口就绪，已在跑沿用）；起服务前把预览目录解析为真实路径，必须在该链接工作区内（符号链接指到工作区外也算不在内），否则不起服务，写 `events.log` 并发 `hosted_service_failed` 告警；门户启动时对仍有效且已登记预览的链接拉起；延期或撤销收回让链接重新生效时，已登记过预览的重新拉起。
+- **进程**：只以参数数组 spawn，不经 shell；工作目录是链接工作区；环境变量仅 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ` 加 `PORTAL_AGENT_API`、`PORTAL_AGENT_KEY`（代理接口地址与该链接的代理密钥，取自门户自己的配置与链接记录，不读工作区的 `.portal/agent.json`，因为受限代理可改写该目录；密钥不出现在命令行参数与日志里），门户的其他密钥与配置口令不带入；stdout 与 stderr 追加到工作区 `.preview-server.log`，超过 1 MiB 轮转为 `.log.1`；日志路径或其轮转文件是符号链接时拒绝写入（工作区对受限代理可写，链接会把写入引到工作区外）。
+- **意外退出**：按 1、2、5、15、30 秒退避重启；进程连续存活 60 秒后计数清零；连续 5 次仍退出则停止自动重启，写 `events.log`（`hosted_service_gave_up`）并发 `hosted_service_failed` 告警通知管理员；熔断后 10 分钟冷却内代理再次 `register` 不重起服务，冷却期满的 `register` 才重新拉起。
+- **自检退出**：场景服务自己发现链接已结束（定期问门户得 401/410）时以固定的专用退出码退出（码值见 `scenarios/prd/tools/serve.mjs`）；门户把该退出码当作正常结束，不重启、不告警、不计入意外退出次数。
 - **停止**：链接收回、到期、清理时先 SIGTERM，5 秒未退出再 SIGKILL，并确认端口已释放（仍可连通则发 `stop_failed` 告警）；门户退出时停掉全部托管服务。
 
 ## 5. 错误处理 / 降级 / 失败模型
@@ -942,13 +948,14 @@ pause(link, reason):
 | 回合超时 | 告警一次，不杀会话 | 存活 | 管理员决定等或收回 |
 | 求助命令断开（会话被杀） | 提问保持 pending，管理员可答复；答复在命令不存在时留存 | 存活 | 管理员可手动关闭该求助 |
 | 外部事件风暴（预览工具故障循环上报） | 单链接每分钟 >30 条丢弃并告警 `event_flood` | — | 修场景工具 |
-| 预览不可达 | 复测失败显示「预览当前不可达」并告警 `preview_unreachable`（同一链接每小时一次） | 存活 | 在对话里让代理重起预览；检查端口放行 |
+| 预览不可达 | 复测失败显示「预览当前不可达」并告警 `preview_unreachable`（同一链接每小时一次） | 存活 | 在对话里让代理重新 `register`（门户重新拉起托管服务）；托管服务连续失败超限的看 `hosted_service_failed` 告警与 `.preview-server.log`；检查端口放行 |
+| 托管服务意外退出 | 退避重启；连续 5 次仍退出停止自动重启，`events.log` 记 `hosted_service_gave_up` 并发 `hosted_service_failed`；预览目录不在工作区内则不起服务并同样告警 | 重启后对仍有效且已登记预览的链接重新拉起 | 看 `.preview-server.log`；冷却 10 分钟后代理再次 `register` 重新拉起 |
 | 用量超限 | 链接暂停、系统求助、对方 T09 | 暂停状态与系统求助存活 | 答复系统求助或详情页「恢复」 |
 | 求助或接管无人理会 | 30 分钟二次提醒（求助另向对方发 T06） | 定时器重启后按存档时间重算 | 管理员答复、接管或交还 |
 | 合回时克隆里的 .git 被篡改 | 不读克隆的 .git，只复制普通文件到门户自建仓库；改动清单变化则 409 要求重看 | — | 管理员重看清单 |
 | 运行器输出无法解析 | 视为 `failed` 并告警，附原始输出前 2 KB 进事件 | 存活 | 固化新样本、修解析器 |
 | 配置重载非法 | 保留上一份可用配置，事件与管理台报错 | 存活 | 修配置后再次重载 |
-| 清理失败 | 重试并告警，状态仍 expired/revoked；预览端口服务未确认收割时不释放端口 | 存活 | 手动处理目录与进程 |
+| 清理失败 | 重试并告警，状态仍 expired/revoked；预览服务未确认停止（托管服务停止后端口仍可连通，或未声明托管服务的场景会话 stop 失败）时不释放端口 | 存活 | 手动处理目录与进程 |
 | 服务崩溃 / 重启 | 全部状态从磁盘恢复；in-flight 的 HTTP 请求丢失，客户端重试即可；JSONL 末行不完整则丢弃 | 见 §2.1 | — |
 
 ## 6. 安全 / 鉴权 / 配置 / 不变量
@@ -966,7 +973,7 @@ Invariant 2: 守则与全局说明文件不可被代理改写，且始终是当�
 - 违反时：拒绝起会话并告警
 
 Invariant 3: 管理面与代理面不暴露给客户端口，也不裸露给本机其他进程
-- 强制机制：B、C 监听只允许回环（配置校验）；B 全部数据接口要登录，写接口校验 Origin/Host；C 要链接专属密钥；A 的路由表不含 /admin /agent
+- 强制机制：B、C 监听只允许回环（配置校验）；B 全部数据接口要登录，写接口校验 Origin/Host；改口令（`POST /password`）校验当前口令走与登录同一套失败计数与锁定，不另开可无限猜测口令的入口；C 要链接专属密钥；A 的路由表不含 /admin /agent
 - 违反时：配置校验失败拒绝启动；请求 401/403/404
 
 Invariant 4: 令牌与密钥不外泄
@@ -982,7 +989,7 @@ Invariant 6: 对源仓库只做 fetch 新分支，且只在管理员确认后
 - 违反时：不执行并报错
 
 Invariant 7: 预览端口只暴露给放行网段，且生命周期不长于链接
-- 强制机制：每链接一个端口（池内唯一）、派发带 --allow-inbound <端口>@<CIDR>（网段取配置）；端口池未装入防火墙时禁止建链接；收回、到期、stop 由 dwc 收割监听进程，会话确认 stop 后才释放端口
+- 强制机制：每链接一个端口（池内唯一）、派发带 --allow-inbound <端口>@<CIDR>（网段取配置）；端口池未装入防火墙时禁止建链接；收回、到期、清理时门户停托管服务并确认端口释放（未声明托管服务的场景由 dwc 在 stop 时收割监听进程），服务与会话确认停止后才释放端口
 - 违反时：禁止建链接并告警；清理时 stop 失败不释放端口
 
 Invariant 8: 对方不能冒充管理员或系统
@@ -995,7 +1002,7 @@ Invariant 8: 对方不能冒充管理员或系统
 ## 7. 可观测性
 
 - **日志约定**：每行 `key=value`，必含 `ts` `level` `link_id`（有则）`event`；不含令牌、口令、密钥、对方原话（需要原话去 `messages.jsonl`）。日志写失败不得让主流程崩溃。
-- **events.log**：每行 `时间 | 类型 | link_id | 给谁 | 一句话`，类型即 `AlertCode` 与 `help`。
+- **events.log**：每行 `时间 | 类型 | link_id | 给谁 | 一句话`，类型即 `AlertCode`、`help` 与 `admin_password_changed`（不属于某条链接的事件，link_id 与给谁写 `-`）。
 - **状态迁移**：`events.jsonl` 每条 `{ts, from, to, reason}`。
 - **dwc 日志**：`RunnerRef.log_path` 存进链接记录，详情页日志抽屉按需读尾部。
 - 状态查询面：`GET /admin/api/links` 即全局状态；无额外指标服务。
@@ -1018,6 +1025,10 @@ Invariant 8: 对方不能冒充管理员或系统
 | 批注监测的文件 sha256 基线与 20 秒轮询（`engine/annotations.ts`、`ArtifactRecord.watch`） | 设计与字段 | 外部事件接口（FR-019、FR-035） | 已删除 | — |
 | 代理提交到工作分支与「场景指定提交」口径、克隆里预建 `portal/<链接编号>` 分支 | 设计 | 代理不使用 git，合回时门户代提交（FR-023、FR-041） | 已改写 | — |
 | 预览薄封装 dw-prd `preview.mjs` 的设想（D7 旧口径） | 设计 | prd 场景自带局域网预览工具重写（附录 D） | 已改写 | — |
+| 代理自己运行 `serve.mjs` 起预览服务 | 任务书与场景口径 | 门户按场景 `hosted_service` 托管（FR-048、§4.13） | 已改写，已核销 | — |
+| `serve.mjs` 的自我后台化与 pid 文件 | 场景工具实现 | 门户托管是唯一拉起方式，服务只前台运行（§4.13、附录 D） | 已删除 | — |
+| 到期提醒固定提前 24 小时 | 生命周期规则 | 提前量取 min(24 小时, 总有效期的 25%)（§4.7） | 已改写 | — |
+| 通知控件在管理台每页显示 | 管理台界面 | 只在求助收件箱标题栏显示（FR-014） | 已改写 | — |
 
 ### 8.3 数据迁移
 
@@ -1124,8 +1135,11 @@ stateDiagram-v2
 | AC-059 | 登录防暴力：连续失败的响应延迟按 1、2、4…30 秒递增（假时钟）；10 分钟内 20 次失败后锁定 10 分钟（429）并告警 login_flood；锁定期间正确口令也被拒；来源 IP 全是回环时同样生效。 | FR-026 |
 | AC-060 | 延期与恢复：有效或过期的链接可延期 7 天，从较晚者起算；累计超过上限被拒；revoked 链接可 restore，清理后不可；restore 与延期后下一条消息触发原会话续聊（假运行器 send）。 | FR-024 |
 | AC-061 | 真实预览联调（依赖 dwclaude 合入与管理员一次性安装，不阻塞核心验收）：prd 场景预览工具在分配端口起服务，局域网另一台电脑打开原型、写批注，批注写回后门户收到外部事件并提醒代理；代理空闲一轮后预览仍可访问；收回后该端口无监听。 | FR-018、FR-019、FR-044 |
+| AC-062 | 改管理口令：正确的当前口令加合规新口令 → 200，随后新口令可登录、旧口令 401；配置文件只有 `admin.password_hash` 变化（其余字段与权限不变）；除当前会话外的管理会话全部失效；`events.log` 一行 `admin_password_changed`，全文检索不到口令与散列；当前口令错误 401，延迟与全局失败计数和登录共用（改口令的错误与登录的错误合计 20 次后锁定，429，正确口令也被拒）；新口令不足 8 位或与当前口令相同 422；装配未提供写回能力 501；写回失败 500，口令与会话不变；未登录 401、伪造 Origin 403。 | FR-047、FR-026 |
+| AC-063 | 托管服务：未声明 `hosted_service` 的场景不起任何进程；声明的场景在 `register` 时才起（已在跑沿用）、门户启动与延期、撤销收回时对已登记预览的链接拉起；进程只以参数数组启动，环境变量只有最小集加 `PORTAL_AGENT_API`、`PORTAL_AGENT_KEY`，不读工作区 `agent.json`，命令行与日志不含密钥；意外退出按退避重启、稳定 60 秒后计数清零、连续 5 次后停止并写 `hosted_service_gave_up`、发 `hosted_service_failed`；熔断后 10 分钟内 `register` 不重起；自检退出码不重启不告警；预览目录（含符号链接指向工作区外）不在工作区内不起服务并告警；日志超 1 MiB 轮转、日志路径是符号链接时拒绝写入；收回、到期、清理、门户退出时 SIGTERM 后 SIGKILL 并确认端口释放，仍可连通发 `stop_failed`。 | FR-048 |
+| AC-064 | 新建链接防重：同一 `request_id` 并发两次只建一条链接且响应相同，10 分钟内重发返回同一份结果；不带编号的请求各建各的；失败（校验或准备失败）不占用编号，改正后同编号可再提交；编号格式不合法（非 8–64 位字母数字与 `-_`）422；界面在请求期间禁用按钮并显示「创建中」，连点只发一次请求。 | FR-049、FR-001 |
 
-**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/AC-058；FR-009→AC-012/AC-058；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/AC-057；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056。
+**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/AC-058；FR-009→AC-012/AC-058；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/AC-057；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056；FR-047→AC-062；FR-048→AC-063/AC-061；FR-049→AC-064。
 
 ## 12. 待澄清点
 
@@ -1202,7 +1216,7 @@ PowerShell 里把 %COMPUTERNAME% 换成 $env:COMPUTERNAME，其余不变。
 - `scenario.json`：`title: PRD 与原型对话`、`summary: 产品经理和代理对话，写出 PRD 与可点击原型`、卡片文案取自原型（说明、产物：PRD 文档、可点击原型、批注与处理记录；注意事项：求助收件箱、对方只能通过链接里的指引对话、有效期内可隔天续用）、参数 `project`（项目，选项取自配置）与 `branch`（分支，依赖 project）、工作区 `git-clone`、`runner.model: sonnet`、`access.ro: ["{scenario_dir}/tools"]`、`deliverables: ["docs/spec/**", "docs/index.md"]`、`merge_hint`：「代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认」。
 - `instruction.md`：代理的工作——在 `{repo}` 用技能 `/dw-prd` 澄清需求、成稿、出 HTML 原型；技能的绝对路径取自 `{skills_dir}`（读 `SKILL.md` 按路径执行，不依赖座位的技能挂载）；**覆盖技能里与本场景冲突的两句**：预览不用 `preview.mjs serve`（它只听回环），代理也不自己起预览服务——把原型写到 `{preview_dir}` 后 `register` 登记，由门户按场景 `hosted_service` 托管并在 `{preview_url}` 提供；评审门期间**不停预览**（对方需要持续看到当前版本）。PRD 在落盘确认门之前只放预览副本目录 `{preview_dir}`，不写进 `docs/`；定稿后写入 `docs/spec/`。每个回合开始先确认预览可访问，不可访问则重新 `register`，仍不可访问用 `ask` 请管理员处理；先用技能检查有无未回复的批注并处理；PRD 定稿后 `send-file` 发给对方；**不使用 git，不提交**；联网调研与否（允许读公开资料，不上传项目内容）；边界一节逐条重述守则的项目相关含义；是否建议管理员合回在回复里告诉对方「成果会由管理员确认后合入」，不承诺时间。
 - `client.md`：「用户是产品经理，说业务话；原型链接给用户请他在浏览器里打开并直接在页面上写批注」。
-- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用接口地址与密钥调用 `POST /agent/events`（托管运行时取环境变量 `PORTAL_AGENT_API` 与 `PORTAL_AGENT_KEY`，且不再读任何 agent.json；手工运行时才按 `--agent-config`、`PORTAL_AGENT_CONFIG`、向上查找 `.portal/agent.json` 的顺序找）（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤由门户以 `--foreground` 前台托管运行（`hosted_service`），收到终止信号时干净退出；链接结束后也会自己退出（定期问门户，401/410 即退）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
+- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用接口地址与密钥调用 `POST /agent/events`（托管运行时取环境变量 `PORTAL_AGENT_API` 与 `PORTAL_AGENT_KEY`，且不再读任何 agent.json；手工运行时才按 `--agent-config`、`PORTAL_AGENT_CONFIG`、向上查找 `.portal/agent.json` 的顺序找）（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤只由门户按 `hosted_service` 托管拉起，前台运行，不后台化、不写 pid 文件，收到终止信号时干净退出；自检发现链接已结束（定期问门户，401/410）时以固定退出码退出，门户不把它当意外退出（§4.13）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
 
 ## 附录 E：全局说明（`core-text/global-instructions.md` 的源）
 
