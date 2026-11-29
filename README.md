@@ -95,6 +95,8 @@ npm start                                # 前台试跑；常驻部署见 deploy
 | `client.md` | 追加给对方 AI 的说明（语气、注意事项） |
 | `tools/` | 场景工具，代理只读可执行 |
 
+`scenario.json` 声明了 `hosted_service`（如预览服务）时，门户以参数数组启动它并管理起停；该命令以退出码 3 退出表示链接已结束、以 4 退出表示拒绝启动，门户都不会重启它。
+
 代理在会话里用 `{agent_cli}` 调门户，命令有 `ask`（向管理员求助，阻塞等答复）、`say`、`send-file`、`register`（登记原型等产物）、`event`、`whoami`。目录契约与全部模板变量见 [核心 eng-spec](docs/spec/2026-11-28-agent-portal-core-eng-spec.md)。
 
 ## 安全边界
