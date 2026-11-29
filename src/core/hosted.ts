@@ -230,7 +230,7 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
     st.failedAt = Date.now()
     st.log.close()
     const link = await getCore().stores.links.get(st.linkId)
-    await refuse(link ?? ({ id: st.linkId, label: st.linkId } as LinkRecord), '托管服务自行拒绝启动：预览目录的真实位置不在工作目录之内（' + (link?.label ?? st.linkId) + '）')
+    await refuse(link ?? ({ id: st.linkId, label: st.linkId } as LinkRecord), '托管服务自行拒绝启动：预览目录核对未通过，详见托管日志（' + (link?.label ?? st.linkId) + '）')
   }
 
   async function onUnexpectedExit(st: State, argv: string[], cwd: string, extraEnv: Record<string, string>): Promise<void> {
@@ -344,7 +344,8 @@ export function createHostedServices(getCore: () => Core, o: HostedOptions = {})
 
   return {
     ensure,
-    stop: (id) => serial(id, () => doStop(id)),
+    // 链接收回、到期或清理时由外部调用：拒绝告警的冷却记录随之清掉（doEnsure 内部的 doStop 不清，否则每次拒绝都会重置冷却）
+    stop: (id) => serial(id, () => { refusedAt.delete(id); return doStop(id) }),
     async stopAll() { await Promise.all([...states.keys()].map((id) => serial(id, () => doStop(id)))) },
     async recover() {
       const core = getCore()
