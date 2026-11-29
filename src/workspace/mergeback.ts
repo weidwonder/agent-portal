@@ -7,7 +7,7 @@ import type { PortalConfig } from '../types/config.js'
 import type { LinkRecord } from '../types/link.js'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { HttpError, ValidationError } from '../util/errors.js'
-import { matchesDeliverable } from './deliverables.js'
+import { compileDeliverables, matchesCompiled } from './deliverables.js'
 import { runGit } from './gitclone.js'
 import { matchesSensitive } from './sensitive.js'
 
@@ -227,7 +227,8 @@ async function buildCandidate(deps: MergeDeps, link: LinkRecord): Promise<Candid
 async function addDeliverables(dir: string, patterns: string[], hidden: (rel: string) => boolean): Promise<Set<string>> {
   if (patterns.length === 0) return new Set()
   const ignored = (await runGit(dir, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard'])).split('\0').filter(Boolean)
-  const picked = ignored.filter((p) => matchesDeliverable(p, patterns) && !hidden(p))
+  const compiled = compileDeliverables(patterns)
+  const picked = ignored.filter((p) => matchesCompiled(p, compiled) && !hidden(p))
   for (let i = 0; i < picked.length; i += 200) await runGit(dir, ['add', '-f', '--', ...picked.slice(i, i + 200)])
   return new Set(picked)
 }

@@ -90,8 +90,11 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     }
   }
 
-  /** 管理台每次创建带一个 request_id：同一个 id 的并发或重发只建一条链接，返回同一份结果。 */
-  const created = new Map<string, { at: number; result: ReturnType<AdminFacade['createLink']> }>()
+  /**
+   * 管理台每次创建带一个 request_id：同一个 id 的并发或重发只建一条链接，返回同一份结果。
+   * 去重只按编号：同编号不同内容的请求也返回第一次的结果，不比较请求体。
+   */
+  const createdByRequest = new Map<string, { at: number; result: ReturnType<AdminFacade['createLink']> }>()
 
   async function createLinkOnce(req: CreateLinkRequest): ReturnType<AdminFacade['createLink']> {
     const cfg = core.cfg()
@@ -153,13 +156,13 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       if (rid === undefined) return createLinkOnce(req)
       if (typeof rid !== 'string' || !REQUEST_ID_RE.test(rid)) return Promise.reject(new ValidationError(['request_id 必须是 8–64 位的字母、数字、- 或 _']))
       const now = nowMs()
-      for (const [k, v] of created) if (now - v.at > REQUEST_ID_TTL_MS) created.delete(k)
-      const hit = created.get(rid)
+      for (const [k, v] of createdByRequest) if (now - v.at > REQUEST_ID_TTL_MS) createdByRequest.delete(k)
+      const hit = createdByRequest.get(rid)
       if (hit) return hit.result
       const result = createLinkOnce(req)
-      created.set(rid, { at: now, result })
+      createdByRequest.set(rid, { at: now, result })
       // 失败不占用 request_id：改正后用同一个 id 重试要能成功。
-      result.catch(() => { if (created.get(rid)?.result === result) created.delete(rid) })
+      result.catch(() => { if (createdByRequest.get(rid)?.result === result) createdByRequest.delete(rid) })
       return result
     },
 

@@ -31,7 +31,12 @@ function compile(pattern: string): RegExp {
   return new RegExp('^' + src + '$')
 }
 
-/** relPath（相对仓库根）是否命中任一交付物模式。 */
-export function matchesDeliverable(relPath: string, patterns: string[]): boolean {
-  return patterns.some((p) => compile(p).test(relPath))
+/** 把模式列表编译成正则列表：对多个文件匹配时只编译一次。 */
+export function compileDeliverables(patterns: string[]): RegExp[] {
+  return patterns.map(compile)
+}
+
+/** relPath（相对仓库根）是否命中编译后的任一交付物模式。 */
+export function matchesCompiled(relPath: string, compiled: RegExp[]): boolean {
+  return compiled.some((re) => re.test(relPath))
 }
