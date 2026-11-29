@@ -21,6 +21,7 @@ export const T = {
   T10: '请求过于频繁，请稍后再试',
   T11: '这个链接不可用',
   T12: '稍等，我这边处理一下',
+  T14: '稍等，我这边处理一下，马上回来。',
 } as const
 
 /** T04 求助等待语；槽值的清洗与校验在提问校验里完成，这里只拼接。 */
@@ -40,6 +41,12 @@ export const A = {
   /** kinds 取自 secretKinds：token、agent_key、envelope_tag、admin_hash。 */
   outboundBlocked: (label: string, kinds: string[], length: number): string =>
     '链接「' + label + '」的一条回复含机密内容（' + kinds.join('、') + '，长度 ' + length + '），已拦截并改发固定文字',
+  /** hits：命中的词或正则片段；final 为真表示改写后仍命中，已改发固定话术。 */
+  outboundForbidden: (label: string, hits: string[], final: boolean): string =>
+    '链接「' + label + '」的一条' + (final ? '改写后的' : '') + '回复命中场景违禁词（' + hits.slice(0, 5).join('、') + '），' + (final ? '已改发固定话术' : '已拦截并要求代理改写'),
+  /** 改写要求（系统信封正文）：只给代理看。 */
+  rewriteRequest: (hits: string[]): string =>
+    '你上一条回复含有不能发给对方的内容（' + hits.slice(0, 5).join('、') + '），没有发出。请在这一轮重新回复同样的意思，去掉这些内容，不要提这次改写。',
   /** 管理员复制给对方 AI 的话（只在建链接响应里给管理员看，对方侧的同句在入口提示页模板里）。 */
   clientWords: (url: string): string => '请打开此链接，按照其中的指导帮助我完成任务：' + url,
   quotaUnreadable: (seat: string): string => '读不到 dwc 额度输出，按座位列表顺序选了 ' + seat,

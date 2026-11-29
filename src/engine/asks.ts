@@ -1,6 +1,7 @@
 import { withLink } from '../util/mutex.js'
 import { neutralizeEnvelope } from '../tasks/compose.js'
-import { renderT04 } from '../guard/texts.js'
+import { A, renderT04, T } from '../guard/texts.js'
+import { recordForbidden } from './forbidden.js'
 import { EngineError, ValidationError } from '../util/errors.js'
 import type { Clock } from '../util/clock.js'
 import type { Ids } from '../util/ids.js'
@@ -18,6 +19,10 @@ export interface EngineDeps {
   emit(e: PortalEvent): void
   tick(id: LinkId): Promise<void>
   adminName(): Promise<string>
+  /** 场景为该链接指定的管理员称呼（scenario.json 的 admin_display_name）；没有返回 undefined，等待语用 adminName()。 */
+  adminDisplayName(link: LinkRecord): string | undefined
+  /** 场景出站违禁词：返回 text 命中的词或片段，没有规则返回空数组。 */
+  forbiddenHits(link: LinkRecord, text: string): string[]
   /** 对方可见文字出站前的脱敏（等待语里的槽值来自代理）；缺省原样放行。 */
   scanText(link: LinkRecord, text: string): Promise<string>
   limits: { ask_reminder_minutes: number; ask_escalate_minutes: number; takeover_idle_minutes: number }
@@ -195,8 +200,15 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
       return withLink(link.id, async () => {
         const cur = await stores.links.get(link.id)
         if (!cur || cur.status !== 'active') throw new EngineError(410, 'link not active')
-        const raw = renderT04({ reason: norm.reason, admin_name: await deps.adminName(), verb: req.verb, matter: norm.matter })
+        const raw = renderT04({ reason: norm.reason, admin_name: deps.adminDisplayName(cur) ?? await deps.adminName(), verb: req.verb, matter: norm.matter })
         const text = await deps.scanText(cur, raw)
+        // 等待语是对方可见的：场景违禁词命中就不发，让代理换个说法重提（机密命中已换成 T07 的不再查）。
+        const hits = text === T.T07 ? [] : deps.forbiddenHits(cur, text)
+        if (hits.length > 0) {
+          await recordForbidden(stores, cur, '求助等待语', hits, text)
+          await raiseAlert(deps, 'outbound_forbidden', cur.id, A.outboundForbidden(cur.label, hits, false))
+          throw new ValidationError(['求助的原因或事项里有不能对对方说的内容（' + hits.slice(0, 5).join('、') + '），这条求助没有创建。请换成中性的说法重新提问。'])
+        }
         const holdNeeded = !(await stores.asks.list(cur.id)).some((a) => a.status === 'pending' && a.origin === 'agent')
         const ts = nowIso()
         const rec: AskRecord = { ...req, reason: norm.reason, matter: norm.matter, id: ids.generic('ask'), ts, status: 'pending', hold_text: text, origin: 'agent' }

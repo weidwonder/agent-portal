@@ -77,6 +77,7 @@ export async function makeWorld(opts: { maxActive?: number | null; turnMinutes?:
       guard_file: '/nonexistent/guard.md', global_file: '/nonexistent/global.md', allow_inbound: [], seat: a.seat,
     }),
     scanReply: async (_link, text) => w.scanner.fn(text),
+    forbiddenHits: () => [],
   }
   const world: World = {
     tmp, clock, stores, runner, events, seatResult: w.seatResult, scanner: w.scanner,

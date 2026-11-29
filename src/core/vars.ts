@@ -17,6 +17,7 @@ function previewBase(publicBase: string, port: number): string {
 export const TEMPLATE_VAR_NAMES = [
   'link_id', 'workspace', 'repo', 'inbox', 'preview_dir', 'preview_port', 'allow_cidrs', 'node_path',
   'preview_url', 'agent_cli', 'scenario_dir', 'skills_dir', 'ask_wait', 'envelope_tag',
+  'scenario_data',
 ] as const
 
 /** 场景模板变量（eng-spec §2.6）；令牌、代理密钥、管理员姓名不在其中。 */
@@ -38,6 +39,7 @@ export function templateVars(core: Core, link: LinkRecord, m: ScenarioManifest):
     skills_dir: cfg.skills_dir,
     ask_wait: String(cfg.limits.ask_cli_wait_seconds),
     envelope_tag: link.envelope_tag,
+    scenario_data: join(cfg.data_dir, 'scenario-data', m.name),
   }
   for (const [k, v] of Object.entries(link.params)) vars['params.' + k] = v
   return vars

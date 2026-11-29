@@ -2,13 +2,16 @@
 // 代理命令：把代理会话里的动作转成对本机代理接口（监听 C）的请求。只用 Node 内置模块。
 // 接口地址与链接密钥取自 .portal/agent.json（从当前目录向上找）或环境变量 PORTAL_AGENT_CONFIG。
 // 退出码：0 成功；1 一般失败（连不上、鉴权失败、用法错误）；2 入参校验失败；3 求助仍在等待；4 求助被取消。
+// action 子命令例外：动作进程的退出码原样作为本命令的退出码（超时为 124）；没有 --input 时读标准输入，3 秒内没有任何数据按空对象 {}，标准输入是终端则报用法错误（退出 2）。
 import { createReadStream, writeSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import http from 'node:http'
 import https from 'node:https'
 import { dirname, join, parse, resolve, sep } from 'node:path'
 
-const COMMANDS = ['ask', 'say', 'send-file', 'register', 'event', 'whoami']
+const COMMANDS = ['ask', 'say', 'send-file', 'register', 'event', 'action', 'status', 'notice', 'whoami']
+const ACTION_TIMEOUT_EXIT = 124 // 与 coreutils timeout 一致
+const STDIN_IDLE_MS = 3000 // action 没有 --input 时，标准输入这么久一个字节都没来就按空输入处理
 const DEFAULT_ASK_WAIT = 100 // 秒；whoami 取不到时的兜底
 const POLL_SECONDS = 100 // 单次长轮询的上限
 const MIN_POLL_MS = 300 // 服务立刻返回 pending 时的最小间隔，避免空转
@@ -94,7 +97,7 @@ function check(res) {
     throw new Exit(2)
   }
   const why = {
-    401: '链接密钥无效（401）。', 410: '链接已结束（410），不要再重试。', 413: '内容超过上限（413）。',
+    401: '链接密钥无效（401）。', 404: '没有这个动作：场景没有声明它（404）。', 410: '链接已结束（410），不要再重试。', 413: '内容超过上限（413）。',
     429: '请求过于频繁（429），已被丢弃，稍后再试。',
   }[res.status] ?? '请求失败（' + res.status + '）。'
   throw new Exit(1, why)
@@ -104,6 +107,33 @@ async function readStdin() {
   const chunks = []
   for await (const c of process.stdin) chunks.push(c)
   return Buffer.concat(chunks).toString('utf8')
+}
+
+/** 标准输入的内容；idleMs 内一个字节都没来（管道开着但没人写）按没有输入处理，不挂住命令。 */
+async function readStdinOrNone(idleMs) {
+  let timer
+  const none = new Promise((ok) => { timer = setTimeout(() => ok(null), idleMs) })
+  const first = (async () => {
+    const it = process.stdin[Symbol.asyncIterator]()
+    const chunks = []
+    for (;;) {
+      const r = await it.next()
+      clearTimeout(timer)
+      if (r.done) break
+      chunks.push(r.value)
+    }
+    return Buffer.concat(chunks).toString('utf8')
+  })()
+  const res = await Promise.race([none, first])
+  if (res === null) process.stdin.destroy()
+  return res ?? ''
+}
+
+/** --text 或 --text-file 给的文字；两者都没有返回 undefined。 */
+async function readTextFlag(flags) {
+  if (typeof flags.text === 'string') return flags.text
+  if (typeof flags['text-file'] === 'string') return stripBom(await readFile(flags['text-file'], 'utf8').catch(() => { throw new Exit(1, '读不了文件：' + flags['text-file']) }))
+  return undefined
 }
 
 const stripBom = (s) => s.replace(/^\uFEFF/, '')
@@ -162,9 +192,7 @@ async function cmdAsk(cfg, { flags }) {
 }
 
 async function cmdSay(cfg, { flags }) {
-  let text
-  if (typeof flags.text === 'string') text = flags.text
-  else if (typeof flags['text-file'] === 'string') text = stripBom(await readFile(flags['text-file'], 'utf8').catch(() => { throw new Exit(1, '读不了文件：' + flags['text-file']) }))
+  const text = await readTextFlag(flags)
   if (!text) throw new Exit(2, '用法：say --text <文字> 或 --text-file <文件>')
   const res = check(await call(cfg, 'POST', '/agent/say', { body: JSON.stringify({ text }), headers: { 'content-type': 'application/json' } }))
   out(String(res.json.seq))
@@ -212,6 +240,38 @@ async function cmdEvent(cfg, { flags }) {
   out('queued=' + res.json.queued + ' merged=' + res.json.merged)
 }
 
+async function cmdAction(cfg, { flags, pos }) {
+  const name = pos[0]
+  if (!name) throw new Exit(2, '用法：action <动作名> [--input <JSON 文件>]（也可从标准输入给 JSON）')
+  let raw
+  if (typeof flags.input === 'string') raw = await readFile(flags.input, 'utf8').catch(() => { throw new Exit(1, '读不了文件：' + flags.input) })
+  else if (process.stdin.isTTY) throw new Exit(2, '用法：action <动作名> --input <JSON 文件>（或从标准输入给 JSON）；没有输入时用 --input 指向内容为 {} 的文件')
+  else raw = await readStdinOrNone(STDIN_IDLE_MS)
+  let body = {}
+  if (stripBom(raw).trim() !== '') {
+    try { body = JSON.parse(stripBom(raw)) } catch { out('入参校验失败：\n- 动作输入不是有效的 JSON'); throw new Exit(2) }
+  }
+  const timeoutMs = 10 * 60 * 1000 + 15000 // 动作时限最长 600 秒
+  const res = check(await call(cfg, 'POST', '/agent/actions/' + encodeURIComponent(name), { body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, timeoutMs }))
+  if (res.json.output) out(res.json.output)
+  if (res.json.exit_code === null) throw new Exit(ACTION_TIMEOUT_EXIT)
+  if (res.json.exit_code !== 0) throw new Exit(res.json.exit_code)
+}
+
+async function cmdStatus(cfg, { flags }) {
+  const text = await readTextFlag(flags)
+  if (text === undefined) throw new Exit(2, '用法：status --text <文字> 或 --text-file <文件>（多行；覆盖式上报，空文字清除）')
+  const res = check(await call(cfg, 'PUT', '/agent/status', { body: JSON.stringify({ text }), headers: { 'content-type': 'application/json' } }))
+  out('lines=' + res.json.lines)
+}
+
+async function cmdNotice(cfg, { flags }) {
+  const text = await readTextFlag(flags)
+  if (!text || !text.trim()) throw new Exit(2, '用法：notice --text <文字> 或 --text-file <文件>')
+  check(await call(cfg, 'POST', '/agent/notices', { body: JSON.stringify({ text }), headers: { 'content-type': 'application/json' } }))
+  out('ok')
+}
+
 async function cmdWhoami(cfg) {
   const me = await whoami(cfg)
   if (!me) throw new Exit(1, '自检失败：接口没有返回身份信息')
@@ -221,7 +281,7 @@ async function cmdWhoami(cfg) {
   out('可用命令：' + COMMANDS.join('、'))
 }
 
-const HANDLERS = { ask: cmdAsk, say: cmdSay, 'send-file': cmdSendFile, register: cmdRegister, event: cmdEvent, whoami: cmdWhoami }
+const HANDLERS = { ask: cmdAsk, say: cmdSay, 'send-file': cmdSendFile, register: cmdRegister, event: cmdEvent, action: cmdAction, status: cmdStatus, notice: cmdNotice, whoami: cmdWhoami }
 
 async function main() {
   const [sub, ...rest] = process.argv.slice(2)

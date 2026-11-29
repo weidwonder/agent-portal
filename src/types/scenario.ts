@@ -6,6 +6,20 @@ export interface ScenarioParam {
   options?: string[] // select
   depends_on?: string // branch 依赖 project
 }
+/** 宿主动作（scenario.json 的 host_actions）：门户以宿主身份替代理执行的固定命令；eng-spec §2.6、§4.14。 */
+export interface HostAction {
+  /** 参数数组模板，变量同 hosted_service.command；不经 shell。 */
+  command: string[]
+  /** 写进任务书动作清单的一句话说明。 */
+  description: string
+  /** 单次执行的时限（秒），缺省 60。 */
+  timeout_s?: number
+  /** 输出（stdout 与 stderr 合并）截断上限（KB），缺省 16。 */
+  max_output_kb?: number
+}
+/** 场景出站违禁词（scenario.json 的 outbound_forbidden）：规则文件的路径，可含 {scenario_dir}。 */
+export interface OutboundForbidden { file: string }
+
 export interface ScenarioManifest {
   name: string; title: string; summary: string // summary：列表里的一句话
   card: { description: string; artifacts: string[]; notes: string[] } // 场景卡片文案
@@ -19,6 +33,11 @@ export interface ScenarioManifest {
    * 不经 shell；单独成项的 {allow_cidrs} 展开成多项。代理登记预览时启动，链接收回、到期或门户退出时停止。
    */
   hosted_service?: { command: string[] }
+  /** 宿主动作表：键是动作名（小写字母开头，字母、数字、下划线，最长 40）。 */
+  host_actions?: Record<string, HostAction>
+  outbound_forbidden?: OutboundForbidden
+  /** 该场景链接的求助等待语（T04）里替代配置的管理员称呼；1–8 个字，不含方括号与换行。 */
+  admin_display_name?: string
   /**
    * 交付物路径（glob，相对仓库根）：这些路径下的文件即使被源仓库 .gitignore 忽略，也进合回快照、预览与合回提交；
    * 敏感模式、被清除路径与追加排除目录照样优先隐藏。缺省或为空时合回只含源仓库不忽略的文件。语法见 workspace/deliverables.ts。

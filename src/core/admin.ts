@@ -6,7 +6,7 @@ import { renderTemplate } from '../scenario/render.js'
 import { scenarioOptions } from '../scenario/options.js'
 import { validateParams } from '../scenario/render.js'
 import { WorkspaceError } from '../workspace/manager.js'
-import type { AdminFacade, AskView, CreateLinkRequest, LinkActions, LinkDetail, LinkRow, ScenarioCard } from '../types/api.js'
+import type { ActionLogEntry, AdminFacade, AskView, CreateLinkRequest, LinkActions, LinkDetail, LinkRow, ScenarioCard } from '../types/api.js'
 import type { LinkLimits, LinkRecord } from '../types/link.js'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { HttpError, ValidationError } from '../util/errors.js'
@@ -78,6 +78,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       expires_in_days: Math.max(0, Math.ceil((Date.parse(l.expires_at) - nowMs()) / DAY)),
       self_test: l.self_test, mode: l.mode, ...(l.paused ? { paused: l.paused } : {}),
       queued: core.turns.isQueued(l.id),
+      ...(l.progress?.lines[0] !== undefined ? { progress_first: l.progress.lines[0] } : {}),
     }
   }
 
@@ -195,7 +196,10 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
         ip_lock: !!l.client.ip || l.ip_lock.locked,
         merge_back: !!l.workspace?.repo && (l.status === 'expired' || l.status === 'revoked') && !l.stop_pending,
       }
+      const actionLog: ActionLogEntry[] = (await stores.events.read(id)).filter((e) => e.kind === 'host_action' && e.data).slice(-50)
+        .map((e) => ({ ts: e.ts, ...(e.data as Omit<ActionLogEntry, 'ts'>) }))
       const detail: LinkDetail = {
+        action_log: actionLog,
         link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, artifacts, files, asks, actions,
         session: {
           ...(l.agent.session_name ? { name: l.agent.session_name } : {}), ...(l.agent.started_at ? { started_at: l.agent.started_at } : {}),

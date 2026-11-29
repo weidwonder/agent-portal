@@ -9,7 +9,7 @@ import { ALLOWED, SCANNED, cjkLiterals, literalsOf, walk } from '../helpers/text
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 // 对方可见的固定文字只来自 §3.6 的表（AC-055）。
-test('AC-055 固定文字表 T01-T12 与 eng-spec §3.6 一致', () => {
+test('AC-055 固定文字表 T01-T12、T14 与 eng-spec §3.6 一致', () => {
   assert.deepEqual({ ...T }, {
     T01: '准备中，请稍后再试',
     T02: '这个链接已绑定到另一台电脑',
@@ -22,6 +22,7 @@ test('AC-055 固定文字表 T01-T12 与 eng-spec §3.6 一致', () => {
     T10: '请求过于频繁，请稍后再试',
     T11: '这个链接不可用',
     T12: '稍等，我这边处理一下',
+    T14: '稍等，我这边处理一下，马上回来。',
   })
   assert.equal(renderT04({ reason: '要改配置', admin_name: '管理员', verb: '确认', matter: '改动范围' }), '稍等，因为要改配置，我在请管理员确认改动范围。')
 })

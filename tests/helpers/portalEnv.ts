@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createServer as createNetServer } from 'node:net'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { loadConfig } from '../../src/config/load.js'
@@ -106,7 +106,10 @@ export async function makeEnv(o: EnvOptions = {}): Promise<Env> {
     if (argv.includes('--help')) return { stdout: 'usage', stderr: '', exitCode: 0 }
     throw new Error('dwc 不可用（测试默认替身）')
   }
-  const portal = await createPortal({ config: loaded.config, configPath: cfgPath, clock, fakeRunner: fake, exec: defaultExec, ...(o.portal ?? {}) })
+  // 场景目录只含 prd：本机 scenarios/ 下可能还有不入仓库的私有场景，测试不依赖它们。
+  const scenariosDir = join(tmp.dir, 'scenarios')
+  if (!o.portal?.scenariosDir) await cp(join(import.meta.dirname, '..', '..', 'scenarios', 'prd'), join(scenariosDir, 'prd'), { recursive: true })
+  const portal = await createPortal({ config: loaded.config, configPath: cfgPath, clock, fakeRunner: fake, exec: defaultExec, scenariosDir, ...(o.portal ?? {}) })
   await portal.start()
   const servers = await startServers(portal, loaded.config.listen)
   const adminBase = 'http://127.0.0.1:' + admin

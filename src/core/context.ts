@@ -12,6 +12,7 @@ import type { PortalConfig } from '../types/config.js'
 import type { PortalEvent } from '../types/events.js'
 import type { LinkRecord } from '../types/link.js'
 import type { ScenarioManifest } from '../types/scenario.js'
+import type { HostActions } from './actions.js'
 import type { HostedServices } from './hosted.js'
 import type { WorkspaceManager } from '../workspace/manager.js'
 import type { Clock } from '../util/clock.js'
@@ -54,6 +55,10 @@ export interface Core {
   refreshPortPool(): Promise<PortPoolState>
   /** 场景声明的托管服务（预览等）；由门户起停。 */
   hosted: HostedServices
+  /** 场景声明的宿主动作执行器。 */
+  actions: HostActions
+  /** 场景出站违禁词：返回 text 命中的词或片段；场景没有声明规则返回空数组；检查出错按命中处理（fail-closed）。 */
+  forbiddenHits(link: LinkRecord, text: string): string[]
   /** 停掉链接的会话；没有会话或已停返回 true，失败告警并返回 false。 */
   stopSession(link: LinkRecord, opts?: { quiet?: boolean }): Promise<boolean>
 }

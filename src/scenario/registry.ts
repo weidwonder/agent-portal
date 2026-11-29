@@ -1,14 +1,57 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { ValidationError } from '../util/errors.js'
 import { TEMPLATE_VAR_NAMES } from '../core/vars.js'
 import { deliverablePatternProblem } from '../workspace/deliverables.js'
+import { compileForbidden, setForbiddenRules } from '../engine/forbidden.js'
 
 const REQUIRED_FILES = ['scenario.json', 'instruction.md', 'client.md']
 const PARAM_TYPES = ['project', 'branch', 'string', 'select']
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isStr = (v: unknown): v is string => typeof v === 'string' && v !== ''
+export const ACTION_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/
+const intIn = (v: unknown, lo: number, hi: number): boolean => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi
+
+/** 命令模板里的变量必须是已知变量（固定变量与已声明参数）。 */
+function checkCommandVars(where: string, cmd: unknown, keys: Set<string>, errs: string[]): void {
+  if (!Array.isArray(cmd) || cmd.length === 0 || !cmd.every(isStr)) { errs.push(where + '.command must be a non-empty array of non-empty strings'); return }
+  const allowed = new Set<string>([...TEMPLATE_VAR_NAMES, ...[...keys].map((k) => 'params.' + k)])
+  for (const part of cmd as string[]) {
+    for (const m of part.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)?)\}/g)) {
+      if (!allowed.has(m[1])) errs.push(where + '.command: unknown template variable {' + m[1] + '}')
+    }
+  }
+}
+
+function checkHostActions(raw: unknown, keys: Set<string>, errs: string[]): void {
+  if (!isRecord(raw)) { errs.push('host_actions must be an object'); return }
+  for (const [name, a] of Object.entries(raw)) {
+    const where = 'host_actions.' + name
+    if (!ACTION_NAME_RE.test(name)) errs.push(where + ': name must match ' + String(ACTION_NAME_RE))
+    if (!isRecord(a)) { errs.push(where + ' must be an object'); continue }
+    checkCommandVars(where, a.command, keys, errs)
+    if (!isStr(a.description)) errs.push(where + '.description must be a non-empty string')
+    if (a.timeout_s !== undefined && !intIn(a.timeout_s, 1, 600)) errs.push(where + '.timeout_s must be an integer 1-600')
+    if (a.max_output_kb !== undefined && !intIn(a.max_output_kb, 1, 256)) errs.push(where + '.max_output_kb must be an integer 1-256')
+  }
+}
+
+/** 读规则文件并编译，登记到清单对象上；返回问题。 */
+async function loadForbidden(sdir: string, m: ScenarioManifest): Promise<string[]> {
+  const f = (m as { outbound_forbidden?: unknown }).outbound_forbidden
+  if (f === undefined) return []
+  if (!isRecord(f) || !isStr(f.file)) return ['outbound_forbidden.file must be a non-empty string']
+  const rest = f.file.replace(/\{scenario_dir\}/g, '').match(/\{[^}]*\}/)
+  if (rest) return ['outbound_forbidden.file: only {scenario_dir} is allowed, got ' + rest[0]]
+  const path = resolve(sdir, f.file.replace(/\{scenario_dir\}/g, sdir))
+  let raw: unknown
+  try { raw = JSON.parse(await readFile(path, 'utf8')) } catch { return ['outbound_forbidden.file is not readable valid JSON: ' + f.file] }
+  const r = compileForbidden(raw)
+  if (!r.rules) return r.errors.map((e) => 'outbound_forbidden: ' + e)
+  setForbiddenRules(m, r.rules)
+  return []
+}
 
 /** 清单结构问题（逐条）；通过返回空数组。 */
 function checkManifest(dirName: string, raw: unknown): string[] {
@@ -38,18 +81,12 @@ function checkManifest(dirName: string, raw: unknown): string[] {
     else for (const p of dl) { const why = deliverablePatternProblem(p); if (why) errs.push('deliverables: ' + JSON.stringify(p) + ' ' + why) }
   }
   const hs = raw.hosted_service
-  if (hs !== undefined) {
-    const cmd = isRecord(hs) ? hs.command : undefined
-    if (!Array.isArray(cmd) || cmd.length === 0 || !cmd.every(isStr)) errs.push('hosted_service.command must be a non-empty array of non-empty strings')
-    else {
-      const allowed = new Set<string>([...TEMPLATE_VAR_NAMES, ...[...keys].map((k) => 'params.' + k)])
-      for (const part of cmd as string[]) {
-        for (const m of part.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)?)\}/g)) {
-          if (!allowed.has(m[1])) errs.push('hosted_service.command: unknown template variable {' + m[1] + '}')
-        }
-      }
-    }
-  }
+  if (hs !== undefined) checkCommandVars('hosted_service', isRecord(hs) ? hs.command : undefined, keys, errs)
+  if (raw.host_actions !== undefined) checkHostActions(raw.host_actions, keys, errs)
+  const adn = raw.admin_display_name
+  if (adn !== undefined && (!isStr(adn) || Array.from(adn).length > 8 || /[\[\]［］【】\r\n\u0085\u2028\u2029]/.test(adn))) errs.push('admin_display_name must be 1-8 characters without brackets or line breaks')
+  const ro = isRecord(raw.access) && Array.isArray(raw.access.ro) ? raw.access.ro : []
+  for (const p of ro) if (typeof p === 'string' && p.includes('{scenario_data}')) errs.push('access.ro must not contain {scenario_data}')
   return errs
 }
 
@@ -79,6 +116,8 @@ export async function loadScenarios(dir: string): Promise<Map<string, ScenarioMa
     }
     const problems = checkManifest(ent.name, raw)
     if (problems.length > 0) { for (const p of problems) errors.push(ent.name + ': ' + p); continue }
+    const forbiddenErrs = await loadForbidden(sdir, raw as ScenarioManifest)
+    if (forbiddenErrs.length > 0) { for (const p of forbiddenErrs) errors.push(ent.name + ': ' + p); continue }
     out.set(ent.name, raw as ScenarioManifest)
   }
   if (errors.length > 0) throw new ValidationError(errors)

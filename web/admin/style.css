@@ -456,3 +456,7 @@ body{min-height:100vh}
 .ap-drawer{display:flex;flex-direction:column}.ap-drawer .ap-ptabs{margin-bottom:0}
 .ap-drawer .ap-logbody{flex:1 1 auto;min-height:0;overflow:auto;line-height:1.7;white-space:pre-wrap;word-break:break-all}
 .app-bar .ap-nav{margin-right:auto}
+.ap-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:0}
+.ap-progress{margin-bottom:8px}
+.ap-progress[hidden]{display:none}
+.ap-progress-body{margin:6px 0 0;font-family:var(--font-mono,ui-monospace,Menlo,monospace);font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}

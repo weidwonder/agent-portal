@@ -46,6 +46,12 @@ export interface AgentFacade {
   sendFile(link: LinkRecord, name: string, note: string, body: NodeJS.ReadableStream): Promise<{ id: string; bytes: number; sha256: string }>
   registerArtifact(link: LinkRecord, req: RegisterRequest): Promise<{ id: string; url?: string; reachable?: boolean }>
   postEvent(link: LinkRecord, ev: { title: string; text: string; dedupe_key?: string }): Promise<{ queued: boolean; merged: boolean }>
+  /** 执行场景声明的宿主动作。链接非 active 抛 410，未声明抛 404，超频抛 429。 */
+  runAction(link: LinkRecord, name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<{ exit_code: number | null; output: string; timed_out?: true }>
+  /** 覆盖式保存场景进度面板（≤20 行、≤2 KB）；空数组清除。校验失败抛 ValidationError。 */
+  setStatus(link: LinkRecord, lines: string[]): Promise<{ lines: number }>
+  /** 给管理员的提醒：写 events.log、推管理台与系统通知（告警码 scenario_notice）；每链接每分钟 6 条。 */
+  notice(link: LinkRecord, text: string): Promise<{ ok: true }>
 }
 
 export interface ScenarioCard {
@@ -70,7 +76,11 @@ export interface LinkRow {
   self_test: boolean; mode: Mode; paused?: LinkRecord['paused']
   /** 超出并发上限、首条消息在排队等名额。 */
   queued: boolean
+  /** 场景进度面板第一行；未上报时缺省。 */
+  progress_first?: string
 }
+/** 宿主动作留痕：详情页「动作记录」一行（输入原文在内）。 */
+export interface ActionLogEntry { ts: string; action: string; exit_code: number | null; ms: number; input_bytes: number; output_bytes: number; input: string }
 /** 详情页可用的操作开关。 */
 export interface LinkActions {
   extend: boolean; restore: boolean; revoke: boolean; retry_prepare: boolean; unpause: boolean
@@ -86,6 +96,8 @@ export interface LinkDetail {
   actions: LinkActions
   display_status: DisplayStatus
   queued: boolean
+  /** 最近的宿主动作记录（新的在后，至多 50 条）。 */
+  action_log?: ActionLogEntry[]
 }
 export interface ReleasePreview { summary: string; count: number }
 /** 求助列表项：求助记录加所属链接的识别信息；系统求助标 origin。 */

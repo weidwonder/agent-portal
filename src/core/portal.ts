@@ -40,6 +40,9 @@ import { reloadConfig } from '../config/load.js'
 import { createAdminFacade } from './admin.js'
 import { createAgentFacade } from './agent.js'
 import { createHostedServices, type HostedOptions } from './hosted.js'
+import { createHostActions } from './actions.js'
+import { forbiddenHits as matchForbidden, forbiddenRulesOf } from '../engine/forbidden.js'
+import { renderActionList } from '../tasks/actionsText.js'
 import { createClientFacade } from './client.js'
 import type { Core, PortPoolState } from './context.js'
 import { endLink, lifecyclePass, previewProbePass } from './lifecycle.js'
@@ -118,7 +121,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       await sysNotify.notify({ title: '代理有事等你回答', body: (link ? link.label + '：' : '') + (ask?.reason ?? '有一条新的求助') })
     } else if (e.type === 'alert') {
       const label = e.link_id ? (await stores.links.get(e.link_id))?.label : undefined
-      await sysNotify.notify({ title: e.code === 'ask_unanswered' ? '求助超时无人答复' : '需要你处理', body: (label ? label + '：' : '') + e.text })
+      await sysNotify.notify({ title: e.code === 'ask_unanswered' ? '求助超时无人答复' : e.code === 'scenario_notice' ? '代理提醒' : '需要你处理', body: (label ? label + '：' : '') + e.text })
     }
   }
   subscribe((e) => { void announce(e).catch(() => { /* 系统通知是附加提醒，出错不影响主流程 */ }) })
@@ -179,6 +182,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
 
   const deps: EngineDeps = {
     stores, clock, ids, emit, tick: (id) => turns.tick(id), adminName, scanText: (l, t) => scanText(l, t),
+    adminDisplayName: (l) => scenarios.get(l.scenario)?.admin_display_name, forbiddenHits,
     get limits() { return cfg().limits },
   }
   const asks = createAskEngine(deps)
@@ -207,6 +211,13 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       await stores.events.append(link.id, { kind: 'path_masked', text: '遮蔽了 ' + r.masked + ' 处内部路径' })
     }
     return r.text
+  }
+
+  /** 场景出站违禁词；检查出错按命中处理（fail-closed）。 */
+  function forbiddenHits(link: LinkRecord, text: string): string[] {
+    const rules = forbiddenRulesOf(scenarios.get(link.scenario))
+    if (!rules) return []
+    try { return matchForbidden(rules, text) } catch { return ['(违禁词检查出错)'] }
   }
 
   let quotaAlertAt: number | null = null
@@ -245,7 +256,9 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       const m = scenarios.get(link.scenario)
       if (!m) throw new Error('scenario not found: ' + link.scenario)
       const vars = templateVars(core, link, m)
-      return { manifest: m, texts: { preamble: renderTemplate(coreTexts.preamble, vars), instruction: renderTemplate(await scenarioText(m.name, 'instruction.md'), vars) } }
+      const actionList = renderActionList(m, vars.agent_cli)
+      const preamble = renderTemplate(coreTexts.preamble, vars)
+      return { manifest: m, texts: { preamble: actionList ? preamble + '\n\n' + actionList : preamble, instruction: renderTemplate(await scenarioText(m.name, 'instruction.md'), vars) } }
     },
     async buildSpec(link, a) {
       const m = scenarios.get(link.scenario) as ScenarioManifest
@@ -268,11 +281,13 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       }
     },
     scanReply: scanText,
+    forbiddenHits,
   })
 
   const hosted = createHostedServices(() => core, opts.hosted)
+  const actions = createHostActions(() => core)
   const core: Core = {
-    hosted,
+    hosted, actions, forbiddenHits,
     cfg, stores, clock, ids, repoRoot, nodePath: opts.nodePath ?? process.execPath, coreTexts,
     scenarios: () => scenarios, scenarioDir: (n) => join(scenariosDir, n), scenarioText,
     workspace, runners: () => registry, asks, takeover, external, turns, usage, ipguard, alert, emit, subscribe,
@@ -379,6 +394,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       stopTimer?.(); stopTimer = null
       turns.dispose()
       await turns.whenIdle()
+      actions.stopAll()
       await hosted.stopAll()
     },
   }
