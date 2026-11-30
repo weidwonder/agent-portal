@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { startAdmin, PASSWORD, type AdminEnv } from './adminHarness.js'
 import type { HttpResult } from '../helpers/httpClient.js'
 
@@ -24,6 +26,18 @@ test('AC-035：未登录访问管理接口 401，登录页静态资源不需要�
     assert.equal((await e.req('GET', '/admin/')).status, 200)
     assert.equal((await e.req('GET', '/admin')).text, '<title>admin</title>')
     assert.equal((await e.req('GET', '/admin/app.js')).headers['content-type'], 'text/javascript; charset=utf-8')
+  } finally { await e.close() }
+})
+
+test('共用的渲染模块与样式在 /shared 下免登录提供，且只限 web/shared 目录', async () => {
+  const e = await startAdmin()
+  try {
+    const dir = join(e.webRoot, '..', 'shared'); await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'markdown.mjs'), 'export {}'); await writeFile(join(dir, 'markdown.css'), '.md{}')
+    const js = await e.req('GET', '/shared/markdown.mjs')
+    assert.equal(js.status, 200); assert.equal(js.headers['content-type'], 'text/javascript; charset=utf-8'); assert.equal(js.text, 'export {}')
+    assert.equal((await e.req('GET', '/shared/markdown.css')).status, 200)
+    for (const p of ['/shared', '/shared/', '/shared/nope.mjs', '/shared/..%2Fweb%2Fapp.js', '/shared/%2e%2e/web/index.html']) assert.equal((await e.req('GET', p)).status, 404, p)
   } finally { await e.close() }
 })
 

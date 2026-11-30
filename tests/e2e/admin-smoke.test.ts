@@ -347,6 +347,28 @@ describe('管理台冒烟', () => {
     assert.match(t.q('#notify-hint').textContent, /浏览器挡住/)
   })
 
+  it('详情：三种角色的消息气泡都按 Markdown 渲染，HTML 与危险链接不产生可执行内容', async () => {
+    const t = await boot()
+    t.w.detail.messages = [
+      msg(1, 'client', '## 需求\n1. 红冲\n2. **重开**\n\n见 https://e.example/a。'),
+      msg(2, 'agent', '| 项 | 值 |\n|---|---|\n| a | 1 |\n\n```\n<b>x</b>\n```'),
+      msg(3, 'admin', '> 引用\n\n[坏](javascript:alert(1)) <script>alert(1)</script> <img src=x onerror=alert(1)>', { file_ids: ['f_1'] }),
+    ]
+    await t.go('#/links/lk_00000001')
+    const bubbles = t.all('.ap-chat .ap-msg')
+    assert.equal(bubbles.length, 3)
+    assert.ok(bubbles[0].querySelector('.ap-mbody .md h2') && bubbles[0].querySelectorAll('.md ol li').length === 2 && bubbles[0].querySelector('.md li strong'))
+    const a = bubbles[0].querySelector('.md a')!
+    assert.equal(a.getAttribute('href'), 'https://e.example/a'); assert.equal(a.getAttribute('target'), '_blank'); assert.equal(a.getAttribute('rel'), 'noopener noreferrer')
+    assert.ok(bubbles[1].querySelector('.md .md-scroll table th') && bubbles[1].querySelector('.md pre code'))
+    assert.equal(bubbles[1].querySelector('.md pre code')!.textContent, '<b>x</b>')
+    assert.ok(bubbles[2].querySelector('.md blockquote'))
+    for (const tag of ['script', 'img', 'iframe']) assert.equal(bubbles[2].querySelectorAll('.md ' + tag).length, 0, tag)
+    assert.equal(bubbles[2].querySelectorAll('.md a').length, 0, 'javascript: 链接只显示为文字')
+    assert.match(bubbles[2].querySelector('.md')!.textContent, /\[坏\]\(javascript:alert\(1\)\) <script>alert\(1\)<\/script>/)
+    assert.ok(bubbles[2].querySelector('.ap-thumb'), '文件附件不受影响')
+  })
+
   it('详情（AC-038）：对话按角色分左右类名，侧栏四块齐全，产物带可见范围说明', async () => {
     const t = await boot()
     await t.go('#/links/lk_00000001')

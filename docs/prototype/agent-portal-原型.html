@@ -398,7 +398,7 @@
 
 
 .ap-toast{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);background:var(--primary);color:var(--primary-foreground);padding:9px 18px;border-radius:8px;font-size:13px;z-index:300}
-.ap-helpcount{font-variant-numeric:tabular-nums}.ap-mbody{word-break:break-word}.ap-anno.is-sent{opacity:.85}
+.ap-helpcount{font-variant-numeric:tabular-nums}.ap-mbody{word-break:break-word}.md{overflow-wrap:anywhere}.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}.md p,.md ul,.md ol{margin:0 0 8px}.md ul,.md ol{padding-left:1.5em}.md code{padding:1px 4px;border-radius:4px;background:var(--muted)}.ap-anno.is-sent{opacity:.85}
 
 .ap-dialog{width:880px;max-height:min(620px,calc(100% - 50px))}.ap-dialog.ap-narrow{width:520px}
 .ap-picker{display:grid;grid-template-columns:260px 1fr;gap:14px;align-items:start}
@@ -904,7 +904,7 @@
    <div class="ap-chat" id="ap-chat">
     <div class="ap-msg ap-m-sys"><div class="ap-mhead"><b>系统</b><span class="ap-muted">11-26 10:02</span></div><div class="ap-mbody">链接已创建（有效期 14 天）；产品经理甲首次打开了链接，代理已就绪</div></div>
     <div class="ap-msg ap-m-user"><div class="ap-mhead"><b>产品经理甲</b><span class="ap-muted">11-26 10:05</span></div><div class="ap-mbody">我想给开票模块加「红冲」功能。现在财务都是先手工作废再重开，月底经常对不上。</div></div>
-    <div class="ap-msg ap-m-agent" data-anno-user="u19"><div class="ap-mhead"><b>代理</b><span class="ap-muted">11-26 10:06</span></div><div class="ap-mbody">明白。先确认三件事：1. 开票多久之内允许红冲？2. 红冲要不要财务主管审批？3. 红冲之后能不能在原发票上直接重开？</div></div>
+    <div class="ap-msg ap-m-agent" data-anno-user="u19"><div class="ap-mhead"><b>代理</b><span class="ap-muted">11-26 10:06</span></div><div class="ap-mbody"><div class="md"><p>明白。先确认三件事：</p><ol><li>开票多久之内允许红冲？</li><li>红冲要不要<strong>财务主管</strong>审批？</li><li>红冲之后能不能在原发票上直接重开？</li></ol></div></div></div>
     <div class="ap-msg ap-m-user"><div class="ap-mhead"><b>产品经理甲</b><span class="ap-muted">11-26 10:12</span></div><div class="ap-mbody">当月内可以直接红冲，跨月要主管审批。重开的话生成一张新发票，不动原单。这是我画的大概流程：<span class="ap-thumb" data-anno-user="u28" data-act="open-file" data-name="红冲流程草图.png"><svg viewBox="0 0 120 80" class="ap-thsvg"><rect x="6" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="78" y="8" width="34" height="22" rx="3" class="th-a"></rect><rect x="42" y="50" width="36" height="22" rx="3" class="th-b"></rect><path d="M40 19h38M95 30v12l-17 14M25 30v12l17 14" class="th-l"></path></svg><span>红冲流程草图.png</span></span></div></div>
     <div class="ap-msg ap-m-sys"><div class="ap-mhead"><b>系统</b><span class="ap-muted">11-26 10:30</span></div><div class="ap-mbody">代理开始整理 PRD 草稿</div></div>
     <div class="ap-msg ap-m-agent"><div class="ap-mhead"><b>代理</b><span class="ap-muted">11-26 11:40</span></div><div class="ap-mbody">PRD 草稿第 1 版和 3 页可点击的原型已经准备好了，你可以在浏览器里打开右侧给你的原型链接看一遍，直接在页面上点选想改的地方写批注就行。</div></div>

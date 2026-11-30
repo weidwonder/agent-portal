@@ -1,3 +1,4 @@
+import { renderMarkdown } from '../../shared/markdown.mjs'
 import { ApiError } from '../api.mjs'
 import { append, badge, btn, confirmDialog, copyLinkBtn, fmtBytes, fmtDayTime, fmtDuration, fmtTime, h, icon, lockIcons, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
 
@@ -46,7 +47,7 @@ export async function renderDetail(app, id) {
     return h('div', { class: 'ap-msg ' + cls, 'data-role': m.role, 'data-seq': String(m.seq) },
       h('div', { class: 'ap-mhead' }, h('b', {}, who), h('span', { class: 'ap-muted' }, fmtTime(m.ts)),
         m.takeover ? h('span', { class: 'ap-dir ap-in2' }, '接管期间') : null, m.kind === 'hold' ? h('span', { class: 'ap-dir ap-in2' }, '等待语') : null),
-      h('div', { class: 'ap-mbody' }, m.text, m.file_ids.map(thumb)))
+      h('div', { class: 'ap-mbody' }, renderMarkdown(m.text, document), m.file_ids.map(thumb)))
   }
 
   /** 对话里的文件引用：图片显示缩略图，其余是文件图标；能用本机软件打开的点一下就打开（原型的 .ap-thumb）。 */
