@@ -27,20 +27,35 @@ function makeLink(doc, href, kind) {
 const INLINE = new RegExp([
   /\\([\\\x60*_{}\[\]()#+\-.!~|>])/,                                   // 1 转义
   /(\x60+)([\s\S]*?[^\x60])\2(?!\x60)/,                                // 2,3 行内代码
-  /(!?)\[([^\]\n]*)\]\(\s*([^\s)]+)(?:\s+"[^"\n]*")?\s*\)/,            // 4,5,6 链接 / 图片
-  /(https?:\/\/[^\s<>"'）)，。；！？]+)/,                                // 7 裸网址
-  /\*\*(?=\S)([\s\S]*?\S)\*\*/,                                        // 8 加粗
+  /(!?)\[([^\]\n]*)\]\(\s*((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\s*\)/,   // 4,5,6 链接 / 图片（目标允许一层成对括号）
+  /(https?:\/\/(?:[^\s<>"'）()，。；！？]|\([^\s()<>]*\))+)/,                // 7 裸网址（允许一层成对括号）
+  /\*\*(?=\S)([\s\S]*?\S)\*\*(?!\*)/,                                // 8 加粗
   /(?<![A-Za-z0-9_])__(?=\S)([\s\S]*?\S)__(?![A-Za-z0-9_])/,           // 9 加粗
   /~~(?=\S)([\s\S]*?\S)~~/,                                            // 10 删除线
   /\*(?=[^\s*])([\s\S]*?[^\s*])\*/,                                    // 11 斜体
   /(?<![A-Za-z0-9_])_(?=[^\s_])([\s\S]*?[^\s_])_(?![A-Za-z0-9_])/,     // 12 斜体
 ].map((r) => r.source).join('|'), 'g')
 
+/** 文字节点；换行变成 <br>（段落内的单个换行保留为换行）。 */
+function addText(doc, parent, s) {
+  s.split('\n').forEach((part, k) => {
+    if (k) parent.append(doc.createElement('br'))
+    if (part) parent.append(doc.createTextNode(part))
+  })
+}
+
+// 行内文本过长（或嵌套过深）时不再解析语法，避免未闭合标记造成二次方耗时。
+const MAX_INLINE = 5000
+// 一条消息里参与语法解析的行内文字总量上限，超出的段落按纯文字显示；单段上限封不住由许多段拼成的超长消息。
+const INLINE_BUDGET = 60000
+let budget = INLINE_BUDGET
+
 function inline(doc, parent, text, depth = 0, noLinks = false) {
-  if (depth > 8) { parent.append(doc.createTextNode(text)); return }
+  if (depth === 0) budget -= text.length
+  if (depth > 8 || text.length > MAX_INLINE || budget < 0) { addText(doc, parent, text); return }
   const re = new RegExp(INLINE.source, 'g')
   let last = 0
-  const flush = (to) => { if (to > last) parent.append(doc.createTextNode(text.slice(last, to))) }
+  const flush = (to) => { if (to > last) addText(doc, parent, text.slice(last, to)) }
   for (let m; (m = re.exec(text)); ) {
     flush(m.index)
     last = m.index + m[0].length
@@ -48,7 +63,7 @@ function inline(doc, parent, text, depth = 0, noLinks = false) {
     if (m[1] !== undefined) parent.append(doc.createTextNode(m[1]))
     else if (m[2] !== undefined) {
       const c = doc.createElement('code')
-      c.append(doc.createTextNode(m[3].replace(/^ (.*) $/s, '$1')))
+      c.append(doc.createTextNode(m[3].replace(/\n/g, ' ').replace(/^ (.*) $/s, '$1')))
       parent.append(c)
     } else if (m[6] !== undefined) {
       const kind = noLinks ? null : linkKind(m[6])
@@ -73,7 +88,7 @@ function inline(doc, parent, text, depth = 0, noLinks = false) {
   flush(text.length)
 }
 
-const FENCE = /^ {0,3}(\x60{3,}|~{3,})/
+const FENCE = /^ {0,3}(\x60{3,}(?=[^\x60]*$)|~{3,})/
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/
 const HR = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
 const QUOTE = /^ {0,3}>/
@@ -152,7 +167,7 @@ function blocks(doc, parent, lines, depth) {
     const para = [line]
     for (i++; i < lines.length && lines[i].trim() && !startsBlock(lines, i); i++) para.push(lines[i])
     const p = doc.createElement('p')
-    para.forEach((l, k) => { if (k) p.append(doc.createElement('br')); inline(doc, p, l.trim()) })
+    inline(doc, p, para.map((l) => l.trim()).join('\n'))
     parent.append(p)
   }
 }
@@ -199,7 +214,7 @@ function list(doc, parent, lines, start, depth) {
     const li = doc.createElement('li'), tmp = doc.createElement('div')
     blocks(doc, tmp, body, depth + 1)
     for (const c of [...tmp.childNodes]) {
-      if (!loose && c.tagName === 'p') for (const k of [...c.childNodes]) li.append(k)
+      if (!loose && c.tagName.toLowerCase() === 'p') for (const k of [...c.childNodes]) li.append(k)
       else li.append(c)
     }
     el.append(li)
@@ -212,6 +227,7 @@ function list(doc, parent, lines, start, depth) {
 export function renderMarkdown(text, doc = globalThis.document) {
   const root = doc.createElement('div')
   root.className = 'md'
+  budget = INLINE_BUDGET
   blocks(doc, root, String(text ?? '').replace(/\r\n?/g, '\n').split('\n'), 0)
   return root
 }

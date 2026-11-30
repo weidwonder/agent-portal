@@ -114,9 +114,38 @@ test('XSS：代码块与表格里的 HTML 与链接语法不被解释', () => {
   assert.equal(audit('| a | b |\n|---|---|\n| <img src=x onerror=alert(1)> | [x](javascript:1) |').length, 0)
 })
 
+test('评审回归：围栏不吞行内三反引号、成对括号的链接、跨行强调、粗斜体、紧凑列表在大写 tagName 下也拆掉段落', () => {
+  assert.equal(body('\x60\x60\x60inline code\x60\x60\x60 后文\n\n下一段'), '<p><code>inline code</code> 后文</p><p>下一段</p>')
+  assert.equal(body('https://x.com/a_b/(d)_e 与 [t](https://x.com/a_(b)) 与 (见 https://x.com/y)'),
+    '<p><a href="https://x.com/a_b/(d)_e">https://x.com/a_b/(d)_e</a> 与 <a href="https://x.com/a_(b)">t</a> 与 (见 <a href="https://x.com/y">https://x.com/y</a>)</p>')
+  assert.equal(body('**跨\n行** 与 ***粗斜***'), '<p><strong>跨<br></br>行</strong> 与 <strong><em>粗斜</em></strong></p>')
+  const upper = { createElement: (t: string) => new FElement(t.toUpperCase()), createTextNode: (s: string) => doc.createTextNode(s) }
+  const ul = renderMarkdown('- a\n- b', upper).childNodes[0] as FElement
+  assert.deepEqual(ul.children.map((li) => li.children.length), [0, 0])
+})
+
+test('评审回归：许多段拼成的 1 MiB 消息总耗时有界；深层嵌套不溢出；前端源码不用 innerHTML 一类接口', async () => {
+  const t0 = Date.now()
+  for (const unit of ['[', '![', '**a ', '_a ']) {
+    const text = Array(210).fill(unit.repeat(Math.floor(4999 / unit.length))).join('\n\n')
+    audit(text)
+    audit(Array(200).fill('| ' + unit.repeat(Math.floor(4990 / unit.length)) + ' | b |').join('\n').replace(/^/, '| h | h |\n|---|---|\n'))
+  }
+  assert.ok(Date.now() - t0 < 5000, '耗时 ' + (Date.now() - t0))
+  audit('>'.repeat(100000)); audit('- '.repeat(5000) + 'x')
+  const { readFile, readdir } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  const root = join(import.meta.dirname, '../../web')
+  for (const dir of ['shared', 'chat']) for (const f of await readdir(join(root, dir))) {
+    if (!f.endsWith('.mjs')) continue
+    const src = (await readFile(join(root, dir, f), 'utf8')).replace(/\/\/.*$/gm, '')
+    assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/.test(src), dir + '/' + f)
+  }
+})
+
 test('健壮性：深层嵌套、未闭合标记、超长输入不抛错也不卡死', () => {
   const t0 = Date.now()
-  for (const t of ['>'.repeat(200) + ' x', '- '.repeat(100) + 'x', '*'.repeat(5000), '['.repeat(3000), '**a '.repeat(3000), '`'.repeat(3000), '_a '.repeat(3000), '', '\n\n\n']) audit(t)
+  for (const t of ['>'.repeat(200) + ' x', '- '.repeat(100) + 'x', '*'.repeat(5000), '['.repeat(3000), '**a '.repeat(3000), '`'.repeat(3000), '_a '.repeat(3000), '**a '.repeat(30000), '[a'.repeat(20000), '', '\n\n\n']) audit(t)
   assert.ok(Date.now() - t0 < 5000, '耗时 ' + (Date.now() - t0))
   assert.equal(body(''), '')
 })

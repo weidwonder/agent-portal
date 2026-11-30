@@ -559,7 +559,7 @@ deploy/                   launchd 模板与部署说明
 | `POST /notify-system-test` | 在宿主上弹一条 macOS 系统通知，返回 `{ok, system: sent\|disabled\|unsupported\|failed}`；走与其他写接口相同的登录与同源校验 |
 | `GET /stream` | SSE：`PortalEvent` 流（§3.4），断线客户端自行重连后调用 `GET /links` 与 `/asks` 补齐 |
 
-静态资源：`GET /admin/*` 返回 `web/admin/` 下的文件（路径防护同 §4.9），不需要登录（页面本身不含数据），数据只经上面的接口。
+静态资源：`GET /admin/*` 返回 `web/admin/` 下的文件（路径防护同 §4.9），不需要登录（页面本身不含数据），数据只经上面的接口。`GET /shared/<文件>` 返回 `web/shared/` 下与对话页共用的消息渲染模块与样式（路径防护同 §4.9，同样不需要登录）。
 
 ### 3.4 内部接口（模块边界，供并行实现对齐）
 
