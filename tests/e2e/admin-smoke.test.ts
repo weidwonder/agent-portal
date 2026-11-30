@@ -531,13 +531,13 @@ describe('管理台冒烟', () => {
     assert.equal(t.q('#new-words').value.includes('请打开此链接'), true)
   })
 
-  it('新建链接：四项用量上限，每日回合数留空即不限（提交 null）、其余留空不带，填了随请求提交，非正整数拒绝（FR-001）', async () => {
+  it('新建链接：可选填四项用量上限，留空不带，填了随请求提交，非正整数拒绝（FR-001）', async () => {
     const w = makeWorld(); w.me = { admin_name: '管理员', link_limits: { daily_turns: 50, disk_mb: 2048, file_mb: 50, exchange_mb: 500 } }
     const t = await boot({ world: w })
     t.q('[data-act=open-new]').click()
     await flush()
     assert.equal(t.all('[data-limit]').length, 4)
-    assert.equal(t.q('[data-limit=daily_turns]').getAttribute('placeholder'), '不填即不限')
+    assert.equal(t.q('[data-limit=daily_turns]').getAttribute('placeholder'), '默认 50', '配置里设了上限时占位显示它')
     assert.equal(t.q('[data-limit=disk_mb]').getAttribute('placeholder'), '默认 2048')
     t.q('#new-who').value = '丙'
     t.q('select[data-param=project]').value = 'Ace'; t.q('select[data-param=project]').dispatch('change')
@@ -554,7 +554,7 @@ describe('管理台冒烟', () => {
     assert.deepEqual(t.w.calls.find((c) => c.method === 'POST' && c.path === '/links')!.body.limits, { daily_turns: 5, file_mb: 10 })
   })
 
-  it('新建链接：每日回合数留空提交得到不限（null），其余留空不带；填数字照常设上限', async () => {
+  it('新建链接：每日回合数默认不限——占位「不填即不限」，留空提交不带该项（走默认 null 即不限），填数字照常设上限', async () => {
     const w = makeWorld(); w.me = { admin_name: '管理员', link_limits: { daily_turns: null, disk_mb: 2048, file_mb: 50, exchange_mb: 500 } }
     const t = await boot({ world: w })
     const fill = async () => {
@@ -567,10 +567,12 @@ describe('管理台冒烟', () => {
     }
     await fill()
     assert.equal(t.q('[data-limit=daily_turns]').value, '', '默认留空')
+    assert.equal(t.q('[data-limit=daily_turns]').getAttribute('placeholder'), '不填即不限')
+    assert.equal(t.q('[data-limit=disk_mb]').getAttribute('placeholder'), '默认 2048')
     t.q('[data-act=create-link]').click()
     await flush()
     const posts = () => t.w.calls.filter((c) => c.method === 'POST' && c.path === '/links')
-    assert.deepEqual(posts()[0].body.limits, { daily_turns: null })
+    assert.equal(posts()[0].body.limits, undefined, '留空不带任何上限，服务端按配置默认（null 即不限）')
     t.q('[data-act=close-new]').click()
     await flush()
     await fill()

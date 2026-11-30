@@ -2,7 +2,7 @@ import { ApiError } from '../api.mjs'
 import { append, btn, h, icon, modal, replace, showError, toast } from './util.mjs'
 
 const TTLS = [1, 7, 14, 30]
-// 四项用量上限：键与服务端 link.limits 一致。每日回合数留空即不限（提交 null）；其余三项留空走配置里的默认值（占位文字显示默认值）。
+// 四项用量上限：键与服务端 link.limits 一致。留空不带该项，走配置（或场景）里的默认值；每日回合数的默认是不限，占位文字写「不填即不限」。
 const LIMITS = [['daily_turns', '每日回合数'], ['disk_mb', '磁盘占用（MB）'], ['file_mb', '单个文件（MB）'], ['exchange_mb', '文件往来总量（MB）']]
 
 /**
@@ -26,7 +26,7 @@ export async function openNewLink(app, onCreated) {
   const ttl = h('select', { class: 'ap-in', id: 'new-ttl' }, TTLS.map((d) => h('option', { value: String(d), selected: d === 14 }, d + ' 天')))
   const excl = h('textarea', { class: 'ap-in ap-ta-form', rows: '3', id: 'new-excl', placeholder: '每行一个目录，对方的工作区里不会有它们' })
   const defaults = (app.me && app.me.link_limits) || {}
-  const limitInputs = LIMITS.map(([key, label]) => ({ key, label, input: h('input', { class: 'ap-in', type: 'number', min: '1', step: '1', 'data-limit': key, placeholder: key === 'daily_turns' ? '不填即不限' : defaults[key] === undefined ? '默认' : '默认 ' + defaults[key] }) }))
+  const limitInputs = LIMITS.map(([key, label]) => ({ key, label, input: h('input', { class: 'ap-in', type: 'number', min: '1', step: '1', 'data-limit': key, placeholder: defaults[key] == null ? (key === 'daily_turns' ? '不填即不限' : '默认') : '默认 ' + defaults[key] }) }))
   let runner = 'dwc'
   const claudeOk = !!(app.me && app.me.claude_enabled)
   const radios = h('div', { class: 'ap-radios' },
@@ -102,7 +102,7 @@ export async function openNewLink(app, onCreated) {
       h('div', {}, h('label', { class: 'ap-lab' }, '给谁（备注名）*'), who),
       h('div', {}, h('label', { class: 'ap-lab' }, '有效期'), ttl)),
     h('label', { class: 'ap-lab' }, '追加排除目录（可选）'), excl,
-    h('label', { class: 'ap-lab' }, '用量上限（可选；每日回合数不填即不限，其余留空用默认）'),
+    h('label', { class: 'ap-lab' }, '用量上限（可选，留空用默认；每日回合数默认不限）'),
     h('div', { class: 'ap-two' }, limitInputs.map((x) => h('div', {}, h('label', { class: 'ap-lab ap-xs' }, x.label), x.input))),
     h('label', { class: 'ap-lab' }, '运行方式'), radios, selfTestRow, errBox])
   drawList(); drawCard()
@@ -136,7 +136,7 @@ export async function openNewLink(app, onCreated) {
     const limits = {}
     for (const x of limitInputs) {
       const v = x.input.value.trim()
-      if (v === '') { if (x.key === 'daily_turns') limits.daily_turns = null; continue }
+      if (v === '') continue
       if (!/^[1-9]\d*$/.test(v)) return errors([x.label + '必须是正整数'])
       limits[x.key] = Number(v)
     }
