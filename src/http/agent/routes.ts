@@ -3,6 +3,7 @@ import type { AgentFacade, RegisterRequest } from '../../types/api.js'
 import type { AskRequest } from '../../types/ask.js'
 import type { LinkRecord } from '../../types/link.js'
 import { TooLargeError, ValidationError } from '../../util/errors.js'
+import { TransferError } from '../../workspace/transfer.js'
 import { authenticateAgent } from './auth.js'
 
 /** 路由请求：头名小写；body 为未读的请求体流；signal 在客户端断开时取消。 */
@@ -52,6 +53,7 @@ const isStr = (v: unknown): v is string => typeof v === 'string'
 function statusOf(e: unknown): RouteResult {
   if (e instanceof ValidationError) return fail(422, e.errors)
   if (e instanceof TooLargeError) return { status: 413, json: { error: 'too_large' } }
+  if (e instanceof TransferError) return { status: 507, json: { error: 'transfer_unavailable', reason: e.code } }
   const s = (e as { status?: unknown } | null)?.status
   if (typeof s === 'number' && s >= 400 && s < 600) return { status: s, json: { error: 'rejected' } }
   return { status: 500, json: { error: 'internal' } } // 内部原因不外露

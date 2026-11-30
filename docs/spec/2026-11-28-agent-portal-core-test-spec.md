@@ -7,7 +7,7 @@ authority_refs:
   - '测试分层与各层的责任边界'
   - '假运行器的脚本化行为契约'
   - 'dwc 输出样本夹具的来源与固化方式'
-  - '验收项 AC-001…AC-074 与测试位置的对应'
+  - '验收项 AC-001…AC-075 与测试位置的对应'
 ---
 
 # agent-portal_测试方案
@@ -75,7 +75,8 @@ authority_refs:
 | `tests/unit/forbidden.test.ts`、`tests/unit/scenario-manifest-extras.test.ts`、`tests/unit/ratelimit.test.ts`、`tests/unit/compose.test.ts`（附件路径） | 违禁词三类规则的编译与匹配（归一、「」豁免词表与普通正则不豁免严格正则、区分大小写）、`host_actions`、`outbound_forbidden`、`admin_display_name`、`access.ro` 的加载期校验、动作清单文字、滑动窗口限频、附件相对路径 | AC-065 AC-068 |
 | `tests/unit/project-dirs.test.ts`、`tests/unit/scenario-manifest-extras.test.ts`（`dir` 声明）、`tests/integration/project-dir-workspace.test.ts` | 目录浏览边界与目录参数校验（根外、符号链接逃逸、点目录、敏感目录、截断与过滤、git 声明、分支依赖）、复制来源的工作区与合回（范围、冲突、不穿符号链接）、`/scenarios/:name/dirs` 的鉴权与错误码 | AC-070 AC-071 AC-073 AC-074 |
 | `tests/e2e/admin-smoke.test.ts`（新建链接目录选择器、复制来源合回弹层） | 面板结构与 git 声明、分支显隐、跳过条目、合回标注 | AC-072 AC-074 |
-| `tests/helpers/portalEnv.ts` | 默认把 prd 复制进临时场景目录；`git ls-files scenarios` 只含 prd 由合并前人工核对 | AC-069 |
+| `tests/unit/transfer.test.ts`、`tests/integration/transfer-dir.test.ts`（另 `portal-client`、`security-client`、`portal-lifecycle` 中的旧 inbox 布局用例改用 `plain` 场景） | 往来文件目录三种解析、落「收到」「发出」与同名追加序号、同内容只存一份、拒绝落在 data/scenarios 内与符号链接逃逸、507 不回落、代理只读范围、清理不删归档、旧链接照旧、git 未忽略提示、复制工作区跳过 `.tmp/transfer`、清单加载期校验 | AC-075 |
+| `tests/helpers/portalEnv.ts` | 默认把 prd 复制进临时场景目录，另写入没有目录参数的 `plain` 场景（往来文件回落 `data/` 的夹具）；`git ls-files scenarios` 只含 prd 由合并前人工核对 | AC-069 |
 | `tests/integration/portal-admin.test.ts`（自测链接） | 端口池未装时自测链接仍可建，普通链接仍 409 | AC-030 AC-054 |
 | `tests/integration/portal-admin.test.ts`（对方地址）、`tests/e2e/admin-smoke.test.ts`（复制链接） | 一览行与详情的 `url` 等于建链接返回的地址，对方消息接口不含 `url`；复制按钮的显隐、写剪贴板、不跳转、手动复制文本框 | AC-038 |
 

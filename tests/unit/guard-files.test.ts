@@ -123,7 +123,7 @@ test('AC-050 verifyGuardFiles：守则文件换成符号链接被拒；属主不
 
 test('核心文本加载：五份都在且含必要占位', async () => {
   const t = await loadCoreTexts(coreText)
-  for (const k of ['{envelope_tag}', '{inbox}', '{preview_port}', '{preview_dir}', '{agent_cli}']) assert.ok(t.preamble.includes(k), k)
+  for (const k of ['{envelope_tag}', '{transfer_in}', '{preview_port}', '{preview_dir}', '{agent_cli}']) assert.ok(t.preamble.includes(k), k)
   for (const k of ['{{title_line}}', '{{scenario_hints}}', '{{expires_date}}', '{{base}}']) assert.ok(t.clientProtocolTpl.includes(k), k)
   assert.ok(t.clientHumanTpl.includes('{{url}}') && t.clientHumanTpl.includes('{{md_url}}'))
   assert.ok(!t.clientHumanTpl.includes('{{md_text}}'), '人看的页不放 AI 读的说明原文')

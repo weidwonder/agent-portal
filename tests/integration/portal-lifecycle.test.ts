@@ -360,7 +360,7 @@ test('AC-028 / AC-056 dwc 运行器经装配启动：选座、限定参数与入
 test('AC-023 文件往来：对方上传进 inbox 并在详情显示；全部下载为压缩包；删除后本体不存在、记录标已删除、再下载 410', async () => {
   const e = await makeEnv()
   try {
-    const l = await newLink(e)
+    const l = await newLink(e, { scenario: 'plain', params: {}, exclude_paths: [] })
     const up = await http(e.client, 'PUT', l.base + '/upload?name=a.txt', { body: 'AAA' })
     assert.equal(up.status, 200)
     const fileIds: string[] = []

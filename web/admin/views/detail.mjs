@@ -187,7 +187,7 @@ export async function renderDetail(app, id) {
           btn('全部删除', { cls: 'ap-sm ap-danger', act: 'delete-all-files', disabled: live.every((f) => f.deleted_at) || live.length === 0, onclick: async () => {
             if (await confirmDialog({ title: '删除全部往来文件', text: '这条链接上双向传过的文件本体会全部删除，记录保留。删除后无法恢复。', confirmText: '全部删除', danger: true })) await act(() => app.api.deleteAllFiles(id), '已删除')()
           } }))),
-      h('div', { class: 'ap-muted ap-xs ap-gap' }, '双向传过的文件都在这里存档'),
+      h('div', { class: 'ap-muted ap-xs ap-gap', id: 'files-dir' }, '双向传过的文件都在这里存档；实际位置：' + d.files_dir),
       live.length === 0 ? h('div', { class: 'ap-noprod' }, '还没有往来文件')
         : h('div', { class: 'ap-files' }, h('div', { class: 'ap-fl' }, live.map((f) => h('div', { class: 'ap-item ap-fitem', 'data-file': f.id }, icon('file'),
           h('div', {}, fileBtn(f),

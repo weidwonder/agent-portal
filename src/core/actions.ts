@@ -70,7 +70,7 @@ export function createHostActions(getCore: () => Core): HostActions {
     const env: Record<string, string> = {}
     for (const k of MINIMAL_ENV_KEYS) { const v = process.env[k]; if (v !== undefined) env[k] = v }
     Object.assign(env, {
-      PORTAL_LINK_ID: link.id, PORTAL_PARAMS: JSON.stringify(link.params), PORTAL_WORKSPACE: root, PORTAL_INBOX: vars.inbox,
+      PORTAL_LINK_ID: link.id, PORTAL_PARAMS: JSON.stringify(link.params), PORTAL_WORKSPACE: root, PORTAL_INBOX: vars.transfer_in,
       PORTAL_AGENT_API: core.cfg().agent_api_base, PORTAL_AGENT_KEY: link.agent_key,
     })
     const maxBytes = (a.max_output_kb ?? ACTION_DEFAULTS.max_output_kb) * 1024

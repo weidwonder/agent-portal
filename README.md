@@ -93,12 +93,14 @@ npm start                                # 前台试跑；常驻部署见 deploy
 
 | 文件 | 作用 |
 |---|---|
-| `scenario.json` | 标题、卡片文案、建链接参数（如项目、分支）、工作区方式、只读目录、托管服务（如预览）、交付物路径 `deliverables`、合回提示 |
+| `scenario.json` | 标题、卡片文案、建链接参数（如项目、分支）、工作区方式、只读目录、托管服务（如预览）、交付物路径 `deliverables`、往来文件目录 `transfer_dir`、合回提示 |
 | `instruction.md` | 给代理的工作说明，可用 `{repo}`、`{preview_dir}`、`{agent_cli}`、`{params.<key>}` 等模板变量；未知变量建链接时直接报错 |
 | `client.md` | 追加给对方 AI 的说明（语气、注意事项） |
 | `tools/` | 场景工具，代理只读可执行 |
 
 `scenario.json` 声明了 `hosted_service`（如预览服务）时，门户以参数数组启动它并管理起停；该命令以退出码 3 退出表示链接已结束、以 4 退出表示拒绝启动，门户都不会重启它。
+
+往来文件（对方上传的、代理发出的）默认存在场景所选项目目录的 `.tmp/transfer/<日期>-<备注名>-<链接编号>/` 下，分「收到」「发出」两个子目录，同名不覆盖；场景可用 `transfer_dir` 指定别处（如 `"{param:project}"`、`"~/shared"` 或固定绝对路径），没有目录参数且没声明时仍存门户 `data/`。该目录不能落在门户 `data/` 与 `scenarios/` 内；是 git 仓库而 `.gitignore` 没忽略 `.tmp/` 时，建链接完成页会提示你自己加上，门户不改 `.gitignore`。链接到期清理工作区不会删这些文件。
 
 `scenario.json` 还能声明几项与具体场景无关的通用能力：
 

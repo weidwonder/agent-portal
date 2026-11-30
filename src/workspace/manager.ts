@@ -14,6 +14,7 @@ import { resolveSource } from './dirs.js'
 import { mergeBack, mergePreview } from './mergeback.js'
 import type { PortAllocator } from './ports.js'
 import { purge } from './sensitive.js'
+import { prepareTransfer, TransferError, transferRootOf } from './transfer.js'
 
 /**
  * prepare 的结果：写进 LinkRecord.workspace 的字段，加上调用方要写回链接的 preview_port 与 removed_paths。
@@ -25,6 +26,7 @@ export interface WorkspaceInfo extends NonNullable<LinkRecord['workspace']> {
 
 export type WorkspaceErrorCode =
   | 'workspace_exists' | 'project_unknown' | 'clone_failed' | 'copy_failed' | 'purge_failed' | 'port_exhausted' | 'write_failed'
+  | 'transfer_dir_invalid' | 'transfer_dir_forbidden' | 'transfer_dir_unwritable'
 
 /** prepare 失败；code 就是链接 prepare_error 的原因码。 */
 export class WorkspaceError extends Error {
@@ -52,6 +54,8 @@ export interface WorkspaceDeps {
   ports: PortAllocator
   /** 按场景名取清单，合回确认层的 merge_hint 来自它。 */
   scenario: (name: string) => ScenarioManifest | undefined
+  /** 场景目录：往来文件目录不得落在其中。 */
+  scenariosDir?: string
 }
 
 const MiB = 1024 * 1024
@@ -111,6 +115,18 @@ export function createWorkspaceManager(deps: WorkspaceDeps): WorkspaceManager {
               await atomicWriteJson(f, { files: r.baseline }, 0o600)
             })
           }
+        }
+        // 往来文件目录：场景声明或由目录参数推出；解析不出来就沿用门户 data/（链接记录没有 transfer）。
+        const troot = transferRootOf(cfg, m, link.params)
+        if (troot) {
+          if (!troot.ok) throw new WorkspaceError('transfer_dir_invalid', troot.reason)
+          const forbidden = [deps.dataDir, ...(deps.scenariosDir ? [deps.scenariosDir] : [])]
+          info.transfer = await step('transfer_dir_unwritable', async () => {
+            try { return await prepareTransfer(link, troot.path, forbidden) } catch (e) {
+              if (e instanceof TransferError) throw new WorkspaceError(e.code, e.message)
+              throw e
+            }
+          })
         }
         info.preview_port = await step('port_exhausted', () => deps.ports.allocate(link.id))
         await step('write_failed', () => atomicWriteJson(join(portal, 'agent.json'), {

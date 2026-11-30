@@ -4,6 +4,7 @@ import { Readable } from 'node:stream'
 import { A, renderT13, T } from '../guard/texts.js'
 import { recordForbidden } from './forbidden.js'
 import type { Stores } from '../store/index.js'
+import { storeBody } from '../store/transfer.js'
 import type { TurnEngine } from '../types/engine.js'
 import { idleTurn } from '../store/turn.js'
 import { composeBatch, composeTask, neutralizeEnvelope } from '../tasks/compose.js'
@@ -315,8 +316,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
         if (!rewrite && !dropped) {
           if (Buffer.byteLength(text) > MAX_REPLY_BYTES) {
             const fileId = d.ids.fileId(); const name = 'reply-' + s.round + '.md'
-            const w = await stores.files.writeBodyStream(link.id, fileId, name, Readable.from([Buffer.from(text)]), Buffer.byteLength(text))
-            await stores.files.add(link.id, { id: fileId, name, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client' })
+            const w = await storeBody(stores.files, link, 'agent_to_client', fileId, name, Readable.from([Buffer.from(text)]), Buffer.byteLength(text))
+            await stores.files.add(link.id, { id: fileId, name, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client', ...(w.transfer ? { path: w.path } : {}) })
             fileIds.push(fileId)
             const all = [...text]
             text = all.slice(0, REPLY_HEAD_CHARS).join('') + '\n\n' + renderT13({ chars: all.length, file: name })
