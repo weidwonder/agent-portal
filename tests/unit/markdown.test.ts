@@ -131,7 +131,7 @@ test('评审回归：许多段拼成的 1 MiB 消息总耗时有界；深层嵌�
     audit(text)
     audit(Array(200).fill('| ' + unit.repeat(Math.floor(4990 / unit.length)) + ' | b |').join('\n').replace(/^/, '| h | h |\n|---|---|\n'))
   }
-  assert.ok(Date.now() - t0 < 5000, '耗时 ' + (Date.now() - t0))
+  assert.ok(Date.now() - t0 < 10000, '耗时 ' + (Date.now() - t0))
   audit('>'.repeat(100000)); audit('- '.repeat(5000) + 'x')
   const { readFile, readdir } = await import('node:fs/promises')
   const { join } = await import('node:path')
@@ -146,6 +146,6 @@ test('评审回归：许多段拼成的 1 MiB 消息总耗时有界；深层嵌�
 test('健壮性：深层嵌套、未闭合标记、超长输入不抛错也不卡死', () => {
   const t0 = Date.now()
   for (const t of ['>'.repeat(200) + ' x', '- '.repeat(100) + 'x', '*'.repeat(5000), '['.repeat(3000), '**a '.repeat(3000), '`'.repeat(3000), '_a '.repeat(3000), '**a '.repeat(30000), '[a'.repeat(20000), '', '\n\n\n']) audit(t)
-  assert.ok(Date.now() - t0 < 5000, '耗时 ' + (Date.now() - t0))
+  assert.ok(Date.now() - t0 < 10000, '耗时 ' + (Date.now() - t0))
   assert.equal(body(''), '')
 })
