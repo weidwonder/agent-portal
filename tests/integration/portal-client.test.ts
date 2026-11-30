@@ -147,7 +147,7 @@ test('AC-013 / AC-035 路由面：客户端口没有管理与代理路由；代�
     const { PASSWORD } = await import('../helpers/portalEnv.js')
     const login = await fetch(e.admin + '/admin/api/login', { method: 'POST', headers: { origin: e.admin, 'content-type': 'application/json' }, body: JSON.stringify({ password: PASSWORD }) })
     const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]
-    const mk = async (label: string) => (await fetch(e.admin + '/admin/api/links', { method: 'POST', headers: { origin: e.admin, cookie, 'content-type': 'application/json' }, body: JSON.stringify({ scenario: 'prd', params: { project: 'Proj', branch: 'main' }, label, ttl_days: 7, runner: 'fake' }) }).then((r) => r.json())) as { link: { id: string } }
+    const mk = async (label: string) => (await fetch(e.admin + '/admin/api/links', { method: 'POST', headers: { origin: e.admin, cookie, 'content-type': 'application/json' }, body: JSON.stringify({ scenario: 'prd', params: { project: e.project, branch: 'main' }, label, ttl_days: 7, runner: 'fake' }) }).then((r) => r.json())) as { link: { id: string } }
     const l1 = await mk('甲'); const l2 = await mk('乙')
     const keyOf = async (id: string): Promise<string> => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', id, 'link.json'), 'utf8')).agent_key
     assert.equal((await http(e.client, 'GET', '/admin/api/links')).status, 404)

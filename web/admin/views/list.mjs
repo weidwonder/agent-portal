@@ -1,4 +1,4 @@
-import { badge, btn, confirmDialog, copyLinkBtn, fmtDayTime, h, icon, lockIcons, modeTag, queueTag, relTime, replace, showError, toast } from './util.mjs'
+import { badge, btn, confirmDialog, copyLinkBtn, fmtDayTime, h, icon, lockIcons, modeTag, projectLabel, queueTag, relTime, replace, showError, toast } from './util.mjs'
 import { openNewLink } from './new.mjs'
 
 // 与原型一致：已过期与已收回合为一枚芯片。
@@ -67,7 +67,7 @@ export async function renderList(app) {
     }
     const ended = r.display_status === 'expired' || r.display_status === 'revoked'
     const p = r.params || {}
-    const where = p.project || p.branch ? [p.project, p.branch].filter(Boolean) : Object.values(p)
+    const where = p.project || p.branch ? [projectLabel(p.project), p.branch].filter(Boolean) : Object.values(p)
     return h('tr', { class: 'ap-clickrow', 'data-link': r.id, 'data-st': r.display_status, onclick: () => app.go('#/links/' + encodeURIComponent(r.id)) },
       h('td', {}, h('span', { class: 'ap-avatar' }, [...(r.label || '?')][0]), r.label, r.self_test ? h('span', { class: 'ap-badge ap-b-help ap-mtag' }, '自测') : null),
       h('td', { 'data-col': 'ip' },

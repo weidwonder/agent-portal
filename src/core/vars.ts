@@ -49,7 +49,9 @@ export function templateVars(core: Core, link: LinkRecord, m: ScenarioManifest):
 export function clientVars(core: Core, link: LinkRecord, m: ScenarioManifest): Record<string, string> {
   const all = templateVars(core, link, m)
   const out: Record<string, string> = { link_id: all.link_id, preview_port: all.preview_port, ask_wait: all.ask_wait }
-  for (const [k, v] of Object.entries(all)) if (k.startsWith('params.')) out[k] = v
+  // dir 参数的值是宿主上的绝对路径，不给对方看的文本
+  const hidden = new Set(m.params.filter((p) => p.type === 'dir').map((p) => 'params.' + p.key))
+  for (const [k, v] of Object.entries(all)) if (k.startsWith('params.') && !hidden.has(k)) out[k] = v
   return out
 }
 

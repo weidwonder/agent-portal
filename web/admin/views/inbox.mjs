@@ -2,11 +2,11 @@ import {
   advance, buildAnswers, canSend, goTo, initState, isAnswered, pickSingle, setNote, setOther, setText,
   toggleMulti, toggleOther, unansweredCount,
 } from '../inbox-logic.mjs'
-import { btn, fmtDayTime, h, icon, relTime, replace, showError, toast } from './util.mjs'
+import { btn, fmtDayTime, h, icon, projectLabel, relTime, replace, showError, toast } from './util.mjs'
 
 const PICK_DELAY_MS = 300
 
-const projectLine = (p) => (p ? [p.project, p.branch].filter(Boolean).join(' · ') : '')
+const projectLine = (p) => (p ? [projectLabel(p.project), p.branch].filter(Boolean).join(' · ') : '')
 function questionSummary(a) { return (a.questions || []).map((q) => q.question).join(' / ') }
 function answerSummary(a) {
   if (a.status === 'cancelled') return '（已取消）'
@@ -95,7 +95,7 @@ export async function renderInbox(app) {
 
     return h('div', { class: 'ap-card ap-help', 'data-help': ask.id },
       h('div', { class: 'ap-hh' }, h('span', { class: 'ap-avatar' }, [...(ask.link_label || '?')][0]), h('b', {}, ask.link_label),
-        projectLine(ask.link_params) ? h('span', { class: 'ap-mono ap-muted' }, projectLine(ask.link_params)) : null,
+        projectLine(ask.link_params) ? h('span', { class: 'ap-mono ap-muted', ...(ask.link_params.project ? { title: ask.link_params.project } : {}) }, projectLine(ask.link_params)) : null,
         ask.origin === 'system' ? h('span', { class: 'ap-badge ap-b-help' }, '系统') : null,
         h('span', { class: 'ap-muted ap-right2' }, relTime(ask.ts))),
       h('div', { class: 'ap-q' }, h('div', { class: 'ap-lab' }, '代理写的背景'), ask.background),

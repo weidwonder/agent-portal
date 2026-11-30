@@ -79,7 +79,7 @@ See [config.example.json](config.example.json) for a complete `config.json`. The
 | `listen.client` / `admin` / `agent` | Public client port; the admin and agent interfaces must listen on loopback or startup is refused | `0.0.0.0:7300` / `127.0.0.1:7301` / `127.0.0.1:7302` |
 | `preview_ports` | Prototype preview port pool, one port per link | `7310`–`7349` |
 | `inbound.cidrs` | Networks allowed to view previews and write back annotations | `192.168.0.0/16`, `10.20.0.0/24` |
-| `projects` | Projects you can create links for (name → git repository path) | `{"Example": {"path": "/path/to/git/repo"}}` |
+| `projects` | Projects that older scenarios (`type: project` params) can create links for (name → git repository path); new scenarios declare a `type: dir` param with `roots` and `git` in `scenario.json` | `{"Example": {"path": "/path/to/git/repo"}}` |
 | `skills_dir` | Skills directory handed to the agent read-only | `/path/to/skills` |
 | `runner.dwc.seats` | dwc seats that may host agent sessions; with several seats, one is picked by remaining quota | `["seatA", "2nd"]` |
 | `link_limits` | Per-link caps on daily turns, disk, single file and exchanged files | unlimited turns (`daily_turns` omitted or `null` means no cap) / `2048` MB / `50` MB / `500` MB |

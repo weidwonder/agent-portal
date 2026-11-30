@@ -5,6 +5,7 @@ import { deriveDisplayStatus } from '../engine/status.js'
 import { renderTemplate } from '../scenario/render.js'
 import { scenarioOptions } from '../scenario/options.js'
 import { validateParams } from '../scenario/render.js'
+import { listDirs, OutsideRootsError } from '../workspace/dirs.js'
 import { WorkspaceError } from '../workspace/manager.js'
 import type { ActionLogEntry, AdminFacade, AskView, CreateLinkRequest, LinkActions, LinkDetail, LinkRow, ScenarioCard } from '../types/api.js'
 import type { LinkLimits, LinkRecord } from '../types/link.js'
@@ -154,6 +155,15 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       return scenarioOptions(m, param, ctx, core.cfg())
     },
 
+    async listDirs(scenario, param, path, q) {
+      const p = core.scenarios().get(scenario)?.params.find((x) => x.key === param)
+      if (!p || p.type !== 'dir') throw new HttpError(404, 'dir param not found')
+      try { return await listDirs(core.cfg(), p, path, q) } catch (e) {
+        if (e instanceof OutsideRootsError) throw new HttpError(403, e.message)
+        throw e
+      }
+    },
+
     createLink(req) {
       const rid = req.request_id
       if (rid === undefined) return createLinkOnce(req)
@@ -294,7 +304,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     mergePreview: (id) => withLink(id, () => mergeGuarded(id, async () => core.workspace.mergePreview(await need(id)))),
     async mergeBack(id, digest) {
       const out = await withLink(id, () => mergeGuarded(id, async () => core.workspace.mergeBack(await need(id), digest)))
-      await stores.events.append(id, { kind: 'merge_back', text: out.branch })
+      await stores.events.append(id, { kind: 'merge_back', text: out.branch !== '' ? out.branch : '复制回原目录 ' + (out.copied ?? 0) + ' 个文件' })
       return out
     },
 

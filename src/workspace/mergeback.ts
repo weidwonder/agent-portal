@@ -9,6 +9,7 @@ import type { ScenarioManifest } from '../types/scenario.js'
 import { HttpError, ValidationError } from '../util/errors.js'
 import { compileDeliverables, matchesCompiled } from './deliverables.js'
 import { runGit } from './gitclone.js'
+import { resolveSource } from './dirs.js'
 import { matchesSensitive } from './sensitive.js'
 
 export interface MergeDeps {
@@ -42,20 +43,27 @@ export async function sweepMergeTmp(dataDir: string): Promise<void> {
 
 const sha256 = (data: string): string => createHash('sha256').update(data).digest('hex')
 
-function target(link: LinkRecord, cfg: PortalConfig): { repo: string; source: string; baseCommit: string } {
+/** 链接处于可合回的状态，返回工作区里的仓库目录；否则抛错。git 与复制两种来源共用。 */
+export function assertMergeable(link: LinkRecord): string {
   const repo = link.workspace?.repo
   if (link.status === 'active') throw new ValidationError(['请先收回链接，等会话停止后再合回'])
   if (!repo || !MERGEABLE.includes(link.status)) throw new Error('cannot merge: link has no usable clone (status ' + link.status + ')')
   if (link.stop_pending) throw new ValidationError(['会话还没有停下，请稍后再合回'])
-  const project = link.workspace?.project
-  if (project === undefined || !Object.hasOwn(cfg.projects, project)) throw new Error('cannot merge: source project is not configured')
+  return repo
+}
+
+function target(link: LinkRecord, cfg: PortalConfig, m: ScenarioManifest | undefined): { repo: string; source: string; baseCommit: string } {
+  const repo = assertMergeable(link)
+  const src = m ? resolveSource(cfg, m, link.params) : undefined
+  if (src === undefined || !src.ok || !src.git) throw new Error('cannot merge: source project is not configured')
+  if (link.workspace?.source !== undefined && link.workspace.source !== src.path) throw new Error('cannot merge: source directory is no longer the one the workspace was made from')
   const baseCommit = link.workspace?.base_commit
   if (!baseCommit) throw new Error('cannot merge: link has no base commit')
-  return { repo, source: cfg.projects[project].path, baseCommit }
+  return { repo, source: src.path, baseCommit }
 }
 
 /** 路径上任一段是 .git（大小写不敏感、去尾部空格与点）：不进快照。 */
-const isGitSegment = (name: string): boolean => name.replace(/[ .]+$/, '').toLowerCase() === '.git'
+export const isGitSegment = (name: string): boolean => name.replace(/[ .]+$/, '').toLowerCase() === '.git'
 
 /** 工作区文件总量超过上限（对应 HTTP 422，文字直接展示）。 */
 class MergeTooLargeError extends ValidationError {
@@ -184,7 +192,7 @@ interface Candidate {
  */
 async function buildCandidate(deps: MergeDeps, link: LinkRecord): Promise<Candidate> {
   const cfg = deps.config()
-  const { repo, source, baseCommit } = target(link, cfg)
+  const { repo, source, baseCommit } = target(link, cfg, deps.scenario(link.scenario))
   const patterns = [...cfg.sensitive_patterns, ...link.exclude_paths]
   const removed = link.removed_paths
   const hidden = (p: string): boolean => matchesSensitive(p, patterns) || removed.some((r) => p === r || p.startsWith(r + '/'))

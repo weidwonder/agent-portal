@@ -110,6 +110,7 @@ export function stubAdminFacade(w: StubWorld = createStubWorld()): AdminFacade {
   return {
     async scenarios() { return [] },
     async scenarioOptions() { return [] },
+    async listDirs() { return { path: null, git: false, crumbs: [], entries: [], truncated: false } },
     async createLink() { throw new Error('stub: createLink not implemented') },
     async listLinks() { w.calls.push('admin.listLinks'); return w.links.map(row) },
     async linkDetail(id) {

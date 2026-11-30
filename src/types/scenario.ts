@@ -2,9 +2,14 @@ import type { LinkLimits } from './link.js'
 
 export interface ScenarioParam {
   key: string; label: string; required: boolean; help?: string
-  type: 'project' | 'branch' | 'string' | 'select'
+  /** project：配置 projects 白名单的键（旧场景）；dir：目录选择器（roots、git 声明）；branch：分支，依赖 project 或 dir。 */
+  type: 'project' | 'branch' | 'string' | 'select' | 'dir'
   options?: string[] // select
-  depends_on?: string // branch 依赖 project
+  depends_on?: string // branch 依赖 project 或 dir；依赖 dir 时只在所选目录是 git 仓库时出现并必填
+  /** dir：可浏览的根目录，绝对路径或以 ~ 开头；realpath 不出这些根。 */
+  roots?: string[]
+  /** dir：required 只能选 git 仓库顶层；optional（缺省）git 仓库按分支克隆、其余目录复制；none 一律当普通目录复制。 */
+  git?: 'required' | 'optional' | 'none'
 }
 /** 宿主动作（scenario.json 的 host_actions）：门户以宿主身份替代理执行的固定命令；eng-spec §2.6、§4.14。 */
 export interface HostAction {

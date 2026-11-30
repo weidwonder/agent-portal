@@ -249,7 +249,7 @@ export async function renderDetail(app, id) {
   return {
     bare: true,
     barTitle: [btn('返回', { icon: 'arrow-left', cls: 'ap-sm', act: 'back', onclick: () => app.go('#/links') }),
-      h('span', { id: 'detail-title' }, '　' + d.link.label + (d.link.params && d.link.params.branch ? ' · ' + d.link.params.branch : '')),
+      h('span', { id: 'detail-title', ...(d.link.params && d.link.params.project ? { title: d.link.params.project } : {}) }, '　' + d.link.label + (d.link.params && d.link.params.branch ? ' · ' + d.link.params.branch : '')),
       barBadge],
     headerExtra: barCopy,
     mounted: toEnd,
@@ -299,20 +299,25 @@ async function openMerge(app, id, onDone) {
     replace(m.body, '读取改动清单…'); replace(m.foot)
     let p
     try { p = await app.api.mergePreview(id) } catch (e) { replace(m.body, e.message); append(m.foot, [btn('关闭', { onclick: m.close })]); return }
-    const nonDoc = p.files.filter((f) => !f.is_doc).length
+    const copy = p.mode === 'copy'
+    const nonDoc = p.files.filter((f) => !f.is_doc && !f.out_of_scope).length
+    const copyable = p.files.filter((f) => !f.out_of_scope && !f.source_changed).length
     replace(m.body,
-      h('div', {}, '相对基线共 ' + p.files.length + ' 个文件有改动，约 ' + p.commits_hint + ' 次提交；确认后会提交到源仓库的新分支「' + p.target_branch + '」，不改任何已有分支、不推远端。'),
+      copy ? h('div', { id: 'merge-copy' }, '相对复制时共 ' + p.files.length + ' 个文件新增或修改；确认后把其中 ' + copyable + ' 个（在场景交付物范围内、原目录没有变过）复制回原目录「' + p.target_dir + '」，其余只列出、不复制。')
+        : h('div', {}, '相对基线共 ' + p.files.length + ' 个文件有改动，约 ' + p.commits_hint + ' 次提交；确认后会提交到源仓库的新分支「' + p.target_branch + '」，不改任何已有分支、不推远端。'),
       p.merge_hint ? h('div', { class: 'ap-note', id: 'merge-hint' }, p.merge_hint) : null,
       nonDoc ? h('div', { class: 'ap-nhint ap-bad', style: 'position:static;width:auto', id: 'merge-nondoc' }, '其中 ' + nonDoc + ' 个不是文档类文件（标红），请逐个看过再确认。') : null,
       h('table', { class: 'ap-table', id: 'merge-files' }, h('colgroup', {}, [h('col', { style: 'width:70%' }), h('col', { style: 'width:15%' }), h('col', { style: 'width:15%' })]),
         h('thead', {}, h('tr', {}, ['文件', '变化', '类型'].map((t) => h('th', {}, t)))),
         h('tbody', {}, p.files.map((f) => h('tr', { class: f.is_doc ? '' : 'ap-nodoc', 'data-doc': String(f.is_doc), style: f.is_doc ? '' : 'color:var(--destructive);font-weight:600' },
           h('td', { title: f.path }, f.link_to !== undefined ? f.path + ' → ' + f.link_to : f.path,
+            f.out_of_scope ? h('span', { class: 'ap-ign', 'data-out': 'true', style: 'margin-left:8px;font-size:11.5px;font-weight:400;color:var(--muted-foreground);background:var(--muted);border-radius:4px;padding:1px 6px' }, '范围外，不复制') : null,
+            f.source_changed ? h('span', { class: 'ap-ign', 'data-changed': 'true', style: 'margin-left:8px;font-size:11.5px;font-weight:400;color:var(--destructive);background:var(--muted);border-radius:4px;padding:1px 6px' }, '原目录已变化，不覆盖') : null,
             f.ignored_by_source ? h('span', { class: 'ap-ign', 'data-ignored': 'true', style: 'margin-left:8px;font-size:11.5px;font-weight:400;color:var(--muted-foreground);background:var(--muted);border-radius:4px;padding:1px 6px' }, '源仓库默认不收录，按交付物带入') : null), h('td', {}, { added: '新增', modified: '修改', deleted: '删除' }[f.status]), h('td', {}, f.link_to !== undefined ? '链接' : f.is_doc ? '文档' : '非文档'))))))
-    append(m.foot, [btn('取消', { onclick: m.close }), btn('确认合回', { cls: 'ap-primary', act: 'confirm-merge', disabled: p.files.length === 0, onclick: async () => {
+    append(m.foot, [btn('取消', { onclick: m.close }), btn('确认合回', { cls: 'ap-primary', act: 'confirm-merge', disabled: copy ? copyable === 0 : p.files.length === 0, onclick: async () => {
       try {
         const r = await app.api.mergeBack(id, p.digest)
-        m.close(); toast('已提交到源仓库分支 ' + r.branch); onDone?.()
+        m.close(); toast(r.branch ? '已提交到源仓库分支 ' + r.branch : '已复制 ' + r.copied + ' 个文件回原目录'); onDone?.()
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) { toast('改动清单变了，请重新看一遍'); await load() } else showError(e)
       }

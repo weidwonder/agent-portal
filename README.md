@@ -79,7 +79,7 @@ npm start                                # 前台试跑；常驻部署见 deploy
 | `listen.client` / `admin` / `agent` | 对外客户端口；管理与代理接口必须是回环地址，否则拒绝启动 | `0.0.0.0:7300` / `127.0.0.1:7301` / `127.0.0.1:7302` |
 | `preview_ports` | 原型预览端口池，每条链接分一个 | `7310`–`7349` |
 | `inbound.cidrs` | 允许访问预览与写回批注的网段 | `192.168.0.0/16`、`10.20.0.0/24` |
-| `projects` | 可以建链接的项目（名字 → git 仓库路径） | `{"Example": {"path": "/path/to/git/repo"}}` |
+| `projects` | 旧场景（`type: project` 参数）可以建链接的项目（名字 → git 仓库路径）；新场景用 `type: dir` 参数在 `scenario.json` 里声明 `roots` 与 `git` | `{"Example": {"path": "/path/to/git/repo"}}` |
 | `skills_dir` | 交给代理只读使用的技能目录 | `/path/to/skills` |
 | `runner.dwc.seats` | 可派发代理会话的 dwc 座位；多个座位时按额度挑选 | `["seatA", "2nd"]` |
 | `link_limits` | 每条链接的每日回合、磁盘、单文件、往来文件上限 | 不限回合（`daily_turns` 不填或 `null` 即不限）/ `2048` MB / `50` MB / `500` MB |

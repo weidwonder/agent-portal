@@ -107,7 +107,7 @@ flowchart TD
 | FR-020 | 安全守则：每个代理会话经 dwc 的追加系统提示文件注入守则；守则文件只有当前一份，放在任何可写目录之外、属主为宿主、权限 0444，源文本变化时服务启动替换，下一轮自动生效；不进任务书与场景 instruction，场景不能覆盖。 |
 | FR-021 | 技能目录整体只读（可读可执行不可写）交给代理；场景 `tools/` 与核心代理命令目录同样只读交付。 |
 | FR-022 | dwc 运行器限定：起会话必带 `--cwd` `--confine-rw` `--confine-ro` `--append-system-prompt-file` `--global-instructions` 与每个入站网段一条 `--allow-inbound <预览端口>@<CIDR>`，并核验输出 confined 与 guarded 为真；缺能力即拒绝启动（fail-closed）；仅当配置显式打开 allow_unconfined 且链接为管理员自建的「本机自测」链接时允许无限定启动，自测链接只接受本机地址的请求，管理台红条提示。 |
-| FR-023 | PRD 场景工作区为独立本地克隆（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在门户自建的临时仓库里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
+| FR-023 | 来源是 git 仓库时，场景工作区为独立本地克隆（普通目录来源见 FR-056）（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在门户自建的临时仓库里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
 | FR-024 | 到期、收回、延期：到期与收回立即生效（客户端路由 410、会话 stop、预览服务停止：托管服务由门户停，见 FR-048；未声明托管服务的场景由运行器在 stop 时收割端口上的监听进程），保留期（默认 7 天）内可延期恢复（过期）或撤销收回（收回），期满清理工作区并释放端口；延期规则见设计 §3.4；存档对话与往来文件不清理。 |
 | FR-025 | 出站脱敏闸：对方可见文本出站前扫描所有链接令牌、本链接代理密钥与信封暗号、管理员口令哈希串，命中则改发固定文字并告警（fail-closed）；服务器内部路径（数据目录、工作区根、用户家目录）命中则遮蔽后照发。 |
 | FR-026 | 三个监听：客户端 0.0.0.0（可配）、管理台 127.0.0.1、代理接口 127.0.0.1；管理台口令登录（所有请求校验 Host，写接口另校验 Origin 同源，登录失败全局计数、递增延迟、累计过多锁定）；客户端口上没有管理与代理路由；使用不存在令牌的请求按来源 IP 限流，持有有效令牌的请求不受影响。 |
@@ -125,7 +125,7 @@ flowchart TD
 | FR-038 | 用量上限（每链接，默认值在 `link_limits`，建链接可覆盖；每日回合数默认不限，留空即不限）：每日回合数、工作区磁盘占用、单文件大小、往来文件总量；超限即暂停该链接（不起新回合）并自动向管理员发一条系统求助，答复「恢复并提高上限」后恢复。 |
 | FR-039 | 信封防伪：每链接一个对方不知道的随机暗号，管理员与系统信封都带它；对方消息与外部事件文字中模仿信封的行被改写；任务书说明只认带暗号的信封；暗号进出站扫描集。 |
 | FR-040 | 克隆排除：克隆后立即删除默认敏感模式（`.env*` `.secrets/` `*.pem` `*.key` `id_rsa*` `credentials*` `*.p12` 等，可配）与建链接时追加的排除目录，被删路径记入链接记录，合回时不参与提交。 |
-| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户在自己的目录里新建临时仓库、复制克隆里的普通文件后提交（排除路径不进提交，克隆的 .git 不被读取）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员；场景用 `deliverables`（glob 列表）声明交付物路径，这些路径下被源仓库 `.gitignore` 忽略的文件也进清单与提交（清单里标注），敏感模式、被清除路径与追加排除目录仍优先隐藏。 |
+| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户在自己的目录里新建临时仓库、复制克隆里的普通文件后提交（排除路径不进提交，克隆的 .git 不被读取）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员；场景用 `deliverables`（glob 列表）声明交付物路径，这些路径下被源仓库 `.gitignore` 忽略的文件也进清单与提交（清单里标注），敏感模式、被清除路径与追加排除目录仍优先隐藏。 来源是普通目录时的合回见 FR-056。 |
 | FR-042 | 往来文件删除与保留：管理员可删除单个往来文件或整链接往来文件（本体清除，记录保留名称与删除时间）；对话存档与往来文件默认长期保留，不提供对话存档删除入口。 |
 | FR-043 | 多台电脑同时在线：不限制同一链接的并发客户端；各客户端各自维护游标；回复对所有客户端可见；他机发话以 `peer` 角色出现；代理收到的信封只标「对方」。「不同电脑」按来源 IP 区分；同一台电脑上的多个 AI 窗口来源 IP 相同，互相看不到对方的发话，该情形不在支持范围内。 |
 | FR-044 | 端口池与防火墙自检：启动与建链接前核对 `preview_ports` 池内全部端口对 `inbound.cidrs` 全部网段已装进防火墙锚点；未装则禁止建链接并提示管理员一次性执行安装（§8.4）；运行中派发被 dwc 以「放行未装入」拒绝时置同样状态。 |
@@ -139,6 +139,8 @@ flowchart TD
 | FR-052 | 给管理员的提醒：`POST /agent/notices`（命令 `notice`）不阻塞，写 events.log、推管理台与系统通知（告警码 `scenario_notice`），每链接每分钟 ≤6 条；需要答复的事仍用求助。 |
 | FR-053 | 场景出站违禁词：场景用 `outbound_forbidden` 指向规则文件（词表 `terms`、正则 `patterns`、严格正则 `strict_patterns`，加载期读取并编译）；代理回复与 `say` 命中时不发给对方，同一会话追加一次改写要求，改写后仍命中发固定话术 T14 并告警，T14 之后门户追加一次补发要求让代理换说法重发（补发仍命中则不再发话、告警请管理员人工处理）；改写要求与补发要求各自独占一个回合，改写期间到达的消息留在队列、之后照常得到回复；求助等待语、文件说明、产物标题与说明命中时返回 422 让代理改写；「」内文字豁免词表与普通正则、不豁免严格正则；不作用于管理员插话；机密与路径脱敏仍在先、fail-closed；场景可用 `admin_display_name` 替代求助等待语里的管理员称呼。详见 §4.8。 |
 | FR-054 | 仓库只带 prd 场景：`.gitignore` 忽略 `scenarios/*` 并放行 `scenarios/prd/`，其余场景目录（含场景自己的配置与凭据）只在本机；测试装配不依赖 `scenarios/` 下只有 prd。 |
+| FR-055 | 场景目录参数：场景在 `scenario.json` 的 `params` 里声明 `type: dir`（目录选择器），带 `roots`（可浏览的根目录，绝对路径或 `~` 开头）与 `git`（`required` 只能选 git 仓库顶层；`optional` 缺省，git 仓库按分支克隆、普通目录复制成工作区；`none` 一律当普通目录）；依赖它的 `branch` 参数只在所选目录是 git 仓库时出现并必填，否则隐藏、不得提交。框架只提供控件类型、渲染与安全下限（realpath 不出 roots、点目录与 `node_modules` 与命中 `sensitive_patterns` 的目录不列不选、单目录最多 500 条并标截断），选用哪种控件、浏览哪些根、要不要求 git 都由场景声明；配置 `projects` 与 `type: project` 参数只为旧场景与旧链接保留。管理接口 `GET /admin/api/scenarios/<名>/dirs` 只读列目录。 |
+| FR-056 | 普通目录来源的工作区与合回：来源不是 git 仓库时，把该目录复制成工作区（跳过 `sensitive_patterns` 与追加排除、任何层级的 `.git` 与 `node_modules`、符号链接、大于单文件上限的文件，总量不超过磁盘上限），建链接时把跳过的条目记入 `removed_paths` 并在管理台完成页列出；合回时列出工作区相对复制时的新增与修改文件，管理员确认后只把落在场景 `deliverables` 范围内、且原目录里没有变过的文件复制回原目录，范围外与原目录已变化的只列出不复制，不删除任何文件。 |
 
 **编号规则**：`FR-###` / `AC-###` 永不复用、永不重排；撤销的条目原地保留并标「已撤销」。与 §6 的 `Invariant N` 是各自独立的编号。
 
@@ -215,7 +217,7 @@ export interface LinkRecord {
   id: LinkId; token: Token; agent_key: string;
   scenario: string; params: Record<string, string>;
   exclude_paths: string[];                       // 建链接时追加的排除目录
-  removed_paths: string[];                       // 克隆后实际删除的敏感与排除路径（合回时不参与提交）
+  removed_paths: string[];                       // git 来源：克隆后实际删除的敏感与排除路径（合回时不参与提交）；复制来源：没有复制的条目（目录以 / 结尾，其余带原因括注）
   limits: LinkLimits;                            // 本链接生效的用量上限（默认取配置，建链接可覆盖）
   envelope_tag: string;                          // 6 位十六进制随机暗号，对方不知道
   label: string;                                 // 「给谁」
@@ -226,7 +228,7 @@ export interface LinkRecord {
   runner: RunnerKind; self_test: boolean; seat?: string;   // seat：首次起会话前选定，续聊沿用
   paused?: { reason: 'daily_turns' | 'disk' | 'file_size' | 'exchange_total'; at: IsoTime; ask_id: string };
   preview_port: number;
-  workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string };
+  workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string; source?: string; source_kind?: 'git' | 'copy' };   // source：来源目录的真实路径；source_kind 缺省（旧记录）按 git
   agent: { session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number;
            last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean;
            log_path?: string };                  // 运行器会话日志路径，详情页日志抽屉读它的尾部
@@ -381,7 +383,7 @@ export interface AskRecord extends AskRequest {
 | link_limits.* | int；`daily_turns` 还可为 null（不填即不限） | 否 | null / 2048 / 50 / 500 | 是（只影响新建链接） |
 | runner.claude.enabled | bool | 否 | false | 是 |
 | allow_unconfined | bool | 否 | false | 是 |
-| projects | map | 场景需要时 | {} | 是 |
+| projects | map | 旧场景（`type: project`）需要时 | {} | 是 |
 | skills_dir | path | 是 | — | 是 |
 | limits.max_active_turns | int\|null | 否 | null（不限） | 是 |
 | limits.* 其余 | int | 否 | 见示例（含 max_total_days、ask_escalate_minutes、takeover_idle_minutes） | 是 |
@@ -410,9 +412,11 @@ scenarios/<name>/
 // src/types/scenario.ts
 export interface ScenarioParam {
   key: string; label: string; required: boolean; help?: string;
-  type: 'project' | 'branch' | 'string' | 'select';
+  type: 'project' | 'branch' | 'string' | 'select' | 'dir';
   options?: string[];            // select
-  depends_on?: string;           // branch 依赖 project
+  depends_on?: string;           // branch 依赖 project 或 dir；依赖 dir 时只在所选目录是 git 仓库时出现并必填
+  roots?: string[];              // dir：可浏览的根目录（绝对路径或 ~ 开头），加载时必填且非空
+  git?: 'required' | 'optional' | 'none'; // dir：缺省 optional
 }
 export interface ScenarioManifest {
   name: string; title: string; summary: string;                 // summary：列表里的一句话
@@ -437,10 +441,12 @@ export interface HostAction {
 }
 ```
 
-- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{scenario_data}`（`<data_dir>/scenario-data/<场景名>/`，同场景所有链接共享的跨链接数据目录，代理不可见；`access.ro` 含它加载即失败，场景也不得把它写进 instruction 或给对方的文本）、`{params.<key>}`。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
+- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{scenario_data}`（`<data_dir>/scenario-data/<场景名>/`，同场景所有链接共享的跨链接数据目录，代理不可见；`access.ro` 含它加载即失败，场景也不得把它写进 instruction 或给对方的文本）、`{params.<key>}`（`type: dir` 的参数值是宿主上的绝对路径，只用于任务书等代理侧文本，不进给对方的 `client.md`，门户在渲染 `client.md` 时不提供它）。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
 - **host_actions 与 outbound_forbidden 的加载期校验**：动作名匹配 `^[a-z][a-z0-9_]{0,39}$`；`command` 非空字符串数组且变量名同 `hosted_service.command` 的规则；`description` 非空；`timeout_s`、`max_output_kb` 为范围内整数；每链接的调用频率与排队深度是核心常量（§4.14），不由场景配置。`admin_display_name` 为 1–8 个字、不含方括号（半角、全角、方头）与换行；`access.ro` 不得含 `{scenario_data}`。`outbound_forbidden.file` 只允许 `{scenario_dir}` 变量，读不到、不是合法 JSON、正则无法编译、`terms` 与 `patterns` 同时为空都使整个场景目录加载失败（与其他清单错误同一处理）。规则文件格式：`{"terms"?: string[], "patterns"?: string[], "strict_patterns"?: string[]}`，三项至少一项非空。
 - **核心不识别场景名**：核心源码（`src/`、`agent-cli/`、`web/`）里出现场景名字符串视为缺陷，测试用扫描断言（AC-042）。
-- **项目与分支选项**：`project` 参数的选项取自配置 `projects` 的键；`branch` 参数的选项取自该项目 `git for-each-ref refs/heads`，管理台选定项目后再取。
+- **目录参数与分支选项**：`dir` 参数的值是绝对路径，`realpath` 后须在该参数 `roots` 某个根之内、根之下每一层目录名都可浏览，且是目录；`git: required` 时还须是 git 仓库顶层（判定同 `listBranches`：`GIT_CEILING_DIRECTORIES` 设为该路径的父目录，仓库内的子目录不算）。可浏览的目录名：不以 `.` 开头、不是 `node_modules`、不命中 `sensitive_patterns`（按目录名匹配，`.secrets/` 这类目录模式也生效）。`branch` 参数的选项取自所依赖仓库的 `git for-each-ref refs/heads`，管理台选定目录后再取；所依赖的目录不是 git 仓库（或 `git: none`）时没有选项，校验时该分支必须缺省。旧的 `project` 参数仍取自配置 `projects` 的键，行为不变。所有使用处（建链接校验、分支选项、克隆或复制、合回）经同一个解析函数 `resolveSource`（`src/workspace/dirs.ts`）得到来源路径与是否 git；链接参数与工作区记录保存原值，工作区另记 `source`（解析后的真实路径）与 `source_kind`（`git` 或 `copy`），合回时重新解析。
+- **根目录由场景声明、由场景作者负责**：框架不限制 `roots` 过宽（如 `/`、家目录），安全下限只有 realpath 不出 roots、不可浏览的目录名不列不选、数量截断；根目录本身可选（复制受磁盘上限约束）。列表里的 git 标记与服务端判定共用同一判据：目录自身有 `.git` 条目。
+- **目录浏览**：`GET /admin/api/scenarios/<名>/dirs`（§3.3）只读。请求路径与列出的子目录都取 `realpath`：落在 `roots` 之外、或根之下任一层目录名不可浏览的，请求回 403，子目录则不列；符号链接指向所在根之内的可浏览目录时，列为它的真实路径。同一目录最多返回 500 条（按名称不区分大小写排序），超出标 `truncated`；`q` 为名称子串过滤，先过滤再截断。
 
 ### 2.7 源码模块布局
 
@@ -534,6 +540,7 @@ deploy/                   launchd 模板与部署说明
 | `POST /login` `POST /logout` `GET /me` | 口令登录；cookie `HttpOnly; SameSite=Strict`；会话在内存，重启需重新登录；`GET /me` 返回管理员名、自测与 claude 能力开关、`link_limits`（新建链接界面的默认用量上限） |
 | `POST /password` | 改管理口令 `{current, next}` → `{ok:true}`：`next` 至少 8 位（同 `init-admin`），与 `current` 相同或不合规 422；`current` 错误 401，且与登录共用失败延迟、全局失败计数与锁定（锁定期间 429，正确口令也被拒）；装配未提供写回配置文件的能力 501；写回配置失败 500，口令与会话原样不动；成功后新散列原子写回配置 `admin.password_hash`（其余字段与文件权限不变），运行中的服务立即换用，除当前会话外的管理会话全部失效，`events.log` 记 `admin_password_changed`（只写事实，不含口令与散列） |
 | `GET /scenarios` | 场景列表（`title, summary, card, params`）；`GET /scenarios/<名>/options?param=branch&project=…` 取依赖选项 |
+| `GET /scenarios/<名>/dirs?param=&path=&q=` | 目录选择器取数（FR-055），只读：`param` 须是该场景的 `dir` 参数（否则 404）；不带 `path` 列各根目录；带 `path`（绝对路径）列其子目录 → `{path, git, crumbs[{name,path}]（从根到当前，到根为止）, entries[{name, path, git}], truncated}`，`git` 标记在 `git: none` 时恒为 false；`path` 不在可浏览范围内、不存在、不是目录 403 |
 | `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?, request_id?}`（`limits.daily_turns` 可为 `null` 表示不限，其余三项为正整数） → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤；`request_id`（8–64 位字母数字与 `-_`，管理台每个新建弹层一个）相同的并发或 10 分钟内重发只建一条并返回同一份结果，失败不占用编号 |
 | `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,created_at,last_activity,expires_in_days,self_test,mode,paused,queued,progress_first?,url`（`url`：发给对方的链接地址，同建链接返回的 `url`，只在管理端返回、对方接口不含；`queued`：超出并发上限、首条消息在排队；`progress_first`：进度面板第一行，未上报时缺省） |
 | `GET /links/<id>` | 详情：链接（含 `progress`）、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性、`url`（同一览行）、`action_log`（最近 50 条宿主动作：`ts, action, exit_code, ms, input_bytes, output_bytes, input`，`input` 为输入原文） |
@@ -543,7 +550,7 @@ deploy/                   launchd 模板与部署说明
 | `GET /links/<id>/files/<fid>` `GET …/files.zip` `DELETE …/files/<fid>` `DELETE …/files` | 下载、全部下载（压缩包流式生成）、删除单个往来文件、删除整链接往来文件 |
 | `POST /links/<id>/files/<fid>/open` `…/reveal` | 用本机默认软件打开（仅图片、PDF、纯文本、Markdown，其余 403）/ 在访达中显示；只认文件编号（§4.9） |
 | `GET /links/<id>/log?tail=n` `GET …/requests` | 会话日志尾部（读 dwc 日志路径）、入口请求头记录 |
-| `GET /links/<id>/merge-preview` `POST …/merge-back` | 合回源仓库：预览相对基线的改动文件清单（含是否文档类）、提交数、目标分支名、场景 `merge_hint`；执行需带预览返回的 `digest` 确认，清单变化则 409 要求重看（§4.7） |
+| `GET /links/<id>/merge-preview` `POST …/merge-back` | 合回源仓库：预览相对基线的改动文件清单（含是否文档类）、提交数、目标分支名、场景 `merge_hint`；执行需带预览返回的 `digest` 确认，清单变化则 409 要求重看（§4.7）；来源是普通目录时 `merge-preview` 返回 `mode: copy`、`target_dir`，文件项可带 `out_of_scope`（范围外，只列不复制）与 `source_changed`（原目录已变，不覆盖），`merge-back` 返回 `{branch: '', copied}`，见 §4.7 复制来源 |
 | `GET /asks?status=pending\|history` `POST /asks/<id>/answer` | 求助列表（含系统求助，标 `origin`；每项带 `link_id`、`link_label`、`link_params`）、答复 `{answers:[AskAnswer]}`；系统求助的答复在服务端转为恢复或保持暂停 |
 | `GET /settings` `PUT /settings` | `{admin_name}` |
 | `POST /notify-test` | 发一条测试事件（走 SSE，验证页内提醒） |
@@ -846,7 +853,7 @@ stateDiagram-v2
 prepare(link):
   root = data/workspaces/<link_id>; if exists and link.status != preparing: fail   # 不覆盖
   mkdir root, root/inbox, root/preview
-  git clone --local --no-hardlinks --single-branch -b <branch> <project.path> root/repo
+  git clone --local --no-hardlinks --single-branch -b <branch> <resolveSource(params).path> root/repo   # 来源是 git 仓库；普通目录见下「复制来源」
   git -C root/repo remote remove origin
   link.workspace.base_commit = git -C root/repo rev-parse HEAD      # 源仓库里的基线提交，合回时的父提交
   removed = sensitive.purge(root/repo, config.sensitive_patterns + link.exclude_paths)   # 删除匹配的文件与目录，返回被删的相对路径列表
@@ -857,11 +864,13 @@ prepare(link):
 on any failure: rm -rf root; ports.release(link_id); status=prepare_failed; prepare_error=原因码
 ```
 
+- **复制来源**（`dir` 参数选中的不是 git 仓库）：不克隆、不建 `.git`；把来源目录复制到 `root/repo`，跳过 `sensitive_patterns` 与追加排除目录、任何层级的 `.git` 与 `node_modules`、符号链接（不跟随也不复制）、特殊文件、大于 `link_limits.file_mb` 的文件；复制的总字节超过 `link_limits.disk_mb` 整体失败（`copy_failed`，回滚同上）。跳过的条目记入 `link.removed_paths`（目录以 `/` 结尾，其余带原因括注），管理台完成页列出。复制的每个文件的 sha256 写入 `data/links/<id>/copy-base.json`（0600，代理不可见），作合回的基线；`workspace.source_kind` 记 `copy`，无 `base_commit` 与 `base_branch`。
 - 克隆里 **不建工作分支、不设提交身份**：代理不使用 git；提交由合回时的门户代做。
-- 校验（建链接时先于落盘）：`project` 在配置白名单内；`branch` 在源仓库 `refs/heads` 内；源仓库路径是 git 仓库；端口池已装进防火墙（FR-044）。分支不存在属建链接校验错误，不进准备阶段。
+- 校验（建链接时先于落盘）：`project` 在配置白名单内，或 `dir` 参数合规（§2.6）；`branch` 在源仓库 `refs/heads` 内；源仓库路径是 git 仓库；端口池已装进防火墙（FR-044）。分支不存在属建链接校验错误，不进准备阶段。
 - `empty-dir` 类型只建 `root/`、`inbox/`、`preview/`、`.portal/`，无 `repo/`；`--cwd` 取 `root`。
 - **敏感文件清除**（`sensitive.purge`）：按 glob 匹配工作树内所有层级的文件与目录名（`.secrets/` 这类以 `/` 结尾的模式匹配目录），不跟随符号链接，直接删除；清除后以孤儿基线提交替换整个 `.git`，源仓库历史与清除前的敏感内容都不进代理工作区；`base_commit` 记的是源仓库里的基线提交，不是孤儿提交。
-- **合回源仓库**：
+- **合回（复制来源）**：`merge-preview` 与 `merge-back` 按 `source_kind=copy` 走另一条路径。预览把工作区普通文件按与 git 来源相同的防护复制进门户自己的暂存目录，与基线比对得出新增与修改（不列删除，符号链接只列、恒为范围外），每条标：是否在场景 `deliverables` 范围内（场景没声明交付物时全部在范围外）、范围内的文件在原目录里是否已变（修改的文件原目录哈希与基线不同、新增的文件原目录已存在同名条目、或上级目录链上有符号链接或文件占位）。返回 `mode: copy`、`target_dir`、`digest`（覆盖状态、路径、内容哈希、范围与冲突标记），无分支名与提交数。执行须带当前 `digest`，不符 409；只复制范围内且原目录未变的文件（新增用独占创建，修改先写同目录临时文件再改名，不删除任何文件），复制后把基线更新为新哈希，返回 `{branch:'', copied}`；没有可复制的文件 422。来源目录须仍能按 §2.6 解析，否则合回失败。
+- **合回源仓库（git 来源）**：
 
 ```text
 buildCandidate(link):                                             # 预览与合回共用
@@ -1206,8 +1215,13 @@ stateDiagram-v2
 | AC-067 | 提醒：每条写 events.log 一行 `scenario_notice` 并推 alert 事件；第 7 条一分钟内返回 429；空文字 422；一分钟后恢复。 | FR-052 |
 | AC-068 | 场景出站违禁词：加载期缺文件、坏 JSON、`patterns` 或 `strict_patterns` 含坏正则、未知变量都报错；`admin_display_name` 超 8 字、含方括号或换行报错；`access.ro` 含 `{scenario_data}` 报错；代理回复命中时对方收不到原文，同一会话收到带本会话暗号的改写要求，改写通过则正常交付，仍命中则交付 T14 并各写一条 `outbound_forbidden` 告警；T14 之后代理收到一条补发要求，补发干净则正常交付，补发仍命中则不发第二条 T14、不交付、写人工处理告警且不再补发；改写要求与补发要求各自独占一个回合，同时在队列里的管理员插话与对方消息留到下一回合发出并得到回复；「」内的词表词与普通正则不命中、`strict_patterns` 照常命中；正则区分大小写、全角写法经 NFKC 归一后同样命中；机密命中（T07）不再查违禁词、不追加改写要求；`say` 第一次命中返回 422、改写后仍命中发 T14、通过后清除标记，回复路径与 `say` 共用同一个持久标记，改写回合没有回复或链接转人工接管时清除；求助的 reason、matter 命中返回 422 并带命中词、不创建求助、对方不收到等待语，等待语用场景的 `admin_display_name`；`send-file` 的说明、`register` 的标题与说明命中返回 422；被拦截的原文前 300 字写进 `events.jsonl`；管理员插话不检查。 | FR-053 |
 | AC-069 | `git ls-files scenarios` 只含 `scenarios/prd/` 下的文件；测试默认把 prd 复制进临时场景目录，本机另有私有场景不影响测试结果。 | FR-054 |
+| AC-070 | 目录浏览边界（临时目录夹具：根内有 git 仓库、普通目录、点目录、`node_modules`、敏感名目录，指向根内仓库与指向根外仓库的符号链接，根外另有仓库）：列根目录给出各根（不存在的略去）；列子目录只含普通目录并带 git 标记，点目录、`node_modules`、敏感名目录、指到根外的符号链接不列，根内符号链接列成真实路径，`git: none` 不标 git；请求根外路径、`..` 逃逸、符号链接逃逸、点目录、敏感目录、不存在、相对路径、文件路径都被拒；超过 500 条按名称排序截断并标 `truncated`，`q` 过滤在截断之前生效；接口无登录 401、缺 `param` 422、越界 403。 | FR-055 |
+| AC-071 | 目录参数校验：`dir` 在 roots 内可选；根外、符号链接逃逸、点目录、敏感目录、不存在、相对路径、文件不可选；`git: required` 时非 git 目录与仓库内子目录不可选；依赖 dir 的分支：所选是 git 仓库时必填且须存在，普通目录不得带分支，目录缺失时只报目录的错；`scenarioOptions` 对普通目录返回空；旧 `project` 参数仍按配置键校验、不收绝对路径；清单加载时拒绝缺失或空的 `roots`、相对路径的根、非法 `git` 值。 | FR-055 |
+| AC-072 | 管理台目录选择器（冒烟）：「项目」不是下拉；面板有面包屑（到根为止，单根时直接进入）、子目录列表、名称过滤；git 仓库带「git 仓库」标记、该标记不限制可选；`git: required` 时非 git 目录的「选这个目录」禁用且点击无效；选 git 仓库后出现分支下拉并按该路径加载，选普通目录（含从 git 仓库改选）后分支消失且提交里不带分支；已选过再打开从上一级列起；创建请求的 `params.project` 是所选路径；完成行显示目录名，并列出建链接时跳过的条目。 | FR-055 |
+| AC-073 | 复制来源工作区：普通目录复制成 `repo/`（无 `.git`），敏感文件、追加排除、`.git`、`node_modules`、符号链接、超单文件上限的文件被跳过并如实记入 `removed_paths`；总量超限报 `copy_failed` 且不留工作区；git 目录仍按分支克隆并记 `source_kind=git`，git 目录缺分支报 `clone_failed`；根外来源报 `project_unknown`。 | FR-056 |
+| AC-074 | 复制来源合回：清单列新增与修改，范围外（含全部、当场景没声明交付物时）只列不复制；digest 不符 409；确认后只把范围内且原目录未变的文件复制回原目录，原目录已变或同名文件已存在的标出并不覆盖，上级目录是符号链接时不穿过、不写到别处；敏感文件不回写；复制过的不再出现在下一次清单，只剩范围外的，无可复制项 422；管理台合回弹层说明复制回原目录、范围外与原目录已变的条目带标注。 | FR-056 |
 
-**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/AC-058；FR-009→AC-012/AC-058；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/AC-057；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056；FR-047→AC-062；FR-048→AC-063/AC-061；FR-049→AC-064；FR-050→AC-065；FR-051→AC-066；FR-052→AC-067；FR-053→AC-068；FR-054→AC-069。
+**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/AC-058；FR-009→AC-012/AC-058；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/AC-057；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056；FR-047→AC-062；FR-048→AC-063/AC-061；FR-049→AC-064；FR-050→AC-065；FR-051→AC-066；FR-052→AC-067；FR-053→AC-068；FR-054→AC-069；FR-055→AC-070/AC-071/AC-072；FR-056→AC-073/AC-074。
 
 ## 12. 待澄清点
 
@@ -1217,6 +1231,7 @@ stateDiagram-v2
 
 - 2026-11-28｜拍板人显式跳过本次 spec 过稿门｜拍板人 me｜上级会话转述：用户要求全自动推进，设计取舍由 AI 全权决定，需求有疑问才问；本次无需求疑问。
 - 2026-11-29｜设计稿（宿主动作、场景进度、提醒、场景出站违禁词；FR-050…FR-054）过稿｜拍板人 weidwonder｜设计稿由用户过稿，评审门第一轮的处置并入本文 §2.6、§4.8、§4.14。
+- 2026-11-30｜场景目录参数与普通目录来源（FR-055、FR-056，AC-070…AC-074）｜拍板人 weidwonder｜用户在任务书与更正中给定范围与取舍：目录选择器由场景声明、框架只给控件与安全下限，不新增全局根目录配置；git 仓库按分支克隆、普通目录复制；旧 `project` 参数与配置 `projects` 只为旧场景与旧链接保留；prd 场景改为 `dir`。
 - 2026-11-28｜需求评审门已过：双轴复核（甲·自洽轴、乙·冲突轴）｜处置见 `docs/decisions/2026-11-28-agent-portal-取舍记录.md` §C｜用户对局域网预览开放的选择与其余已定决策已并入设计与本文。
 
 ## 附录 A：外部用户安全守则全文（`core-text/guard.md` 的源）
@@ -1282,7 +1297,7 @@ PowerShell 里把 %COMPUTERNAME% 换成 $env:COMPUTERNAME，其余不变。
 
 ## 附录 D：首个场景 prd 的内容清单
 
-- `scenario.json`：`title: PRD 与原型对话`、`summary: 产品经理和代理对话，写出 PRD 与可点击原型`、卡片文案取自原型（说明、产物：PRD 文档、可点击原型、批注与处理记录；注意事项：求助收件箱、对方只能通过链接里的指引对话、有效期内可隔天续用）、参数 `project`（项目，选项取自配置）与 `branch`（分支，依赖 project）、工作区 `git-clone`、`runner.model: sonnet`、`access.ro: ["{scenario_dir}/tools"]`、`deliverables: ["docs/spec/**", "docs/index.md"]`、`merge_hint`：「代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认」。
+- `scenario.json`：`title: PRD 与原型对话`、`summary: 产品经理和代理对话，写出 PRD 与可点击原型`、卡片文案取自原型（说明、产物：PRD 文档、可点击原型、批注与处理记录；注意事项：求助收件箱、对方只能通过链接里的指引对话、有效期内可隔天续用）、参数 `project`（项目，`type: dir`、`roots: ["~/projects"]`、`git: optional`）与 `branch`（分支，依赖 project，所选目录是 git 仓库时才出现并必填）、工作区 `git-clone`、`runner.model: sonnet`、`access.ro: ["{scenario_dir}/tools"]`、`deliverables: ["docs/spec/**", "docs/index.md"]`、`merge_hint`：「代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认」。
 - `instruction.md`：代理的工作——在 `{repo}` 用技能 `/dw-prd` 澄清需求、成稿、出 HTML 原型；技能的绝对路径取自 `{skills_dir}`（读 `SKILL.md` 按路径执行，不依赖座位的技能挂载）；**覆盖技能里与本场景冲突的两句**：预览不用 `preview.mjs serve`（它只听回环），代理也不自己起预览服务——把原型写到 `{preview_dir}` 后 `register` 登记，由门户按场景 `hosted_service` 托管并在 `{preview_url}` 提供；评审门期间**不停预览**（对方需要持续看到当前版本）。PRD 在落盘确认门之前只放预览副本目录 `{preview_dir}`，不写进 `docs/`；定稿后写入 `docs/spec/`。每个回合开始用 `register` 返回的可达性判断预览是否可访问（不自己探测端口），持续不可达用 `ask` 请管理员处理、不循环 `register`；`{preview_dir}` 必须是工作区内的普通目录；先用技能检查有无未回复的批注并处理；PRD 定稿后 `send-file` 发给对方；**不使用 git，不提交**；联网调研与否（允许读公开资料，不上传项目内容）；边界一节逐条重述守则的项目相关含义；是否建议管理员合回在回复里告诉对方「成果会由管理员确认后合入」，不承诺时间。
 - `client.md`：「用户是产品经理，说业务话；原型链接给用户请他在浏览器里打开并直接在页面上写批注」。
 - `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用接口地址与密钥调用 `POST /agent/events`（托管运行时取环境变量 `PORTAL_AGENT_API` 与 `PORTAL_AGENT_KEY`，且不再读任何 agent.json；手工运行时才按 `--agent-config`、`PORTAL_AGENT_CONFIG`、向上查找 `.portal/agent.json` 的顺序找）（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤只由门户按 `hosted_service` 托管拉起，前台运行，不后台化、不写 pid 文件，收到终止信号时干净退出；自检发现链接已结束（定期问门户，401/410）时以固定退出码退出，门户不把它当意外退出；`--root` 真实路径在工作目录之外时以另一个固定退出码拒绝启动，门户按拒绝处理（§4.13）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。

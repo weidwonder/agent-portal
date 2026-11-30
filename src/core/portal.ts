@@ -202,7 +202,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
     const tokens = new Set((await stores.links.list()).map((l) => l.token))
     const ctx = {
       allTokens: tokens, adminHash: c.admin.password_hash,
-      privatePaths: [c.data_dir, join(c.data_dir, 'workspaces'), ...Object.values(c.projects).map((p) => p.path), homedir()],
+      privatePaths: [c.data_dir, join(c.data_dir, 'workspaces'), ...Object.values(c.projects).map((p) => p.path), ...(link.workspace?.source ? [link.workspace.source] : []), homedir()],
     }
     const r = scanOutbound(link, text, ctx)
     if (r.blocked) {
