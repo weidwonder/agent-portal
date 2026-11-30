@@ -93,12 +93,14 @@ The core contains no scenario names. A new scenario lives in `scenarios/<name>/`
 
 | File | Purpose |
 |---|---|
-| `scenario.json` | Title, card text, link parameters (such as project and branch), workspace kind, read-only directories, hosted services (such as the preview), deliverable paths `deliverables`, merge hint |
+| `scenario.json` | Title, card text, link parameters (such as project and branch), workspace kind, read-only directories, hosted services (such as the preview), deliverable paths `deliverables`, transfer directory `transfer_dir`, merge hint |
 | `instruction.md` | Work instructions for the agent; may use template variables such as `{repo}`, `{preview_dir}`, `{agent_cli}`, `{params.<key>}`. Unknown variables make link creation fail outright |
 | `client.md` | Extra instructions appended for the other person's AI (tone, caveats) |
 | `tools/` | Scenario tools, read-only and executable for the agent |
 
 When `scenario.json` declares a `hosted_service` (such as the preview server), the portal launches it as an argument array and manages its lifecycle. Exit code 3 from that command means the link has ended and exit code 4 means it refused to start; the portal restarts it in neither case.
+
+Exchanged files (uploaded by the other side, sent by the agent) are stored by default under `.tmp/transfer/<date>-<label>-<link id>/` of the project directory the scenario selected, in separate `收到` (received) and `发出` (sent) subdirectories; same-name files are never overwritten. A scenario may point elsewhere with `transfer_dir` (for example `"{param:project}"`, `"~/shared"`, or a fixed absolute path); with no directory parameter and no declaration they stay in the portal `data/`. The directory may not be inside the portal `data/` or `scenarios/`. If it is a git repository whose `.gitignore` does not ignore `.tmp/`, the link-created page reminds you to add it yourself; the portal never edits `.gitignore`. Cleaning up a link's workspace does not delete these files.
 
 `scenario.json` can also declare a few generic capabilities that are independent of any particular scenario:
 

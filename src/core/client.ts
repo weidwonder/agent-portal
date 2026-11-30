@@ -9,6 +9,8 @@ import { HttpError, TooLargeError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import { sanitizeFileName } from '../util/safepath.js'
 import { copyInto, createNewFileInside } from '../util/safewrite.js'
+import { storeBody, type BodyWritten } from '../store/transfer.js'
+import { TransferError } from '../workspace/transfer.js'
 import type { Core } from './context.js'
 
 // 对方侧文字只来自存档里的消息与 guard/texts 的固定文字；本文件不写中文字面量（text-scan 会扫描）。
@@ -66,9 +68,10 @@ export function createClientFacade(core: Core): ClientFacade {
     const max = cur.limits.file_mb * MiB
     const fileId = core.ids.fileId()
     const clean = sanitizeFileName(name)
-    let written: { path: string; bytes: number; sha256: string }
-    try { written = await stores.files.writeBodyStream(cur.id, fileId, clean, body, max) } catch (e) {
+    let written: BodyWritten
+    try { written = await storeBody(stores.files, cur, 'client_to_agent', fileId, clean, body, max) } catch (e) {
       if (e instanceof TooLargeError) await core.usage.checkUpload(cur, max + 1)
+      if (e instanceof TransferError) await stores.events.append(cur.id, { kind: 'transfer_error', text: e.message.slice(0, 300) })
       throw e
     }
     if ((await core.usage.checkUpload(cur, written.bytes)) !== 'ok') {
@@ -77,17 +80,23 @@ export function createClientFacade(core: Core): ClientFacade {
     }
     return withLink(cur.id, async () => {
       const incoming = (await stores.files.list(cur.id)).filter((f) => f.direction === 'client_to_agent')
-      const dup = incoming.find((f) => !f.deleted_at && f.sha256 === written.sha256)
+      // 往来文件在 transfer 目录时，只和同在 transfer 目录里的记录比对重复；重复的内容不再存第二份，记录指向已有本体。
+      const dup = incoming.find((f) => !f.deleted_at && f.sha256 === written.sha256 && (!written.transfer || !!f.path))
       let workspacePath = dup?.workspace_path
+      let path: string | undefined
+      if (written.transfer) {
+        if (dup) await rm(written.path, { force: true })
+        path = dup ? dup.path : written.path
+      }
       const inbox = cur.workspace?.inbox
-      if (!dup && inbox) {
+      if (!dup && inbox && !written.transfer) {
         // 收件目录在代理可写区：只往真实目录里新建文件，不覆盖、不跟随链接。
         const root = cur.workspace?.root ?? join(inbox, '..')
         workspacePath = await createNewFileInside(inbox, root, (n) => String(incoming.length + n).padStart(4, '0') + '-' + clean, (fh) => copyInto(written.path, fh))
       }
       await stores.files.add(cur.id, {
         id: fileId, name: clean, bytes: written.bytes, sha256: written.sha256, direction: 'client_to_agent',
-        ...(dup ? { dup_of: dup.id } : {}), ...(workspacePath ? { workspace_path: workspacePath } : {}),
+        ...(dup ? { dup_of: dup.id } : {}), ...(workspacePath ? { workspace_path: workspacePath } : {}), ...(path ? { path } : {}),
       })
       core.emit({ type: 'link_updated', link_id: cur.id })
       return { id: fileId, name: clean, bytes: written.bytes, ...(dup ? { dup_of: dup.id } : {}) }

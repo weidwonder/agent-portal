@@ -73,7 +73,7 @@ function makeWorld(): World {
         { id: 'art_1', kind: 'preview', title: '原型预览', note: '3 页', registered_at: '', url: 'http://192.168.50.20:7311/', port: 7311, reachable: true }],
       files: [{ id: 'f_1', name: '流程图.png', bytes: 2048, sha256: 'x', ts: '2026-11-26T02:05:00.000Z', direction: 'client_to_agent' },
         { id: 'f_2', name: 'PRD.docx', bytes: 4096, sha256: 'y', ts: '2026-11-26T02:06:00.000Z', direction: 'agent_to_client' }],
-      asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: true },
+      files_dir: '/stub/data/links/a/files', asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: true },
       queued: false, url: 'http://192.168.50.20:7300/l/TOKdetail',
     },
     pending: [], history: [ask('old_1', { status: 'answered', answers: [{ index: 0, selected: ['保留'] }], answered_at: '2026-11-25T08:00:00.000Z' })],

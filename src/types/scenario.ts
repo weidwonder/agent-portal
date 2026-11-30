@@ -48,5 +48,10 @@ export interface ScenarioManifest {
    * 敏感模式、被清除路径与追加排除目录照样优先隐藏。缺省或为空时合回只含源仓库不忽略的文件。语法见 workspace/deliverables.ts。
    */
   deliverables?: string[]
+  /**
+   * 往来文件存放目录（模板，可含 {param:<键>} 与 ~，或固定绝对路径）：往来文件存到 <目录>/.tmp/transfer/<日期>-<备注名>-<链接id>/{收到,发出}。
+   * 缺省时取第一个有值的 dir 或 project 参数所选目录；都没有则存在门户 data/。
+   */
+  transfer_dir?: string
   merge_hint?: string // 是否建议合回源仓库、合回前看什么：显示在合回确认层（核心不自动合）
 }

@@ -95,6 +95,8 @@ export interface LinkDetail {
   session: { name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number; runner_failed: boolean; log_path?: string }
   artifacts: ArtifactRecord[]
   files: FileRecord[]
+  /** 往来文件实际所在目录：链接有 transfer 目录时是它，否则是门户数据目录里的 files 目录。 */
+  files_dir: string
   asks: AskRecord[]
   actions: LinkActions
   display_status: DisplayStatus

@@ -47,7 +47,8 @@ function attachmentLines(head: string, item: QueueItem, link: LinkRecord, files:
   return item.file_ids.map((id) => {
     const rec = files.get(id)
     if (!rec) return head + '（附件）' + neutralizeEnvelope(id, link.envelope_tag)
-    const path = inboxPrefix(link) + '/' + basename(rec.workspace_path ?? rec.name)
+    // 往来文件在 transfer 目录时给绝对路径（在工作区之外、只读）；否则是相对工作目录的 inbox 路径。
+    const path = rec.path && link.workspace?.transfer ? rec.path : inboxPrefix(link) + '/' + basename(rec.workspace_path ?? rec.name)
     let line = head + '（附件）' + neutralizeEnvelope(path, link.envelope_tag)
     if (rec.dup_of) {
       const dup = files.get(rec.dup_of)

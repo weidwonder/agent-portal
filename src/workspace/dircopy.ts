@@ -41,6 +41,8 @@ export async function copyDirectory(src: string, dest: string, o: CopyOptions): 
       if (!st) continue
       if (st.isSymbolicLink()) { skipped.push(relPath + '（符号链接）'); continue }
       if (st.isDirectory()) {
+        // 往来文件归档目录（门户写在源目录里）不属于项目内容，不复制进代理工作区。
+        if (relPath === '.tmp/transfer') { skipped.push(relPath + '/'); continue }
         if (isGitSegment(ent.name) || ent.name.toLowerCase() === 'node_modules' || matchesSensitive(relPath + '/_', o.patterns)) { skipped.push(relPath + '/'); continue }
         await mkdir(join(dest, relPath), { recursive: true })
         await walk(relPath)

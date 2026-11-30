@@ -25,15 +25,17 @@ export interface FileDeps { dataDir: string; opener: Opener }
 type Located = { kind: 'ok'; rec: FileRecord; path: string; size: number } | { kind: 'gone' } | { kind: 'none' }
 
 /**
- * 只认文件编号：按记录取存档副本 files/<file_id>-<清洗名>，真实路径必须仍在该链接的 files 目录内。
+ * 只认文件编号：按记录取存档副本——带 path 的在链接的 transfer 目录，否则 files/<file_id>-<清洗名>；真实路径必须仍在对应的目录内。
  * 已删除的文件、不存在的编号、被替换成目录或符号链接逃逸的副本分别得到 gone / none。
  */
 async function locate(f: AdminFacade, deps: FileDeps, linkId: string, fileId: string): Promise<Located> {
-  const rec = (await f.linkDetail(linkId)).files.find((x) => x.id === fileId)
+  const detail = await f.linkDetail(linkId)
+  const rec = detail.files.find((x) => x.id === fileId)
   if (!rec) return { kind: 'none' }
   if (rec.deleted_at) return { kind: 'gone' }
-  const dir = dataPaths(deps.dataDir).filesDir(linkId)
-  const path = join(dir, rec.id + '-' + sanitizeFileName(rec.name))
+  const dir = rec.path ? detail.link.workspace?.transfer?.dir : dataPaths(deps.dataDir).filesDir(linkId)
+  if (!dir) return { kind: 'none' }
+  const path = rec.path ?? join(dir, rec.id + '-' + sanitizeFileName(rec.name))
   let size: number
   try {
     const st = await lstat(path)

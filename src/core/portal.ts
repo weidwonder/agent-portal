@@ -129,7 +129,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
   const coreTexts: CoreTexts = await loadCoreTexts(coreTextDir)
   let scenarios = await loadScenarios(scenariosDir)
   const ports = createPortAllocator(config.data_dir, config.preview_ports)
-  const workspace = createWorkspaceManager({ dataDir: config.data_dir, config: cfg, ports, scenario: (n) => scenarios.get(n) })
+  const workspace = createWorkspaceManager({ dataDir: config.data_dir, config: cfg, ports, scenario: (n) => scenarios.get(n), scenariosDir })
 
   let pool: PortPoolState = { ready: false, missing: [] }
   /** 端口池未装的告警只在进入该状态时发一次；自检通过后复位。 */
@@ -274,6 +274,8 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       const hasTools = await stat(toolsDir).then((s) => s.isDirectory(), () => false)
       const ro = new Set<string>([c.skills_dir, ...(hasTools ? [toolsDir] : []), join(repoRoot, 'agent-cli')])
       for (const p of m.access?.ro ?? []) ro.add(renderTemplate(p, vars))
+      // 往来文件：只把本链接的 transfer 目录给代理读（收到的附件在其中），不扩大到整个 transfer_dir。
+      if (ws.transfer) ro.add(ws.transfer.dir)
       const unconfined = link.self_test && c.allow_unconfined
       return {
         link_id: link.id, task_text: a.task_text, task_file: a.task_file,

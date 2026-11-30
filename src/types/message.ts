@@ -14,7 +14,8 @@ export interface FileRecord {
   id: string; name: string; bytes: number; sha256: string; ts: IsoTime
   direction: 'agent_to_client' | 'client_to_agent'
   note?: string; dup_of?: string; deleted_at?: IsoTime // deleted_at：本体已删除，记录保留
-  workspace_path?: string // client_to_agent：代理看到的 inbox 路径
+  workspace_path?: string // client_to_agent：代理看到的 inbox 路径（往来文件在 transfer 目录时没有此项）
+  path?: string // 本体的绝对路径（在链接的 transfer 目录里）；缺省表示本体在门户 data/links/<id>/files
 }
 export type QueueKind = 'chat' | 'admin_say' | 'external_event' | 'sync'
 export interface QueueItem {

@@ -39,6 +39,7 @@
     "project_param": "project",
     "branch_param": "branch"
   },
+  "transfer_dir": "{param:project}",
   "access": {
     "ro": [
       "{scenario_dir}/tools"

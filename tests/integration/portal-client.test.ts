@@ -44,7 +44,7 @@ test('AC-058 入口页请求（聊天工具的预览机器人）不占用对方 
 test('AC-006 上传与错误码：重复提示、可执行扩展名拒收、超限 413 并暂停、BOM、令牌错 401', async () => {
   const e = await makeEnv()
   try {
-    const l = await newLink(e, { limits: { file_mb: 1 } })
+    const l = await newLink(e, { scenario: 'plain', params: {}, exclude_paths: [], limits: { file_mb: 1 } })
     const up = (name: string, body: string | Uint8Array) => http(e.client, 'PUT', l.base + '/upload?name=' + encodeURIComponent(name), { body })
     const a = await up('需求 图片.txt', 'same content')
     assert.equal(a.status, 200, a.text); assert.equal(a.json.name, '需求 图片.txt'); assert.equal(a.json.dup_of, undefined)
