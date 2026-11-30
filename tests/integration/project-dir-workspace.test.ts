@@ -182,3 +182,49 @@ test('管理接口 GET /scenarios/:name/dirs：要登录；param、path、q 透�
     assert.equal((await e.req('GET', url + '?param=project&path=%2Fetc', { cookie: c })).status, 403)
   } finally { await e.close() }
 })
+
+test('旧链接存的是配置键、场景后来改成 dir 参数：重试准备与合回照旧按配置键解析；新建校验不收键', async () => {
+  const s = await setup()
+  try {
+    const cfg = testConfig(s.data, { Old: { path: s.repo } })
+    const mgr = createWorkspaceManager({ dataDir: s.data, config: () => cfg, ports: createPortAllocator(s.data, cfg.preview_ports), scenario: () => s.scenario })
+    const base = sampleLink({ status: 'preparing', label: '小王', params: { project: 'Old', branch: 'main' } })
+    const info = await mgr.prepare(base, s.scenario)
+    assert.equal(info.source_kind, 'git')
+    const { preview_port, removed_paths, ...workspace } = info
+    const link = { ...base, status: 'revoked' as const, preview_port, removed_paths, workspace }
+    await writeFile(join(info.repo!, 'new.md'), 'n')
+    const res = await mgr.mergeBack(link, (await mgr.mergePreview(link)).digest)
+    assert.match(await git(s.repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads'), /portal\//)
+    assert.ok(res.branch)
+    const { validateParams } = await import('../../src/scenario/render.js')
+    assert.match(validateParams(s.scenario, { project: 'Old', branch: 'main' }, cfg).join('\n'), /absolute path/)
+  } finally { await s.tmp.cleanup() }
+})
+
+test('合回：来源目录被换成别的目录（与建工作区时记录的真实路径不同）时拒绝，git 与复制两种来源都一样', async () => {
+  const s = await setup()
+  try {
+    const { link } = await copyLink(s)
+    const moved = { ...link, workspace: { ...link.workspace, source: join(s.tmp.dir, 'elsewhere') } }
+    await assert.rejects(s.mgr.mergePreview(moved), /no longer the one/)
+    const base = sampleLink({ status: 'preparing', label: '小王', params: { project: s.repo, branch: 'main' } })
+    const info = await s.mgr.prepare(base, s.scenario)
+    const { preview_port, removed_paths, ...workspace } = info
+    const g = { ...base, status: 'revoked' as const, preview_port, removed_paths, workspace: { ...workspace, source: join(s.tmp.dir, 'elsewhere') } }
+    await assert.rejects(s.mgr.mergePreview(g), /no longer the one/)
+  } finally { await s.tmp.cleanup() }
+})
+
+test('复制来源合回：复制后基线更新（0600、原子写），再次预览不再把已复制的文件当作变化', async () => {
+  const s = await setup()
+  try {
+    const { link, repo } = await copyLink(s)
+    await writeFile(join(repo, 'docs/a.md'), 'a2'); await writeFile(join(repo, 'docs/b.md'), 'b')
+    const r = await s.mgr.mergeBack(link, (await s.mgr.mergePreview(link)).digest)
+    assert.equal(r.copied, 2)
+    const { stat } = await import('node:fs/promises')
+    assert.equal((await stat(join(s.data, 'links', link.id, 'copy-base.json'))).mode & 0o777, 0o600)
+    assert.deepEqual((await s.mgr.mergePreview(link)).files, [])
+  } finally { await s.tmp.cleanup() }
+})

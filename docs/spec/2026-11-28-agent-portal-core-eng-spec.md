@@ -107,7 +107,7 @@ flowchart TD
 | FR-020 | 安全守则：每个代理会话经 dwc 的追加系统提示文件注入守则；守则文件只有当前一份，放在任何可写目录之外、属主为宿主、权限 0444，源文本变化时服务启动替换，下一轮自动生效；不进任务书与场景 instruction，场景不能覆盖。 |
 | FR-021 | 技能目录整体只读（可读可执行不可写）交给代理；场景 `tools/` 与核心代理命令目录同样只读交付。 |
 | FR-022 | dwc 运行器限定：起会话必带 `--cwd` `--confine-rw` `--confine-ro` `--append-system-prompt-file` `--global-instructions` 与每个入站网段一条 `--allow-inbound <预览端口>@<CIDR>`，并核验输出 confined 与 guarded 为真；缺能力即拒绝启动（fail-closed）；仅当配置显式打开 allow_unconfined 且链接为管理员自建的「本机自测」链接时允许无限定启动，自测链接只接受本机地址的请求，管理台红条提示。 |
-| FR-023 | PRD 场景工作区为独立本地克隆（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在门户自建的临时仓库里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
+| FR-023 | 来源是 git 仓库时，场景工作区为独立本地克隆（普通目录来源见 FR-056）（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在门户自建的临时仓库里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
 | FR-024 | 到期、收回、延期：到期与收回立即生效（客户端路由 410、会话 stop、预览服务停止：托管服务由门户停，见 FR-048；未声明托管服务的场景由运行器在 stop 时收割端口上的监听进程），保留期（默认 7 天）内可延期恢复（过期）或撤销收回（收回），期满清理工作区并释放端口；延期规则见设计 §3.4；存档对话与往来文件不清理。 |
 | FR-025 | 出站脱敏闸：对方可见文本出站前扫描所有链接令牌、本链接代理密钥与信封暗号、管理员口令哈希串，命中则改发固定文字并告警（fail-closed）；服务器内部路径（数据目录、工作区根、用户家目录）命中则遮蔽后照发。 |
 | FR-026 | 三个监听：客户端 0.0.0.0（可配）、管理台 127.0.0.1、代理接口 127.0.0.1；管理台口令登录（所有请求校验 Host，写接口另校验 Origin 同源，登录失败全局计数、递增延迟、累计过多锁定）；客户端口上没有管理与代理路由；使用不存在令牌的请求按来源 IP 限流，持有有效令牌的请求不受影响。 |
@@ -125,7 +125,7 @@ flowchart TD
 | FR-038 | 用量上限（每链接，默认值在 `link_limits`，建链接可覆盖；每日回合数默认不限，留空即不限）：每日回合数、工作区磁盘占用、单文件大小、往来文件总量；超限即暂停该链接（不起新回合）并自动向管理员发一条系统求助，答复「恢复并提高上限」后恢复。 |
 | FR-039 | 信封防伪：每链接一个对方不知道的随机暗号，管理员与系统信封都带它；对方消息与外部事件文字中模仿信封的行被改写；任务书说明只认带暗号的信封；暗号进出站扫描集。 |
 | FR-040 | 克隆排除：克隆后立即删除默认敏感模式（`.env*` `.secrets/` `*.pem` `*.key` `id_rsa*` `credentials*` `*.p12` 等，可配）与建链接时追加的排除目录，被删路径记入链接记录，合回时不参与提交。 |
-| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户在自己的目录里新建临时仓库、复制克隆里的普通文件后提交（排除路径不进提交，克隆的 .git 不被读取）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员；场景用 `deliverables`（glob 列表）声明交付物路径，这些路径下被源仓库 `.gitignore` 忽略的文件也进清单与提交（清单里标注），敏感模式、被清除路径与追加排除目录仍优先隐藏。 |
+| FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户在自己的目录里新建临时仓库、复制克隆里的普通文件后提交（排除路径不进提交，克隆的 .git 不被读取）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员；场景用 `deliverables`（glob 列表）声明交付物路径，这些路径下被源仓库 `.gitignore` 忽略的文件也进清单与提交（清单里标注），敏感模式、被清除路径与追加排除目录仍优先隐藏。 来源是普通目录时的合回见 FR-056。 |
 | FR-042 | 往来文件删除与保留：管理员可删除单个往来文件或整链接往来文件（本体清除，记录保留名称与删除时间）；对话存档与往来文件默认长期保留，不提供对话存档删除入口。 |
 | FR-043 | 多台电脑同时在线：不限制同一链接的并发客户端；各客户端各自维护游标；回复对所有客户端可见；他机发话以 `peer` 角色出现；代理收到的信封只标「对方」。「不同电脑」按来源 IP 区分；同一台电脑上的多个 AI 窗口来源 IP 相同，互相看不到对方的发话，该情形不在支持范围内。 |
 | FR-044 | 端口池与防火墙自检：启动与建链接前核对 `preview_ports` 池内全部端口对 `inbound.cidrs` 全部网段已装进防火墙锚点；未装则禁止建链接并提示管理员一次性执行安装（§8.4）；运行中派发被 dwc 以「放行未装入」拒绝时置同样状态。 |
@@ -217,7 +217,7 @@ export interface LinkRecord {
   id: LinkId; token: Token; agent_key: string;
   scenario: string; params: Record<string, string>;
   exclude_paths: string[];                       // 建链接时追加的排除目录
-  removed_paths: string[];                       // 克隆后实际删除的敏感与排除路径（合回时不参与提交）
+  removed_paths: string[];                       // git 来源：克隆后实际删除的敏感与排除路径（合回时不参与提交）；复制来源：没有复制的条目（目录以 / 结尾，其余带原因括注）
   limits: LinkLimits;                            // 本链接生效的用量上限（默认取配置，建链接可覆盖）
   envelope_tag: string;                          // 6 位十六进制随机暗号，对方不知道
   label: string;                                 // 「给谁」
@@ -228,7 +228,7 @@ export interface LinkRecord {
   runner: RunnerKind; self_test: boolean; seat?: string;   // seat：首次起会话前选定，续聊沿用
   paused?: { reason: 'daily_turns' | 'disk' | 'file_size' | 'exchange_total'; at: IsoTime; ask_id: string };
   preview_port: number;
-  workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string };
+  workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string; source?: string; source_kind?: 'git' | 'copy' };   // source：来源目录的真实路径；source_kind 缺省（旧记录）按 git
   agent: { session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number;
            last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean;
            log_path?: string };                  // 运行器会话日志路径，详情页日志抽屉读它的尾部
@@ -441,10 +441,11 @@ export interface HostAction {
 }
 ```
 
-- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{scenario_data}`（`<data_dir>/scenario-data/<场景名>/`，同场景所有链接共享的跨链接数据目录，代理不可见；`access.ro` 含它加载即失败，场景也不得把它写进 instruction 或给对方的文本）、`{params.<key>}`。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
+- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{scenario_data}`（`<data_dir>/scenario-data/<场景名>/`，同场景所有链接共享的跨链接数据目录，代理不可见；`access.ro` 含它加载即失败，场景也不得把它写进 instruction 或给对方的文本）、`{params.<key>}`（`type: dir` 的参数值是宿主上的绝对路径，只用于任务书等代理侧文本，不进给对方的 `client.md`，门户在渲染 `client.md` 时不提供它）。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
 - **host_actions 与 outbound_forbidden 的加载期校验**：动作名匹配 `^[a-z][a-z0-9_]{0,39}$`；`command` 非空字符串数组且变量名同 `hosted_service.command` 的规则；`description` 非空；`timeout_s`、`max_output_kb` 为范围内整数；每链接的调用频率与排队深度是核心常量（§4.14），不由场景配置。`admin_display_name` 为 1–8 个字、不含方括号（半角、全角、方头）与换行；`access.ro` 不得含 `{scenario_data}`。`outbound_forbidden.file` 只允许 `{scenario_dir}` 变量，读不到、不是合法 JSON、正则无法编译、`terms` 与 `patterns` 同时为空都使整个场景目录加载失败（与其他清单错误同一处理）。规则文件格式：`{"terms"?: string[], "patterns"?: string[], "strict_patterns"?: string[]}`，三项至少一项非空。
 - **核心不识别场景名**：核心源码（`src/`、`agent-cli/`、`web/`）里出现场景名字符串视为缺陷，测试用扫描断言（AC-042）。
 - **目录参数与分支选项**：`dir` 参数的值是绝对路径，`realpath` 后须在该参数 `roots` 某个根之内、根之下每一层目录名都可浏览，且是目录；`git: required` 时还须是 git 仓库顶层（判定同 `listBranches`：`GIT_CEILING_DIRECTORIES` 设为该路径的父目录，仓库内的子目录不算）。可浏览的目录名：不以 `.` 开头、不是 `node_modules`、不命中 `sensitive_patterns`（按目录名匹配，`.secrets/` 这类目录模式也生效）。`branch` 参数的选项取自所依赖仓库的 `git for-each-ref refs/heads`，管理台选定目录后再取；所依赖的目录不是 git 仓库（或 `git: none`）时没有选项，校验时该分支必须缺省。旧的 `project` 参数仍取自配置 `projects` 的键，行为不变。所有使用处（建链接校验、分支选项、克隆或复制、合回）经同一个解析函数 `resolveSource`（`src/workspace/dirs.ts`）得到来源路径与是否 git；链接参数与工作区记录保存原值，工作区另记 `source`（解析后的真实路径）与 `source_kind`（`git` 或 `copy`），合回时重新解析。
+- **根目录由场景声明、由场景作者负责**：框架不限制 `roots` 过宽（如 `/`、家目录），安全下限只有 realpath 不出 roots、不可浏览的目录名不列不选、数量截断；根目录本身可选（复制受磁盘上限约束）。列表里的 git 标记与服务端判定共用同一判据：目录自身有 `.git` 条目。
 - **目录浏览**：`GET /admin/api/scenarios/<名>/dirs`（§3.3）只读。请求路径与列出的子目录都取 `realpath`：落在 `roots` 之外、或根之下任一层目录名不可浏览的，请求回 403，子目录则不列；符号链接指向所在根之内的可浏览目录时，列为它的真实路径。同一目录最多返回 500 条（按名称不区分大小写排序），超出标 `truncated`；`q` 为名称子串过滤，先过滤再截断。
 
 ### 2.7 源码模块布局
@@ -549,7 +550,7 @@ deploy/                   launchd 模板与部署说明
 | `GET /links/<id>/files/<fid>` `GET …/files.zip` `DELETE …/files/<fid>` `DELETE …/files` | 下载、全部下载（压缩包流式生成）、删除单个往来文件、删除整链接往来文件 |
 | `POST /links/<id>/files/<fid>/open` `…/reveal` | 用本机默认软件打开（仅图片、PDF、纯文本、Markdown，其余 403）/ 在访达中显示；只认文件编号（§4.9） |
 | `GET /links/<id>/log?tail=n` `GET …/requests` | 会话日志尾部（读 dwc 日志路径）、入口请求头记录 |
-| `GET /links/<id>/merge-preview` `POST …/merge-back` | 合回源仓库：预览相对基线的改动文件清单（含是否文档类）、提交数、目标分支名、场景 `merge_hint`；执行需带预览返回的 `digest` 确认，清单变化则 409 要求重看（§4.7） |
+| `GET /links/<id>/merge-preview` `POST …/merge-back` | 合回源仓库：预览相对基线的改动文件清单（含是否文档类）、提交数、目标分支名、场景 `merge_hint`；执行需带预览返回的 `digest` 确认，清单变化则 409 要求重看（§4.7）；来源是普通目录时 `merge-preview` 返回 `mode: copy`、`target_dir`，文件项可带 `out_of_scope`（范围外，只列不复制）与 `source_changed`（原目录已变，不覆盖），`merge-back` 返回 `{branch: '', copied}`，见 §4.7 复制来源 |
 | `GET /asks?status=pending\|history` `POST /asks/<id>/answer` | 求助列表（含系统求助，标 `origin`；每项带 `link_id`、`link_label`、`link_params`）、答复 `{answers:[AskAnswer]}`；系统求助的答复在服务端转为恢复或保持暂停 |
 | `GET /settings` `PUT /settings` | `{admin_name}` |
 | `POST /notify-test` | 发一条测试事件（走 SSE，验证页内提醒） |

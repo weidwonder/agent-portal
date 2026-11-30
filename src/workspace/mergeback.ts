@@ -56,13 +56,14 @@ function target(link: LinkRecord, cfg: PortalConfig, m: ScenarioManifest | undef
   const repo = assertMergeable(link)
   const src = m ? resolveSource(cfg, m, link.params) : undefined
   if (src === undefined || !src.ok || !src.git) throw new Error('cannot merge: source project is not configured')
+  if (link.workspace?.source !== undefined && link.workspace.source !== src.path) throw new Error('cannot merge: source directory is no longer the one the workspace was made from')
   const baseCommit = link.workspace?.base_commit
   if (!baseCommit) throw new Error('cannot merge: link has no base commit')
   return { repo, source: src.path, baseCommit }
 }
 
 /** 路径上任一段是 .git（大小写不敏感、去尾部空格与点）：不进快照。 */
-const isGitSegment = (name: string): boolean => name.replace(/[ .]+$/, '').toLowerCase() === '.git'
+export const isGitSegment = (name: string): boolean => name.replace(/[ .]+$/, '').toLowerCase() === '.git'
 
 /** 工作区文件总量超过上限（对应 HTTP 422，文字直接展示）。 */
 class MergeTooLargeError extends ValidationError {

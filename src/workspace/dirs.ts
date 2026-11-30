@@ -1,8 +1,7 @@
-import { execFileSync } from 'node:child_process'
-import { realpathSync, statSync } from 'node:fs'
-import { lstat, readdir, realpath, stat } from 'node:fs/promises'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, sep } from 'node:path'
 import type { PortalConfig } from '../types/config.js'
 import type { ScenarioManifest, ScenarioParam } from '../types/scenario.js'
 import { matchesSensitive } from './sensitive.js'
@@ -10,7 +9,7 @@ import { matchesSensitive } from './sensitive.js'
 /** 单个目录最多返回的子目录条数；超出时按名称排序截断并标出 truncated。 */
 export const DIR_LIST_LIMIT = 500
 
-const real = (p: string): string | null => { try { return realpathSync(p) } catch { return null } }
+const real = (p: string): string | null => { try { return realpathSync.native(p) } catch { return null } }
 
 /** dir 参数的 git 声明，缺省 optional。 */
 export const gitModeOf = (p: ScenarioParam): 'required' | 'optional' | 'none' => p.git ?? 'optional'
@@ -32,17 +31,12 @@ export const within = (root: string, p: string): boolean => p === root || p.star
 
 /** 某一层目录名不可浏览：点开头、node_modules、命中 sensitive_patterns（按目录匹配）。 */
 export function hiddenName(name: string, cfg: PortalConfig): boolean {
-  return name.startsWith('.') || name === 'node_modules' || matchesSensitive(name + '/_', cfg.sensitive_patterns)
+  return name.startsWith('.') || name.toLowerCase() === 'node_modules' || matchesSensitive(name + '/_', cfg.sensitive_patterns)
 }
 
-/** 目录 p 的顶层就是 git 仓库：.git 在 p 自身，不向上找（GIT_CEILING_DIRECTORIES，同 listBranches）。 */
+/** 目录 p 的顶层就是 git 仓库：.git 在 p 自身（列表标记与服务端判定共用这一个判据，不向上找）。 */
 export function isRepoTop(p: string): boolean {
-  try {
-    execFileSync('git', ['-C', p, 'rev-parse', '--git-dir'], {
-      stdio: ['ignore', 'ignore', 'ignore'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CEILING_DIRECTORIES: dirname(resolve(p)) },
-    })
-    return true
-  } catch { return false }
+  try { lstatSync(join(p, '.git')); return true } catch { return false }
 }
 
 /** rp（realpath）所在的根：在某个根之内，且根之下每一层目录名都可浏览；否则 null。 */
@@ -74,7 +68,7 @@ export function resolveDirParam(cfg: PortalConfig, p: ScenarioParam, value: stri
 }
 
 
-export type ResolvedSource = { ok: true; path: string; git: boolean } | { ok: false; reason: string }
+export type ResolvedSource = ResolvedDir
 
 /**
  * git-clone 场景的来源目录：workspace.project_param 指向 dir 参数时按目录解析（git 仓库克隆、普通目录复制），
@@ -86,8 +80,9 @@ export function resolveSource(cfg: PortalConfig, m: ScenarioManifest, params: Re
   const p = m.params.find((x) => x.key === key)
   const v = params[key]
   if (!p || v === undefined || v === '') return { ok: false, reason: 'missing param: ' + key }
+  // 旧链接存的是配置 projects 的键，即使场景后来改成了 dir 参数也照旧解析（新建链接的校验不收键）
+  if (!isAbsolute(v) && Object.hasOwn(cfg.projects, v)) return { ok: true, path: cfg.projects[v].path, git: true }
   if (p.type === 'dir') return resolveDirParam(cfg, p, v)
-  if (Object.hasOwn(cfg.projects, v)) return { ok: true, path: cfg.projects[v].path, git: true }
   return { ok: false, reason: 'project not allowed: ' + v }
 }
 
@@ -113,17 +108,17 @@ export class OutsideRootsError extends Error {}
  */
 export async function listDirs(cfg: PortalConfig, p: ScenarioParam, path?: string, q?: string): Promise<DirListing> {
   const roots = expandRoots(p.roots)
-  const flag = async (d: string): Promise<boolean> => gitModeOf(p) !== 'none' && (await lstat(join(d, '.git')).then(() => true, () => false))
+  const flag = async (d: string): Promise<boolean> => gitModeOf(p) !== 'none' && isRepoTop(d)
   if (path === undefined || path === '') {
     const entries: DirEntry[] = []
     for (const r of roots) entries.push({ name: r, path: r, git: await flag(r) })
     return { path: null, git: false, crumbs: [], entries, truncated: false }
   }
   if (!isAbsolute(path)) throw new OutsideRootsError('path must be absolute')
-  let rp: string
-  try { rp = await realpath(path) } catch { throw new OutsideRootsError('path does not exist') }
-  const root = browsableRoot(cfg, roots, rp)
-  if (root === null || !(await stat(rp)).isDirectory()) throw new OutsideRootsError('path is outside the allowed roots')
+  const rp = real(path)
+  const root = rp === null ? null : browsableRoot(cfg, roots, rp)
+  // 不存在与越界给同一句话，不让管理员探测任意路径是否存在
+  if (rp === null || root === null || !(await stat(rp).then((s) => s.isDirectory(), () => false))) throw new OutsideRootsError('path is outside the allowed roots')
   const crumbs = [{ name: root, path: root }]
   let acc = root
   for (const seg of (rp === root ? '' : rp.slice(root.length + 1)).split(sep).filter(Boolean)) { acc = join(acc, seg); crumbs.push({ name: seg, path: acc }) }

@@ -247,7 +247,7 @@ export async function renderDetail(app, id) {
   return {
     bare: true,
     barTitle: [btn('返回', { icon: 'arrow-left', cls: 'ap-sm', act: 'back', onclick: () => app.go('#/links') }),
-      h('span', { id: 'detail-title' }, '　' + d.link.label + (d.link.params && d.link.params.branch ? ' · ' + d.link.params.branch : '')),
+      h('span', { id: 'detail-title', ...(d.link.params && d.link.params.project ? { title: d.link.params.project } : {}) }, '　' + d.link.label + (d.link.params && d.link.params.branch ? ' · ' + d.link.params.branch : '')),
       barBadge],
     mounted: toEnd,
     el: h('div', { class: 'status is-default ap-detailview' },

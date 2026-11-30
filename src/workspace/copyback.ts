@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, rename, rm } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { MergePreview } from '../types/api.js'
 import type { LinkRecord } from '../types/link.js'
 import { dataPaths } from '../store/paths.js'
+import { atomicWriteJson } from '../util/atomic.js'
 import { compileDeliverables, matchesCompiled } from './deliverables.js'
 import { resolveSource } from './dirs.js'
 import { assertMergeable, copyWorkspaceFiles, MergeConflictError, NothingToMergeError, type MergeDeps } from './mergeback.js'
@@ -54,6 +55,7 @@ async function build(deps: MergeDeps, link: LinkRecord): Promise<Candidate> {
   const m = deps.scenario(link.scenario)
   const src = m ? resolveSource(cfg, m, link.params) : undefined
   if (!m || !src || !src.ok) throw new Error('cannot merge: source directory is not available')
+  if (link.workspace?.source !== undefined && link.workspace.source !== src.path) throw new Error('cannot merge: source directory is no longer the one the workspace was made from')
   const baseline = (JSON.parse(await readFile(baselineFile(deps, link), 'utf8')) as { files: Record<string, string> }).files
   const patterns = [...cfg.sensitive_patterns, ...link.exclude_paths]
   const hidden = (p: string): boolean => matchesSensitive(p, patterns) || p.split('/').includes('node_modules')
@@ -109,19 +111,33 @@ export async function copyBack(deps: MergeDeps, link: LinkRecord, digest: string
     if (c.digest !== digest) throw new MergeConflictError()
     const todo = c.items.filter((i) => i.inScope && !i.conflict)
     if (todo.length === 0) throw new NothingToMergeError()
-    for (const i of todo) {
-      const target = join(c.source, i.path)
-      if (!(await parentsClean(c.source, i.path))) throw new Error('target path changed: ' + i.path)
-      await mkdir(dirname(target), { recursive: true })
-      if (i.status === 'added') await copyFile(join(c.stage, i.path), target, constants.COPYFILE_EXCL)
-      else {
-        const tmp = join(dirname(target), '.portal-' + randomBytes(4).toString('hex') + '.tmp')
-        await copyFile(join(c.stage, i.path), tmp, constants.COPYFILE_EXCL)
-        await rename(tmp, target)
+    let copied = 0
+    try {
+      for (const i of todo) {
+        const target = join(c.source, i.path)
+        if (!(await parentsClean(c.source, i.path))) throw new Error('target path changed: ' + i.path)
+        await mkdir(dirname(target), { recursive: true })
+        if (!(await parentsClean(c.source, i.path))) throw new Error('target path changed: ' + i.path)
+        if (i.status === 'added') await copyFile(join(c.stage, i.path), target, constants.COPYFILE_EXCL)
+        else {
+          // 写前再核对一次：原目录的文件仍是复制时的内容才覆盖，并保留原文件的权限位。
+          const st = await lstat(target).catch(() => null)
+          if (!st || !st.isFile() || sha256(await readFile(target)) !== c.baseline[i.path]) continue
+          const tmp = join(dirname(target), '.portal-' + randomBytes(4).toString('hex') + '.tmp')
+          try {
+            await copyFile(join(c.stage, i.path), tmp, constants.COPYFILE_EXCL)
+            await chmod(tmp, st.mode & 0o7777)
+            await rename(tmp, target)
+          } catch (e) { await rm(tmp, { force: true }); throw e }
+        }
+        c.baseline[i.path] = i.hash
+        copied++
       }
-      c.baseline[i.path] = i.hash
+    } finally {
+      // 中途失败也把已复制的记进基线，下次预览不会把它们当成「原目录已变化」。
+      if (copied > 0) await atomicWriteJson(baselineFile(deps, link), { files: c.baseline }, 0o600)
     }
-    await writeFile(baselineFile(deps, link), JSON.stringify({ files: c.baseline }))
-    return { branch: '', copied: todo.length }
+    if (copied === 0) throw new NothingToMergeError()
+    return { branch: '', copied }
   } finally { await rm(c.stage, { recursive: true, force: true }) }
 }

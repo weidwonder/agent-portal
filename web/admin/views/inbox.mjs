@@ -95,7 +95,7 @@ export async function renderInbox(app) {
 
     return h('div', { class: 'ap-card ap-help', 'data-help': ask.id },
       h('div', { class: 'ap-hh' }, h('span', { class: 'ap-avatar' }, [...(ask.link_label || '?')][0]), h('b', {}, ask.link_label),
-        projectLine(ask.link_params) ? h('span', { class: 'ap-mono ap-muted' }, projectLine(ask.link_params)) : null,
+        projectLine(ask.link_params) ? h('span', { class: 'ap-mono ap-muted', ...(ask.link_params.project ? { title: ask.link_params.project } : {}) }, projectLine(ask.link_params)) : null,
         ask.origin === 'system' ? h('span', { class: 'ap-badge ap-b-help' }, '系统') : null,
         h('span', { class: 'ap-muted ap-right2' }, relTime(ask.ts))),
       h('div', { class: 'ap-q' }, h('div', { class: 'ap-lab' }, '代理写的背景'), ask.background),
