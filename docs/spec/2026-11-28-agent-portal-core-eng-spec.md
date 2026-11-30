@@ -108,7 +108,7 @@ flowchart TD
 | FR-021 | 技能目录整体只读（可读可执行不可写）交给代理；场景 `tools/` 与核心代理命令目录同样只读交付。 |
 | FR-022 | dwc 运行器限定：起会话必带 `--cwd` `--confine-rw` `--confine-ro` `--append-system-prompt-file` `--global-instructions` 与每个入站网段一条 `--allow-inbound <预览端口>@<CIDR>`，并核验输出 confined 与 guarded 为真；缺能力即拒绝启动（fail-closed）；仅当配置显式打开 allow_unconfined 且链接为管理员自建的「本机自测」链接时允许无限定启动，自测链接只接受本机地址的请求，管理台红条提示。 |
 | FR-023 | 来源是 git 仓库时，场景工作区为独立本地克隆（普通目录来源见 FR-056）（no-hardlinks、single-branch、删 origin、记基线提交），克隆后删除敏感模式文件与追加排除目录（FR-040）；代理不使用 git；管理员在详情页「合回源仓库」时门户先列出改动文件（非文档类醒目标出），确认后在门户自建的临时仓库里代为提交并 fetch 到源仓库的新分支，不改已有分支，不自动推（FR-041）。 |
-| FR-024 | 到期、收回、延期：到期与收回立即生效（客户端路由 410、会话 stop、预览服务停止：托管服务由门户停，见 FR-048；未声明托管服务的场景由运行器在 stop 时收割端口上的监听进程），保留期（默认 7 天）内可延期恢复（过期）或撤销收回（收回），期满清理工作区并释放端口；延期规则见设计 §3.4；存档对话与往来文件不清理。 |
+| FR-024 | 到期、收回、延期：到期与收回立即生效（客户端路由 410、会话 stop、预览服务停止：托管服务由门户停，见 FR-048；未声明托管服务的场景由运行器在 stop 时收割端口上的监听进程），保留期（默认 7 天）内可延期恢复（过期）或撤销收回（收回），期满清理工作区并释放端口；延期规则见设计 §3.4；存档对话与往来文件不清理；管理员想清掉已结束的链接时用「彻底删除」（FR-057）。 |
 | FR-025 | 出站脱敏闸：对方可见文本出站前扫描所有链接令牌、本链接代理密钥与信封暗号、管理员口令哈希串，命中则改发固定文字并告警（fail-closed）；服务器内部路径（数据目录、工作区根、用户家目录）命中则遮蔽后照发。 |
 | FR-026 | 三个监听：客户端 0.0.0.0（可配）、管理台 127.0.0.1、代理接口 127.0.0.1；管理台口令登录（所有请求校验 Host，写接口另校验 Origin 同源，登录失败全局计数、递增延迟、累计过多锁定）；客户端口上没有管理与代理路由；使用不存在令牌的请求按来源 IP 限流，持有有效令牌的请求不受影响。 |
 | FR-027 | 运行器抽象与三个实现：dwc（本机唯一启用）、直接 claude（本机配置禁用、能力声明不满足硬限定）、脚本化假运行器；dwc 命令前缀可配置（宿主 `dwc sub` / 座位内 `dwc-sub`）；核心逻辑不依赖具体运行器。 |
@@ -141,6 +141,8 @@ flowchart TD
 | FR-054 | 仓库只带 prd 场景：`.gitignore` 忽略 `scenarios/*` 并放行 `scenarios/prd/`，其余场景目录（含场景自己的配置与凭据）只在本机；测试装配不依赖 `scenarios/` 下只有 prd。 |
 | FR-055 | 场景目录参数：场景在 `scenario.json` 的 `params` 里声明 `type: dir`（目录选择器），带 `roots`（可浏览的根目录，绝对路径或 `~` 开头）与 `git`（`required` 只能选 git 仓库顶层；`optional` 缺省，git 仓库按分支克隆、普通目录复制成工作区；`none` 一律当普通目录）；依赖它的 `branch` 参数只在所选目录是 git 仓库时出现并必填，否则隐藏、不得提交。框架只提供控件类型、渲染与安全下限（realpath 不出 roots、点目录与 `node_modules` 与命中 `sensitive_patterns` 的目录不列不选、单目录最多 500 条并标截断），选用哪种控件、浏览哪些根、要不要求 git 都由场景声明；配置 `projects` 与 `type: project` 参数只为旧场景与旧链接保留。管理接口 `GET /admin/api/scenarios/<名>/dirs` 只读列目录。 |
 | FR-056 | 普通目录来源的工作区与合回：来源不是 git 仓库时，把该目录复制成工作区（跳过 `sensitive_patterns` 与追加排除、任何层级的 `.git` 与 `node_modules`、符号链接、大于单文件上限的文件，总量不超过磁盘上限），建链接时把跳过的条目记入 `removed_paths` 并在管理台完成页列出；合回时列出工作区相对复制时的新增与修改文件，管理员确认后只把落在场景 `deliverables` 范围内、且原目录里没有变过的文件复制回原目录，范围外与原目录已变化的只列出不复制，不删除任何文件。 |
+| FR-057 | 彻底删除：管理员可在链接详情页彻底删除状态为 `revoked`、`expired`、`prepare_failed` 的链接（`active`、`preparing`、`cleaned` 一律 409，不存在 404）；删除不可恢复，范围是该链接的全部数据——链接记录目录 `links/<id>/`（记录、对话、队列、回合状态、求助、往来文件、产物、用量、事件、请求头记录）、工作区 `workspaces/<id>/`（克隆或复制的副本、收件目录、预览）与预览端口登记；场景数据目录 `scenario-data/` 与项目目录里的归档文件不删，全局 `events.log` 不删、只追加一行 `link_purged`（时间、链接编号、给谁、「管理员「<名>」彻底删除了链接，数据已清除」）。仍有会话、托管服务或宿主动作在跑时先停再删，会话停不下来则 409 且什么都不删；全程持该链接的锁；删除后该令牌访问得到与已收回相同的 410（令牌散列留在 `purged-tokens.json`，不留令牌原文），代理密钥失效，一览与详情不再出现该链接。 |
+| FR-058 | 批量清除与管理台入口：`POST /links/purge` 按状态集合批量彻底删除（`statuses` 只接受三种可删状态，其余或空集 422；可带 `ids` 只删名单内的），逐条执行，返回 `{deleted[], failed[]}`，单条失败不影响其他；管理台详情页对三种状态显示「彻底删除」（危险样式），确认层写明删什么、不会删什么、不可恢复；agent 一览提供「清除已结束的链接…」（「已过期 / 已收回」视图总有，其余视图在有已结束或准备失败的行时有），弹层按状态勾选并列出将删除的名单（含超过保留天数、一览里已隐藏的），确认只提交名单内的编号，失败的留在弹层里列出原因，成功后刷新一览。 |
 
 **编号规则**：`FR-###` / `AC-###` 永不复用、永不重排；撤销的条目原地保留并标「已撤销」。与 §6 的 `Invariant N` 是各自独立的编号。
 
@@ -160,6 +162,7 @@ flowchart TD
   data/                            运行数据（gitignore；路径由配置 data_dir 决定）
 <data_dir>/
   settings.json                    运行期可改项（管理员姓名等）
+  purged-tokens.json               已彻底删除的链接令牌的 sha256 清单（让旧令牌得到 410；不含令牌原文）
   events.log                       需人处理的事件，单行追加
   guard/guard.md  guard/global.md   守则与全局说明（当前唯一一份，只读 0444，属主宿主）；guard/index.json 记两份的 sha256
   ports.json                       预览端口占用表
@@ -542,9 +545,11 @@ deploy/                   launchd 模板与部署说明
 | `GET /scenarios` | 场景列表（`title, summary, card, params`）；`GET /scenarios/<名>/options?param=branch&project=…` 取依赖选项 |
 | `GET /scenarios/<名>/dirs?param=&path=&q=` | 目录选择器取数（FR-055），只读：`param` 须是该场景的 `dir` 参数（否则 404）；不带 `path` 列各根目录；带 `path`（绝对路径）列其子目录 → `{path, git, crumbs[{name,path}]（从根到当前，到根为止）, entries[{name, path, git}], truncated}`，`git` 标记在 `git: none` 时恒为 false；`path` 不在可浏览范围内、不存在、不是目录 403 |
 | `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?, request_id?}`（`limits.daily_turns` 可为 `null` 表示不限，其余三项为正整数） → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤；`request_id`（8–64 位字母数字与 `-_`，管理台每个新建弹层一个）相同的并发或 10 分钟内重发只建一条并返回同一份结果，失败不占用编号 |
-| `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,created_at,last_activity,expires_in_days,self_test,mode,paused,queued,progress_first?,url`（`url`：发给对方的链接地址，同建链接返回的 `url`，只在管理端返回、对方接口不含；`queued`：超出并发上限、首条消息在排队；`progress_first`：进度面板第一行，未上报时缺省） |
-| `GET /links/<id>` | 详情：链接（含 `progress`）、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性、`url`（同一览行）、`action_log`（最近 50 条宿主动作：`ts, action, exit_code, ms, input_bytes, output_bytes, input`，`input` 为输入原文） |
+| `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,status（链接自身状态；显示状态里的已过期、已收回也含已清理的链接）,created_at,last_activity,expires_in_days,self_test,mode,paused,queued,progress_first?,url`（`url`：发给对方的链接地址，同建链接返回的 `url`，只在管理端返回、对方接口不含；`queued`：超出并发上限、首条消息在排队；`progress_first`：进度面板第一行，未上报时缺省） |
+| `GET /links/<id>` | 详情：链接（含 `progress`）、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性（含 `purge`：状态为 `revoked`、`expired`、`prepare_failed`）、`url`（同一览行）、`action_log`（最近 50 条宿主动作：`ts, action, exit_code, ms, input_bytes, output_bytes, input`，`input` 为输入原文） |
 | `POST /links/<id>/extend` `…/restore` `…/unpause` `…/revoke` `…/retry-prepare` `…/ip-lock` | 延期 7 天（`{days:7}`；有效或已过期时可用；累计上限见设计 §3.4）、撤销收回（仅 `revoked` 且未清理）、恢复暂停（等同系统求助的「恢复并提高上限」）、收回、重试准备、锁定 / 解锁（`{locked:bool}`；无 IP 时 409） |
+| `DELETE /links/<id>` | 彻底删除（FR-057，§4.16）：仅 `revoked`、`expired`、`prepare_failed`；其余状态 409，不存在 404，会话没能停下 409（什么都不删）→ `{ok:true}` |
+| `POST /links/purge` | 按状态批量彻底删除（FR-058）`{statuses:[…], ids?:[…]}` → `{deleted:[{id,label}], failed:[{id,label,reason}]}`；`statuses` 非数组、为空或含 `revoked`/`expired`/`prepare_failed` 以外的值 422，`ids` 不是字符串数组 422；`ids` 给出时只删状态在集合内且编号在名单里的链接，逐条执行、单条失败进 `failed` |
 | `POST /links/<id>/say` | 插话 `{text}` |
 | `POST /links/<id>/takeover` `…/cancel-takeover` `…/release` `GET …/release-preview` | 接管（`{cancel_ask?:bool}`）；取消接管（仅 `takeover_pending`，回到 auto，其余状态 409）；交还（`{note?}`）；交还前预览将同步的摘要与条数 |
 | `GET /links/<id>/files/<fid>` `GET …/files.zip` `DELETE …/files/<fid>` `DELETE …/files` | 下载、全部下载（压缩包流式生成）、删除单个往来文件、删除整链接往来文件 |
@@ -622,6 +627,8 @@ export interface AdminFacade {
   takeover(id: LinkId, opts: { cancelAsk: boolean }): Promise<void>; releasePreview(id: LinkId): Promise<ReleasePreview>; release(id: LinkId, note?: string): Promise<void>;
   asks(status: 'pending' | 'history'): Promise<AskView[]>; answerAsk(askId: string, answers: AskAnswer[]): Promise<void>;
   restore(id: LinkId): Promise<void>;                                         // 撤销收回
+  purge(id: LinkId): Promise<void>;                                           // 彻底删除（revoked/expired/prepare_failed，否则 409）
+  purgeEnded(statuses: string[], ids?: string[]): Promise<{ deleted: {id,label}[]; failed: {id,label,reason}[] }>;   // 按状态批量彻底删除
   deleteFile(id: LinkId, fileId: string): Promise<void>; deleteAllFiles(id: LinkId): Promise<void>;
   mergePreview(id: LinkId): Promise<MergePreview>; mergeBack(id: LinkId, digest: string): Promise<{ branch: string }>;   // MergePreview = { files: {path,status,is_doc,link_to?,ignored_by_source?}[]; commits_hint; target_branch; digest; merge_hint? }
   settings(): Promise<Settings>; updateSettings(s: Partial<Settings>): Promise<Settings>;
@@ -1003,6 +1010,14 @@ pause(link, reason):
 - **进度**（FR-051）：`setStatus` 把多行文字按换行拆成行、去掉末尾空行，>20 行或合并后 >2048 字节抛 ValidationError（原值不变）；持链接锁覆盖写 `link.progress = {lines, updated_at}`，空数组删除该字段；写后推 `link_updated`。管理台详情在对话上方显示「进度」区块（行原样、附更新时间），一览行带 `progress_first`；进度只给管理员看，不进对方可见面。
 - **提醒**（FR-052）：`notice` 文字折叠空白、截到 500 字，经告警通道 `scenario_notice`（events.log、events.jsonl、SSE 告警事件、宿主系统通知标题「代理提醒」）；每链接每分钟 6 条，超出 429，不再告警。
 
+### 4.16 彻底删除（`core/lifecycle.ts` 的 `purgeLink` / `purgeLinks`）
+
+- **范围与门禁**（FR-057）：状态 `revoked`、`expired`、`prepare_failed` 可删；`active`、`preparing`、`cleaned` 409，链接不存在 404。门禁在链接锁内复核，不信锁外读到的状态。`cleaned`（工作区已按保留期清理、存档仍在）暂不在内。
+- **顺序**（全程持该链接的锁，期间到达的延期、撤销收回、插话都排在后面，之后读不到该链接）：① 停代理会话（`stopSession`，静默）——停不下来抛 409，此前什么都没动；② 停托管服务、取消宿主动作；③ `workspace.cleanup` 删 `workspaces/<id>/`（路径只由链接编号推出，不取链接记录里的路径）并释放端口登记；④ `links.purge`：先把令牌的 sha256 并入 `purged-tokens.json`，再整目录删 `links/<id>/`，清掉令牌与代理密钥的内存索引；⑤ 释放锁后追加全局 `events.log` 一行（类型 `link_purged`）、推 `link_updated`、刷新自测红条。③④ 中途出错：链接记录与状态保持（仍是终态），事件日志记 `purge_failed`，错误上抛；再删一次可继续。
+- **旧令牌**：客户端解析在找不到链接时查 `purged-tokens.json`，命中返回 410（与已收回同文、不计入来源 IP 的失败限流）；从没有过的令牌仍是 401。代理密钥找不到链接即鉴权失败。
+- **不删**：`scenario-data/`、项目目录里的归档文件（含已合回源仓库的提交与分支）、全局 `events.log` 与 `guard/`。
+- **批量**（FR-058）：`purgeLinks(statuses, ids?)` 先校验 `statuses`（422），取状态在集合内（且在 `ids` 内）的链接，按编号顺序逐条 `purgeLink`，单条失败（含 409）记入 `failed` 并带原因，其余继续。管理台把「刚列给管理员看的名单」作为 `ids` 提交，名单之外后来才变成已结束的链接不会被一并删掉。
+
 ## 5. 错误处理 / 降级 / 失败模型
 
 | 失败分类 | 恢复行为 | 重启后存活性 | 操作员干预点 |
@@ -1021,6 +1036,7 @@ pause(link, reason):
 | 合回时克隆里的 .git 被篡改 | 不读克隆的 .git，只复制普通文件到门户自建仓库；改动清单变化则 409 要求重看 | — | 管理员重看清单 |
 | 运行器输出无法解析 | 视为 `failed` 并告警，附原始输出前 2 KB 进事件 | 存活 | 固化新样本、修解析器 |
 | 配置重载非法 | 保留上一份可用配置，事件与管理台报错 | 存活 | 修配置后再次重载 |
+| 彻底删除失败（会话停不下来；删目录出错） | 会话停不下来返回 409，什么都不删；删除途中出错链接保持原状态（终态，410 不变）、该链接的事件日志记 `purge_failed`；批量时进失败清单、不影响其他条 | 存活 | 修好后再点「彻底删除」，操作幂等（已删部分不影响重试） |
 | 清理失败 | 重试并告警，状态仍 expired/revoked；预览服务未确认停止（托管服务停止后端口仍可连通，或未声明托管服务的场景会话 stop 失败）时不释放端口 | 存活 | 手动处理目录与进程 |
 | 服务崩溃 / 重启 | 全部状态从磁盘恢复；in-flight 的 HTTP 请求丢失，客户端重试即可；JSONL 末行不完整则丢弃 | 见 §2.1 | — |
 
@@ -1080,6 +1096,7 @@ Invariant 8: 对方不能冒充管理员或系统
 | 被改变的既有行为 | 谁在依赖它 | 用户决定 | 到期日 | 到期动作 | 确认时间 | 拍板人 |
 |---|---|---|---|---|---|---|
 | **兼容结论：本仓库不改变任何既有可观察行为。** 本仓库不修改 remote-testing、skills-repo；dwclaude 只作为上游依赖其已实现、未合入的新参数（只读使用 spec，本仓库不修改 dwclaude）。dwclaude 自身登记的两项兼容取舍（托管实例追加说明并存判定、带入站放行条目的状态推导与 stop 收割）由其拍板人负责，不属本仓库 | — | 无兼容取舍 | — | — | 2026-11-28 | me |
+| **2026-11-30 彻底删除：新增能力，不改变既有可观察行为。** 已收回、已过期、准备失败的链接此前只能在一览里按保留天数隐藏、数据一直留在磁盘；现在多了删除入口，不点就与以前一样。新增的可观察变化只有：被彻底删除的链接的旧令牌得到 410（此前没有「被删除」这种状态）；一览行与详情多 `status`、`actions.purge` 字段 | 管理台与管理接口调用方（只有管理员本人） | 无兼容取舍 | — | 2026-11-30 | weidwonder |
 
 ### 8.2 替换清单
 
@@ -1220,8 +1237,11 @@ stateDiagram-v2
 | AC-072 | 管理台目录选择器（冒烟）：「项目」不是下拉；面板有面包屑（到根为止，单根时直接进入）、子目录列表、名称过滤；git 仓库带「git 仓库」标记、该标记不限制可选；`git: required` 时非 git 目录的「选这个目录」禁用且点击无效；选 git 仓库后出现分支下拉并按该路径加载，选普通目录（含从 git 仓库改选）后分支消失且提交里不带分支；已选过再打开从上一级列起；创建请求的 `params.project` 是所选路径；完成行显示目录名，并列出建链接时跳过的条目。 | FR-055 |
 | AC-073 | 复制来源工作区：普通目录复制成 `repo/`（无 `.git`），敏感文件、追加排除、`.git`、`node_modules`、符号链接、超单文件上限的文件被跳过并如实记入 `removed_paths`；总量超限报 `copy_failed` 且不留工作区；git 目录仍按分支克隆并记 `source_kind=git`，git 目录缺分支报 `clone_failed`；根外来源报 `project_unknown`。 | FR-056 |
 | AC-074 | 复制来源合回：清单列新增与修改，范围外（含全部、当场景没声明交付物时）只列不复制；digest 不符 409；确认后只把范围内且原目录未变的文件复制回原目录，原目录已变或同名文件已存在的标出并不覆盖，上级目录是符号链接时不穿过、不写到别处；敏感文件不回写；复制过的不再出现在下一次清单，只剩范围外的，无可复制项 422；管理台合回弹层说明复制回原目录、范围外与原目录已变的条目带标注。 | FR-056 |
+| AC-075 | 彻底删除单条：`active`、`preparing`、`cleaned` 一律 409 且链接目录、工作区、端口登记原样，不存在 404；`revoked`、`expired`、`prepare_failed` 删除后 `links/<id>/` 与 `workspaces/<id>/`（含克隆、收件、预览）不存在、`ports.json` 里没有该链接、其他链接不受影响；该令牌访问得到 410 与固定文字 T03（从没有过的令牌仍 401），令牌散列写入 `purged-tokens.json` 且不含令牌原文，重启后仍判为已删除；一览与详情不再出现该链接，重复删除 404；全局 `events.log` 追加一行 `link_purged`（链接编号、给谁、管理员名），原有内容不动；`scenario-data/` 与项目目录里的文件不删；仍有会话时先停会话、托管服务与宿主动作再删，会话停不下来 409 且什么都不删、下一次重试成功。 | FR-057 |
+| AC-076 | 批量彻底删除：`statuses` 为空、非数组或含 `active`、`cleaned`、`preparing` 等三种之外的值一律 422 且什么都不删；`ids` 钉住范围（状态在集合内但不在名单里的不删，进行中的即使写进名单也不删）；单条失败（会话停不下来）进 `failed` 并带原因、保持原样，其余照常删除；每条成功各留一行 `link_purged`；对空集合返回两个空清单。 | FR-058 |
+| AC-077 | 管理台彻底删除（冒烟）：详情页「彻底删除」按钮（危险样式）只在 `actions.purge` 为真时出现，确认层写明会删除的内容、不会删除的内容与「删除后无法恢复」，取消不调接口，确认调 `DELETE /links/<id>` 并回一览；一览「清除已结束的链接…」按钮在有已结束或准备失败的行时出现、「已过期 / 已收回」视图总有；弹层按状态勾选，名单只含 `revoked`、`expired`、`prepare_failed` 的链接（已清理的不列入，含一览里已隐藏的），确认按钮显示条数，确认只提交名单内的状态与编号，全部成功关弹层并刷新一览，有失败的留在弹层里列出原因。 | FR-057、FR-058 |
 
-**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/AC-058；FR-009→AC-012/AC-058；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/AC-057；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056；FR-047→AC-062；FR-048→AC-063/AC-061；FR-049→AC-064；FR-050→AC-065；FR-051→AC-066；FR-052→AC-067；FR-053→AC-068；FR-054→AC-069；FR-055→AC-070/AC-071/AC-072；FR-056→AC-073/AC-074。
+**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/AC-058；FR-009→AC-012/AC-058；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/AC-057；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056；FR-047→AC-062；FR-048→AC-063/AC-061；FR-049→AC-064；FR-050→AC-065；FR-051→AC-066；FR-052→AC-067；FR-053→AC-068；FR-054→AC-069；FR-055→AC-070/AC-071/AC-072；FR-056→AC-073/AC-074；FR-057→AC-075/AC-077；FR-058→AC-076/AC-077。
 
 ## 12. 待澄清点
 
@@ -1232,6 +1252,7 @@ stateDiagram-v2
 - 2026-11-28｜拍板人显式跳过本次 spec 过稿门｜拍板人 me｜上级会话转述：用户要求全自动推进，设计取舍由 AI 全权决定，需求有疑问才问；本次无需求疑问。
 - 2026-11-29｜设计稿（宿主动作、场景进度、提醒、场景出站违禁词；FR-050…FR-054）过稿｜拍板人 weidwonder｜设计稿由用户过稿，评审门第一轮的处置并入本文 §2.6、§4.8、§4.14。
 - 2026-11-30｜场景目录参数与普通目录来源（FR-055、FR-056，AC-070…AC-074）｜拍板人 weidwonder｜用户在任务书与更正中给定范围与取舍：目录选择器由场景声明、框架只给控件与安全下限，不新增全局根目录配置；git 仓库按分支克隆、普通目录复制；旧 `project` 参数与配置 `projects` 只为旧场景与旧链接保留；prd 场景改为 `dir`。
+- 2026-11-30｜彻底删除（FR-057、FR-058，AC-075…AC-077）｜拍板人 weidwonder｜用户经任务书给定范围与取舍：只开放已收回、已过期、准备失败三种状态，进行中一律拒绝；范围是该链接全部数据，场景数据与项目目录归档不删；先停后删；全局事件日志只追加留痕；旧令牌 410；确认层写明内容、不可恢复；批量按状态集合。不可逆确认由任务书承担（Triage 第 3 问命中），本页过稿由拍板人在合并前过目。
 - 2026-11-28｜需求评审门已过：双轴复核（甲·自洽轴、乙·冲突轴）｜处置见 `docs/decisions/2026-11-28-agent-portal-取舍记录.md` §C｜用户对局域网预览开放的选择与其余已定决策已并入设计与本文。
 
 ## 附录 A：外部用户安全守则全文（`core-text/guard.md` 的源）

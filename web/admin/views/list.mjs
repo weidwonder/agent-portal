@@ -1,5 +1,6 @@
 import { badge, btn, confirmDialog, copyLinkBtn, fmtDayTime, h, icon, lockIcons, modeTag, projectLabel, queueTag, relTime, replace, showError, toast } from './util.mjs'
 import { openNewLink } from './new.mjs'
+import { openPurgeEnded } from './purge.mjs'
 
 // 与原型一致：已过期与已收回合为一枚芯片。
 const FILTERS = [['all', '全部'], ['help', '等管理员回答'], ['work', '代理在干活'], ['talk', '对话中'], ['wait', '等待对方打开'], ['done', '已完成'], ['end', '已过期 / 已收回']]
@@ -24,6 +25,7 @@ export async function renderList(app) {
     h('colgroup', {}, COLS.map(([, w]) => h('col', { style: 'width:' + w + '%' }))),
     h('thead', {}, h('tr', {}, COLS.map(([t]) => h('th', {}, t)))),
     tbody)
+  const purgeBtn = btn('清除已结束的链接…', { icon: 'trash', cls: 'ap-sm ap-danger', act: 'open-purge', onclick: () => openPurgeEnded(app, reload) })
   const empty = h('div', { class: 'ap-muted ap-xs', hidden: true }, '没有符合的链接。')
   const queuedNote = h('div', { class: 'ap-muted ap-xs', id: 'ap-queued', hidden: true })
 
@@ -44,6 +46,8 @@ export async function renderList(app) {
       class: 'ap-chip' + (k === filter ? ' is-on' : ''), 'data-filter': k, type: 'button',
       onclick: () => { filter = k; draw() },
     }, label + ' ' + count(k))))
+    // 「已过期 / 已收回」视图总是给入口（超过保留天数、一览里已隐藏的也在清除范围内）；其余视图有已结束或准备失败的行时才给
+    purgeBtn.hidden = !(filter === 'end' || rows.some((r) => r.display_status === 'prepare_failed' || r.display_status === 'expired' || r.display_status === 'revoked'))
     const shown = rows.filter((r) => matches(r, filter))
     replace(tbody, shown.map(rowEl))
     empty.hidden = shown.length > 0
@@ -90,7 +94,7 @@ export async function renderList(app) {
 
   draw(); drawBanner()
   return {
-    el: h('div', { class: 'status is-default' }, banner, chips,
+    el: h('div', { class: 'status is-default' }, banner, chips, h('div', { class: 'ap-prow', id: 'ap-purge-row', style: 'justify-content:flex-end' }, purgeBtn),
       queuedNote, h('div', { class: 'ap-card ap-flush' }, table), empty,
       h('p', { class: 'ap-muted ap-xs' }, '已过期和已收回的链接保留 30 天，对话存档不会删除。')),
     headerExtra: newBtn,

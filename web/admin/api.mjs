@@ -61,6 +61,8 @@ export function createApi({ fetchImpl = (...a) => globalThis.fetch(...a), base =
     unpause: (id) => req('POST', link(id) + '/unpause'),
     revoke: (id) => req('POST', link(id) + '/revoke'),
     retryPrepare: (id) => req('POST', link(id) + '/retry-prepare'),
+    purge: (id) => req('DELETE', link(id)),
+    purgeEnded: (statuses, ids) => req('POST', '/links/purge', { statuses, ...(ids ? { ids } : {}) }),
     setIpLock: (id, locked) => req('POST', link(id) + '/ip-lock', { locked }),
     say: (id, text) => req('POST', link(id) + '/say', { text }),
     takeover: (id, cancelAsk = false) => req('POST', link(id) + '/takeover', { cancel_ask: cancelAsk }),

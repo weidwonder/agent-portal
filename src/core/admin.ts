@@ -8,12 +8,12 @@ import { validateParams } from '../scenario/render.js'
 import { listDirs, OutsideRootsError } from '../workspace/dirs.js'
 import { WorkspaceError } from '../workspace/manager.js'
 import type { ActionLogEntry, AdminFacade, AskView, CreateLinkRequest, LinkActions, LinkDetail, LinkRow, ScenarioCard } from '../types/api.js'
-import type { LinkLimits, LinkRecord } from '../types/link.js'
+import { isPurgeable, type LinkLimits, type LinkRecord } from '../types/link.js'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { HttpError, ValidationError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import type { Core } from './context.js'
-import { endLink, extendLink, refreshSelfTestBanner, restoreLink } from './lifecycle.js'
+import { endLink, extendLink, purgeLink, purgeLinks, refreshSelfTestBanner, restoreLink } from './lifecycle.js'
 import { clientVars, templateVars } from './vars.js'
 import { linkBase } from '../http/client/entry.js'
 
@@ -74,7 +74,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     return {
       id: l.id, label: l.label,
       client: { ...(l.client.ip ? { ip: l.client.ip } : {}), ...(l.client.host_name ? { host_name: l.client.host_name } : {}) },
-      ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, display_status: display, created_at: l.created_at,
+      ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, display_status: display, status: l.status, created_at: l.created_at,
       ...(times.length ? { last_activity: times.sort().at(-1)! } : {}),
       expires_in_days: Math.max(0, Math.ceil((Date.parse(l.expires_at) - nowMs()) / DAY)),
       self_test: l.self_test, mode: l.mode, ...(l.paused ? { paused: l.paused } : {}),
@@ -207,6 +207,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
         release: l.status === 'active' && l.mode === 'manual',
         ip_lock: !!l.client.ip || l.ip_lock.locked,
         merge_back: !!l.workspace?.repo && (l.status === 'expired' || l.status === 'revoked') && !l.stop_pending,
+        purge: isPurgeable(l.status),
       }
       const actionLog: ActionLogEntry[] = (await stores.events.read(id)).filter((e) => e.kind === 'host_action' && e.data).slice(-50)
         .map((e) => ({ ts: e.ts, ...(e.data as Omit<ActionLogEntry, 'ts'>) }))
@@ -228,6 +229,9 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       await need(id)
       if (!(await endLink(core, id, 'revoked'))) throw new HttpError(409, '链接已经结束')
     },
+
+    async purge(id) { await purgeLink(core, id) },
+    purgeEnded: (statuses, ids) => purgeLinks(core, statuses, ids),
 
     /** 准备失败时重试准备；起会话失败（runner_failed）时重试起会话。 */
     async retryPrepare(id) {

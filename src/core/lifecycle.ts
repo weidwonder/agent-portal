@@ -1,5 +1,5 @@
-import type { LinkRecord } from '../types/link.js'
-import { HttpError } from '../util/errors.js'
+import { isPurgeable, PURGEABLE_STATUSES, type LinkRecord, type PurgeableStatus } from '../types/link.js'
+import { HttpError, ValidationError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import { probePreview } from './agent.js'
 import type { Core } from './context.js'
@@ -83,6 +83,61 @@ async function retryStop(core: Core, link: LinkRecord): Promise<void> {
   if (STOP_ESCALATE_AT.includes(n) || (n > 30 && (n - 30) % STOP_ESCALATE_EVERY === 0)) {
     await core.alert('stop_failed', link.id, '会话已重试停止 ' + n + ' 次仍未停下，预览端口可能仍在对外提供服务：' + link.label)
   }
+}
+
+/** 批量彻底删除的结果：成功清单与失败清单（单条失败不影响其他）。 */
+export interface PurgeOutcome {
+  deleted: { id: string; label: string }[]
+  failed: { id: string; label: string; reason: string }[]
+}
+
+/**
+ * 彻底删除一条已结束或准备失败的链接（不可恢复）：停会话、托管服务与宿主动作 → 删工作区并释放端口
+ * → 删链接目录（记录、对话、队列、求助、往来文件、用量、事件等全部按链接存放的数据）并从令牌索引移除 → 全局 events.log 留痕。
+ * 全程持链接锁：状态在锁内复核，进行中的链接一律 409；会话没能停下 409 且什么都不删。
+ * 场景数据目录与项目目录里的归档文件不动，全局 events.log 只追加。
+ */
+export async function purgeLink(core: Core, id: string): Promise<{ id: string; label: string }> {
+  const done = await withLink(id, async () => {
+    const cur = await core.stores.links.get(id)
+    if (!cur) throw new HttpError(404, 'link not found')
+    if (!isPurgeable(cur.status)) throw new HttpError(409, '只有已收回、已过期或准备失败的链接可以彻底删除')
+    try {
+      if (!(await core.stopSession(cur, { quiet: true }))) throw new HttpError(409, '代理会话没能停下，未删除任何内容；请稍后再试')
+      await core.hosted.stop(id)
+      core.actions.cancelLink(id)
+      await core.workspace.cleanup(cur)
+      await core.stores.links.purge(id)
+    } catch (e) {
+      if (!(e instanceof HttpError)) await core.stores.events.append(id, { kind: 'purge_failed', text: (e instanceof Error ? e.message : String(e)).slice(0, 500) }).catch(() => undefined)
+      throw e
+    }
+    return { id: cur.id, label: cur.label }
+  })
+  stopRetries.delete(id); previewAlertAt.delete(id)
+  await core.stores.events.log({ type: 'link_purged', link_id: id, label: done.label, text: '管理员「' + (await core.adminName()) + '」彻底删除了链接，数据已清除' })
+  core.emit({ type: 'link_updated', link_id: id })
+  await refreshSelfTestBanner(core)
+  return done
+}
+
+/**
+ * 按状态批量彻底删除。statuses 只接受 revoked / expired / prepare_failed（其余 422）；
+ * ids 给出时只删「状态在集合内且编号在 ids 里」的链接，管理台用它把删除范围钉在管理员刚看过的名单上。
+ * 逐条执行，单条失败记入失败清单、不影响其他。
+ */
+export async function purgeLinks(core: Core, statuses: readonly string[], ids?: readonly string[]): Promise<PurgeOutcome> {
+  if (statuses.length === 0 || !statuses.every(isPurgeable)) throw new ValidationError(['statuses 只能是 ' + PURGEABLE_STATUSES.join('、') + ' 中的一种或几种'])
+  const want = new Set<string>(statuses)
+  const only = ids ? new Set(ids) : null
+  const out: PurgeOutcome = { deleted: [], failed: [] }
+  const targets = (await core.stores.links.list()).filter((l) => want.has(l.status as PurgeableStatus) && (!only || only.has(l.id)))
+  for (const l of targets.sort((a, b) => a.id.localeCompare(b.id))) {
+    try { out.deleted.push(await purgeLink(core, l.id)) } catch (e) {
+      out.failed.push({ id: l.id, label: l.label, reason: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  return out
 }
 
 /** 延期：有效或已过期的链接，从「当前到期时间与现在中较晚者」起算；自创建起累计不得超过 max_total_days。 */

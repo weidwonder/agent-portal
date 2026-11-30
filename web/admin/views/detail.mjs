@@ -1,4 +1,5 @@
 import { ApiError } from '../api.mjs'
+import { purgeLinkFlow } from './purge.mjs'
 import { append, badge, btn, confirmDialog, copyLinkBtn, fmtBytes, fmtDayTime, fmtDuration, fmtTime, h, icon, lockIcons, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
 
 // 本机默认软件只打开这些类型；其余走下载。服务端另有白名单兜底（eng-spec §3.3）。
@@ -213,6 +214,7 @@ export async function renderDetail(app, id) {
       a.revoke ? btn('收回链接', { icon: 'lock', cls: 'ap-danger', act: 'revoke', onclick: async () => {
         if (await confirmDialog({ title: '收回链接', text: '收回后对方的下一次请求就会被拒绝，代理会话随之结束。', confirmText: '收回', danger: true })) await act(() => app.api.revoke(id), '已收回')()
       } }) : null,
+      a.purge ? btn('彻底删除', { icon: 'trash', cls: 'ap-danger', act: 'purge', onclick: async () => { if (await purgeLinkFlow(app, d.link)) app.go('#/links') } }) : null,
       a.restore ? btn('撤销收回', { icon: 'arrow-left', act: 'restore', onclick: async () => {
         if (await confirmDialog({ title: '撤销收回', text: '链接恢复可用，对方可以继续对话。', confirmText: '撤销收回' })) await act(() => app.api.restore(id), '已恢复')()
       } }) : null))

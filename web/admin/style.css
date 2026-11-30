@@ -486,3 +486,4 @@ body{min-height:100vh}
 .ap-progress{margin-bottom:8px}
 .ap-progress[hidden]{display:none}
 .ap-progress-body{margin:6px 0 0;font-family:var(--font-mono,ui-monospace,Menlo,monospace);font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.ap-purge-list{max-height:220px;overflow-y:auto;margin:0;padding-left:18px;font-size:13px}
