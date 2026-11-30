@@ -163,6 +163,32 @@ export function confirmDialog({ title, text, confirmText = '确定', danger = fa
   })
 }
 
+/** 复制文字到剪贴板并提示；剪贴板不可用时弹出可选中的文本框让管理员手动复制。 */
+export async function copyText(text, title = '复制') {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast('已复制')
+  } catch {
+    const box = h('textarea', { class: 'ap-in ap-ta2', id: 'ap-copy-box', readOnly: true })
+    box.value = text
+    const m = modal({ title, narrow: true })
+    append(m.body, [h('div', { class: 'ap-muted ap-xs' }, '浏览器不允许自动复制，请选中下面的文字手动复制。'), box])
+    append(m.foot, [btn('完成', { cls: 'ap-primary', act: 'close-copy', onclick: m.close })])
+    box.focus?.(); box.select?.()
+  }
+}
+
+/** 链接已结束（过期或收回）时地址已失效，不再给复制入口。 */
+export const linkEnded = (status) => status === 'expired' || status === 'revoked'
+
+/** 复制链接地址的按钮；已结束的链接不出现。 */
+export function copyLinkBtn(url, status, { label = '', cls = 'ap-sm' } = {}) {
+  if (linkEnded(status)) return null
+  const b = btn(label, { icon: 'copy', cls, act: 'copy-link', title: '复制链接', onclick: (ev) => { ev.stopPropagation(); return copyText(url, '复制链接') } })
+  b.setAttribute('aria-label', '复制链接')
+  return b
+}
+
 /** 把接口错误显示成提示条；会话过期（401）由 api 层统一处理，这里不重复提示。 */
 export function showError(e) {
   if (e && e.status === 401) return

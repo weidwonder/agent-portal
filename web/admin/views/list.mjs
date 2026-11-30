@@ -1,4 +1,4 @@
-import { badge, btn, confirmDialog, fmtDayTime, h, icon, lockIcons, modeTag, queueTag, relTime, replace, showError, toast } from './util.mjs'
+import { badge, btn, confirmDialog, copyLinkBtn, fmtDayTime, h, icon, lockIcons, modeTag, queueTag, relTime, replace, showError, toast } from './util.mjs'
 import { openNewLink } from './new.mjs'
 
 // 与原型一致：已过期与已收回合为一枚芯片。
@@ -79,7 +79,7 @@ export async function renderList(app) {
       h('td', {}, badge(r.display_status, r.paused), modeTag(r.mode), queueTag(r.queued)),
       h('td', { class: 'ap-muted' }, r.last_activity ? relTime(r.last_activity) : fmtDayTime(r.created_at) + ' 创建'),
       h('td', { class: ended ? 'ap-muted' : '' }, ended ? (r.display_status === 'expired' ? '已过期' : '已收回') : '剩 ' + r.expires_in_days + ' 天'),
-      h('td', { class: 'ap-right' }, btn('查看', { cls: 'ap-sm', act: 'open-link', onclick: (ev) => { ev.stopPropagation(); app.go('#/links/' + encodeURIComponent(r.id)) } })))
+      h('td', { class: 'ap-right ap-rowacts' }, copyLinkBtn(r.url, r.display_status), btn('查看', { cls: 'ap-sm', act: 'open-link', onclick: (ev) => { ev.stopPropagation(); app.go('#/links/' + encodeURIComponent(r.id)) } })))
   }
 
   const newBtn = btn('新建链接', { icon: 'plus', cls: 'ap-primary', act: 'open-new', onclick: () => openNewLink(app, async () => { rows = await app.api.listLinks(); draw() }) })

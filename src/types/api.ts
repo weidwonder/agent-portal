@@ -78,6 +78,8 @@ export interface LinkRow {
   queued: boolean
   /** 场景进度面板第一行；未上报时缺省。 */
   progress_first?: string
+  /** 发给对方的链接地址（同新建链接成功后的 url）；只在管理端返回。 */
+  url: string
 }
 /** 宿主动作留痕：详情页「动作记录」一行（输入原文在内）。 */
 export interface ActionLogEntry { ts: string; action: string; exit_code: number | null; ms: number; input_bytes: number; output_bytes: number; input: string }
@@ -96,6 +98,8 @@ export interface LinkDetail {
   actions: LinkActions
   display_status: DisplayStatus
   queued: boolean
+  /** 发给对方的链接地址；只在管理端返回。 */
+  url: string
   /** 最近的宿主动作记录（新的在后，至多 50 条）。 */
   action_log?: ActionLogEntry[]
 }

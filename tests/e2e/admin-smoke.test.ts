@@ -54,7 +54,7 @@ function makeWorld(): World {
   const link = sampleLink({ label: '产品经理甲', client: { ip: '192.168.50.31', host_name: '甲的电脑', ips_seen: [] }, params: { project: 'Ace', branch: 'feat/x' } })
   const row = (id: string, label: string, st: LinkRow['display_status'], over: Partial<LinkRow> = {}): LinkRow => ({
     id, label, client: { ip: '10.0.0.' + id.length }, ip_lock: { locked: false }, scenario: 'prd', params: { project: 'Ace', branch: 'feat/' + id },
-    display_status: st, created_at: new Date().toISOString(), expires_in_days: 7, self_test: false, mode: 'auto', queued: false, last_activity: new Date().toISOString(), ...over,
+    display_status: st, created_at: new Date().toISOString(), expires_in_days: 7, self_test: false, mode: 'auto', queued: false, url: 'http://192.168.50.20:7300/l/TOK' + id, last_activity: new Date().toISOString(), ...over,
   })
   return {
     authed: false, me: { admin_name: '管理员' }, calls: [], es: null, mergeConflictOnce: false,
@@ -66,7 +66,7 @@ function makeWorld(): World {
       files: [{ id: 'f_1', name: '流程图.png', bytes: 2048, sha256: 'x', ts: '2026-11-26T02:05:00.000Z', direction: 'client_to_agent' },
         { id: 'f_2', name: 'PRD.docx', bytes: 4096, sha256: 'y', ts: '2026-11-26T02:06:00.000Z', direction: 'agent_to_client' }],
       asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: true },
-      queued: false,
+      queued: false, url: 'http://192.168.50.20:7300/l/TOKdetail',
     },
     pending: [], history: [ask('old_1', { status: 'answered', answers: [{ index: 0, selected: ['保留'] }], answered_at: '2026-11-25T08:00:00.000Z' })],
     scenarios: [
@@ -387,6 +387,53 @@ describe('管理台冒烟', () => {
     t.q('#ap-paused [data-act=unpause]').click()
     await flush()
     assert.ok(t.w.calls.some((c) => c.path.endsWith('/unpause')))
+  })
+
+  it('一览：每行「复制链接」按钮——结束态不出现，点击写剪贴板、提示已复制、不跳转；剪贴板不可用时给可选中文本框', async () => {
+    const w = makeWorld()
+    w.rows[1].self_test = true
+    w.rows[3].display_status = 'revoked'
+    w.rows.push({ ...w.rows[0], id: 'eeeee', label: '产品经理戊', display_status: 'expired', url: 'http://192.168.50.20:7300/l/TOKeeeee' })
+    const t = await boot({ world: w })
+    const copyBtn = (i: number) => t.all('#ap-rows tr')[i].querySelector('[data-act=copy-link]')
+    assert.ok(copyBtn(0), '进行中的链接有复制按钮')
+    assert.ok(copyBtn(1), '自测链接照常显示')
+    assert.ok(copyBtn(2))
+    assert.equal(copyBtn(3), null, '已收回不显示')
+    assert.equal(copyBtn(4), null, '已过期不显示')
+    assert.ok(t.all('#ap-rows tr')[0].querySelector('[data-act=open-link]'), '查看仍在')
+    const written: string[] = []
+    let failing = false
+    const orig = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (s: string) => { if (failing) throw new Error('denied'); written.push(s) } } } })
+    try {
+      let stopped = false
+      const before = t.b.log.hash
+      copyBtn(0)!.dispatch('click', { stopPropagation() { stopped = true } })
+      await flush()
+      assert.deepEqual(written, ['http://192.168.50.20:7300/l/TOKa'])
+      assert.equal(stopped, true, '点击不冒泡到整行')
+      assert.equal(t.b.log.hash, before, '不跳转')
+      assert.equal(t.q('.ap-toast').textContent, '已复制')
+      failing = true
+      copyBtn(2)!.click()
+      await flush()
+      const box = t.q('.ap-modal #ap-copy-box')
+      assert.equal(box.value, 'http://192.168.50.20:7300/l/TOKccc')
+      assert.equal(box.readOnly, true)
+      t.q('.ap-modal [data-act=close-copy]').click()
+      assert.equal(doc.body.querySelector('.ap-modal'), null)
+    } finally { if (orig) Object.defineProperty(globalThis, 'navigator', orig) }
+  })
+
+  it('详情：标题栏有复制链接按钮，结束态没有', async () => {
+    const t = await boot()
+    await t.go('#/links/lk_00000001')
+    assert.ok(t.q('#ap-detail-copy [data-act=copy-link]'))
+    t.w.detail.display_status = 'expired'
+    await t.go('#/links')
+    await t.go('#/links/lk_00000001')
+    assert.equal(doc.body.querySelector('#ap-detail-copy [data-act=copy-link]'), null)
   })
 
   it('一览：IP 悬停电脑名，锁图标可点且先确认；已接管与排队标出，顶部有排队数（FR-029 FR-008 AC-037）', async () => {
@@ -808,7 +855,7 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     await t.go('#/links/lk_00000001')
     const title = t.q('.app-bar .app-title')
     assert.deepEqual(title.children.map((c) => c.getAttribute('data-act') || c.id), ['back', 'detail-title', 'ap-detail-badge'], '返回键、标题、状态依次排列')
-    assert.equal(t.q('#header-extra').children.length, 0, '徽章不再放在标题栏中部的额外区')
+    assert.deepEqual(t.q('#header-extra').children.map((c) => c.id), ['ap-detail-copy'], '额外区只有复制链接，徽章不在其中')
     const bar = t.q('.app-bar')
     assert.equal(bar.children[bar.children.length - 1].getAttribute('data-act'), 'logout', '退出键在最右')
     const col = t.q('.ap-chatcol')
@@ -903,9 +950,10 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     assert.equal(c0[4].textContent, '当前：第 2 步', '进度列显示进度面板第一行')
     assert.equal(r1.children[4].textContent, '', '未上报的行进度列为空')
     assert.equal(c0[7].textContent, '剩 12 天')
-    const open = c0[8].querySelector('.ap-btn.ap-sm')!
+    const open = c0[8].querySelector('[data-act=open-link]')!
     assert.equal(open.textContent, '查看')
     assert.equal(c0[8].classList.contains('ap-right'), true)
+    assert.ok(c0[8].querySelector('[data-act=copy-link]'), '操作列在「查看」旁有复制链接')
     assert.equal(r1.children[1].querySelector('.ap-lock'), null, '还没上报 IP 的行不显示锁')
     assert.equal(r1.children[1].textContent, '—')
     assert.match(r1.children[6].textContent, /^昨天 \d{2}:\d{2} 创建$/)
