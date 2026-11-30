@@ -70,7 +70,8 @@ authority_refs:
 | `tests/integration/mergeback-deliverables.test.ts` | 场景 `deliverables` 声明下被源仓库忽略的交付物进清单与提交，声明之外的忽略文件与敏感路径不进，加载时拒绝非法模式 | AC-032 |
 | `tests/integration/serve-tool.test.ts` | prd 预览服务的路径防护、写回契约、来源网段与 Origin 校验、事件上报、链接结束后自检退出 | AC-046 AC-061（自动化部分） |
 | `tests/unit/dwc-argv.test.ts`（`stop` 纯文字回执）、`tests/integration/turns.test.ts`（首个会话 `failed_to_start` 后重新起会话） | 真实 `dwc stop` 退出码 0 即成功；启动即失败的会话不再续聊 | AC-036 AC-009 |
-| `tests/integration/host-actions.test.ts` | 宿主动作的环境与参数、退出码、超时与进程组、截断、404/410/422/413/429、每链接合计限频、排队深度、收回与请求方断开时取消、串行、回调进度、真实代理命令 `action`/`status`/`notice`、任务书动作清单、进度的覆盖与上限、提醒限频、出站违禁词（回复改写、固定话术、「」豁免、严格正则、机密优先、say 路径、求助等待语与 `admin_display_name`、文件说明与登记标题、原文留痕、待改写标记）、empty-dir 附件相对路径 | AC-065 AC-066 AC-067 AC-068 |
+| `tests/integration/host-actions.test.ts` | 宿主动作的环境与参数、退出码、超时与进程组、截断、404/410/422/413/429、每链接合计限频、排队深度、收回与请求方断开时取消、串行、回调进度、真实代理命令 `action`/`status`/`notice`、任务书动作清单、进度的覆盖与上限、提醒限频、出站违禁词（回复改写、固定话术、T14 后补发，另见 `rewrite-batch.test.ts`、「」豁免、严格正则、机密优先、say 路径、求助等待语与 `admin_display_name`、文件说明与登记标题、原文留痕、待改写标记）、empty-dir 附件相对路径 | AC-065 AC-066 AC-067 AC-068 |
+| `tests/integration/rewrite-batch.test.ts` | 改写要求独占回合（同时在队列的管理员插话与对方消息留到下一回合并各自得到回复）、T14 之后补发一次且干净则正常交付、补发仍命中不发第二条 T14 并告警且不再补发、接管等待期间追加的改写要求不折叠进交还同步 | AC-068 |
 | `tests/unit/forbidden.test.ts`、`tests/unit/scenario-manifest-extras.test.ts`、`tests/unit/ratelimit.test.ts`、`tests/unit/compose.test.ts`（附件路径） | 违禁词三类规则的编译与匹配（归一、「」豁免词表与普通正则不豁免严格正则、区分大小写）、`host_actions`、`outbound_forbidden`、`admin_display_name`、`access.ro` 的加载期校验、动作清单文字、滑动窗口限频、附件相对路径 | AC-065 AC-068 |
 | `tests/helpers/portalEnv.ts` | 默认把 prd 复制进临时场景目录；`git ls-files scenarios` 只含 prd 由合并前人工核对 | AC-069 |
 | `tests/integration/portal-admin.test.ts`（自测链接） | 端口池未装时自测链接仍可建，普通链接仍 409 | AC-030 AC-054 |

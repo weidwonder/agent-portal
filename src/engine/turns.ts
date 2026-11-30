@@ -337,8 +337,10 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     const after = (await stores.links.get(link.id))!
     if (after.mode === 'manual') {
       // 接管等待期间到达、尚未发出的条目不再交给代理：标 folded 并以 batch_id=takeover 标记，交还时由接管模块并入同步。
-      const ids = (await pendingItems(link.id)).map((q) => q.id)
-      await markItems(link.id, ids, ['pending'], { status: 'folded', batch_id: 'takeover' })
+      // 改写要求与补发要求只对这一回合的回复有意义，交还后已过期：直接置 done，不并入同步。
+      const pend = await pendingItems(link.id)
+      await markItems(link.id, pend.filter((q) => q.solo).map((q) => q.id), ['pending'], { status: 'done' })
+      await markItems(link.id, pend.filter((q) => !q.solo).map((q) => q.id), ['pending'], { status: 'folded', batch_id: 'takeover' })
     }
     d.emit({ type: 'link_updated', link_id: link.id })
   }

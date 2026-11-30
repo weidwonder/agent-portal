@@ -89,3 +89,19 @@ test('补发仍命中：不发第二条 T14、不交付、写人工处理告警�
     assert.ok(q.every((i) => i.status === 'done'))
   } finally { await s.clean() }
 })
+
+test('接管等待期间回合收尾追加的改写要求已过期：不折叠进交还同步，直接完成', { timeout: 60_000 }, async () => {
+  const s = await setup()
+  try {
+    s.e.fake.reply('这一步要看卡 123 的结果', { afterMs: 5000 })
+    await clientSay(s.e, s.token, '开始')
+    await sleep(100)
+    assert.equal((await s.e.api('POST', '/links/' + s.id + '/takeover', {})).status, 200)
+    await drive(s.e, async () => (await s.e.portal.core.stores.links.get(s.id))!.mode === 'manual', { what: '转人工接管' })
+    const q = await s.e.portal.core.stores.queue.read(s.id)
+    const solo = q.filter((i) => i.solo)
+    assert.equal(solo.length, 1)
+    assert.equal(solo[0].status, 'done', '改写要求不留到交还之后')
+    assert.ok(!q.some((i) => i.solo && i.status === 'folded'))
+  } finally { await s.clean() }
+})
