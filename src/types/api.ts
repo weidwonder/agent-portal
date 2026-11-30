@@ -4,6 +4,7 @@ import type { DisplayStatus, IsoTime, LinkId, LinkLimits, LinkRecord, Mode, Runn
 import type { ArtifactRecord, FileRecord, MessageRecord } from './message.js'
 import type { ScenarioManifest, ScenarioParam } from './scenario.js'
 import type { Settings } from './config.js'
+import type { DirListing } from '../workspace/dirs.js'
 
 /** 三个门面由 core/portal.ts 装配；HTTP 层只依赖这些接口。 */
 
@@ -104,15 +105,22 @@ export interface ReleasePreview { summary: string; count: number }
 export interface AskView extends AskRecord { link_id: LinkId; link_label: string; link_params: Record<string, string> }
 export interface MergePreview {
   files: { path: string; status: 'added' | 'modified' | 'deleted'; is_doc: boolean; /** 符号链接条目的目标文字（此时 is_doc 恒为 false）。 */ link_to?: string
-    /** 源仓库的 .gitignore 默认不收录，按场景交付物声明带入（只在为 true 时出现）。 */ ignored_by_source?: true }[]
+    /** 源仓库的 .gitignore 默认不收录，按场景交付物声明带入（只在为 true 时出现）。 */ ignored_by_source?: true
+    /** 复制来源：不在场景交付物范围内，只列出、不复制回原目录。 */ out_of_scope?: true
+    /** 复制来源：原目录里这个文件在复制之后已变过（或已存在同名文件），不覆盖。 */ source_changed?: true }[]
   commits_hint: number; target_branch: string; digest: string; merge_hint?: string
   /** 没有进清单的条目（特殊文件、读取时已变化的文件）。 */
   skipped?: string[]
+  /** copy：源是普通目录，确认后把范围内的文件复制回 target_dir；缺省按 git 来源处理。 */
+  mode?: 'git' | 'copy'
+  target_dir?: string
 }
 
 export interface AdminFacade {
   scenarios(): Promise<ScenarioCard[]>
   scenarioOptions(name: string, param: string, ctx: Record<string, string>): Promise<string[]>
+  /** 目录选择器：列场景 dir 参数的某个目录下的子目录（缺省列各根目录）；不在 roots 之内、不可浏览抛 HttpError(403)，场景或参数不对 404。 */
+  listDirs(scenario: string, param: string, path?: string, q?: string): Promise<DirListing>
   /** 校验失败抛 ValidationError(errors[])。 */
   createLink(req: CreateLinkRequest): Promise<{ link: LinkRecord; url: string; words: string }>
   listLinks(filter?: string): Promise<LinkRow[]>
@@ -133,7 +141,8 @@ export interface AdminFacade {
   deleteFile(id: LinkId, fileId: string): Promise<void>
   deleteAllFiles(id: LinkId): Promise<void>
   mergePreview(id: LinkId): Promise<MergePreview>
-  mergeBack(id: LinkId, digest: string): Promise<{ branch: string }>
+  /** git 来源返回源仓库里的新分支名；复制来源 branch 为空、copied 为复制回原目录的文件数。 */
+  mergeBack(id: LinkId, digest: string): Promise<{ branch: string; copied?: number }>
   settings(): Promise<Settings>
   updateSettings(s: Partial<Settings>): Promise<Settings>
   subscribe(fn: (e: PortalEvent) => void): () => void

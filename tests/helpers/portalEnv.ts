@@ -68,6 +68,11 @@ export interface EnvOptions {
   noLogin?: boolean
 }
 
+function withProjectPath(body: unknown, project: string): unknown {
+  const b = body as { params?: Record<string, string> } | undefined
+  return b?.params?.project === 'Proj' ? { ...b, params: { ...b.params, project } } : body
+}
+
 /** 装配一个完整的门户（真实监听端口、假运行器、假时钟、临时数据与项目仓库）。 */
 export async function makeEnv(o: EnvOptions = {}): Promise<Env> {
   const tmp = await makeTmp('portal')
@@ -109,12 +114,18 @@ export async function makeEnv(o: EnvOptions = {}): Promise<Env> {
   // 场景目录只含 prd：本机 scenarios/ 下可能还有不入仓库的私有场景，测试不依赖它们。
   const scenariosDir = join(tmp.dir, 'scenarios')
   if (!o.portal?.scenariosDir) await cp(join(import.meta.dirname, '..', '..', 'scenarios', 'prd'), join(scenariosDir, 'prd'), { recursive: true })
+  // prd 的 roots 指向开发机上的真实目录；测试里换成项目仓库所在的临时目录，其余声明不动。
+  const mf = join(o.portal?.scenariosDir ?? scenariosDir, 'prd', 'scenario.json')
+  const man = await readFile(mf, 'utf8').then((t) => JSON.parse(t) as { params: { key: string; type: string; roots?: string[] }[] }, () => undefined)
+  const dirParam = man?.params.find((p) => p.key === 'project' && p.type === 'dir')
+  if (man && dirParam) { dirParam.roots = [tmp.dir]; await writeFile(mf, JSON.stringify(man, null, 2)) }
   const portal = await createPortal({ config: loaded.config, configPath: cfgPath, clock, fakeRunner: fake, exec: defaultExec, scenariosDir, ...(o.portal ?? {}) })
   await portal.start()
   const servers = await startServers(portal, loaded.config.listen)
   const adminBase = 'http://127.0.0.1:' + admin
   let cookie = ''
-  const api: Env['api'] = async (method, path, body) => {
+  const api: Env['api'] = async (method, path, rawBody) => {
+    const body = path === '/links' && method === 'POST' ? withProjectPath(rawBody, project) : rawBody
     const res = await fetch(adminBase + '/admin/api' + path, {
       method, redirect: 'manual',
       headers: { origin: adminBase, ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
@@ -143,6 +154,7 @@ export async function makeEnv(o: EnvOptions = {}): Promise<Env> {
   return env
 }
 
+/** 请求里 params.project 写 'Proj' 即项目仓库：prd 的项目是目录参数，env.api 在发出前换成仓库绝对路径。 */
 export const prdRequest = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   scenario: 'prd', params: { project: 'Proj', branch: 'main' }, label: '产品经理甲', ttl_days: 14, runner: 'fake', exclude_paths: ['docs/secret'], ...over,
 })

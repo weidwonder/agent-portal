@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
+import { resolveDirParam } from '../workspace/dirs.js'
 import type { PortalConfig } from '../types/config.js'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { ValidationError } from '../util/errors.js'
@@ -17,8 +18,8 @@ export function listBranches(repoPath: string): string[] {
 }
 
 /**
- * 管理台下拉选项：project 取配置白名单的键；branch 取 ctx 里所选项目的分支（项目未选或不可读时为空）；
- * select 取场景声明的 options；string 没有选项。参数名不在场景里抛 ValidationError。
+ * 管理台下拉选项：project 取配置白名单的键；branch 取 ctx 里所依赖项目或目录的分支（未选、不可读、所选目录不是 git 仓库时为空）；
+ * select 取场景声明的 options；dir、string 没有选项（目录经 listDirs 浏览）。参数名不在场景里抛 ValidationError。
  */
 export function scenarioOptions(m: ScenarioManifest, param: string, ctx: Record<string, string>, cfg: PortalConfig): string[] {
   const p = m.params.find((x) => x.key === param)
@@ -27,7 +28,12 @@ export function scenarioOptions(m: ScenarioManifest, param: string, ctx: Record<
   if (p.type === 'select') return p.options ?? []
   if (p.type === 'branch') {
     const project = p.depends_on ? ctx[p.depends_on] : undefined
-    const path = project !== undefined && Object.hasOwn(cfg.projects, project) ? cfg.projects[project].path : undefined
+    const dep = p.depends_on ? m.params.find((x) => x.key === p.depends_on) : undefined
+    let path: string | undefined
+    if (dep?.type === 'dir') {
+      const d = project ? resolveDirParam(cfg, dep, project) : undefined
+      path = d !== undefined && d.ok && d.git ? d.path : undefined
+    } else path = project !== undefined && Object.hasOwn(cfg.projects, project) ? cfg.projects[project].path : undefined
     if (path === undefined) return []
     try { return listBranches(path) } catch { return [] }
   }

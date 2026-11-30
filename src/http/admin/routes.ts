@@ -140,6 +140,10 @@ export function buildAdminRoutes(f: AdminFacade, auth: LoginGuard, deps: AdminDe
       if (!nonEmpty(param)) throw new ValidationError(['param 不能为空'])
       return json(200, await f.scenarioOptions(req.params.name, param, ctx))
     }),
+    r('GET', '/scenarios/:name/dirs', async (req) => {
+      if (!nonEmpty(req.query.param)) throw new ValidationError(['param 不能为空'])
+      return json(200, await f.listDirs(req.params.name, req.query.param, req.query.path || undefined, req.query.q || undefined))
+    }),
     r('POST', '/links', async (req) => {
       const body = await readJson(req)
       return json(201, await f.createLink(body as unknown as CreateLinkRequest))

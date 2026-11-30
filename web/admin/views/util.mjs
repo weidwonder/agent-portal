@@ -57,6 +57,9 @@ export function btn(label, { icon: ic, cls = '', onclick, title, disabled, act }
   return h('button', { class: 'ap-btn ' + cls, onclick, title, disabled, 'data-act': act, type: 'button' }, ic ? icon(ic) : null, label)
 }
 
+/** 项目参数值的显示名：绝对路径取目录名（完整路径放悬停），配置键原样。 */
+export const projectLabel = (v) => (typeof v === 'string' && v.startsWith('/') ? v.replace(/\/+$/, '').split('/').pop() || v : v)
+
 const pad = (n) => String(n).padStart(2, '0')
 export function fmtTime(iso) {
   if (!iso) return ''

@@ -19,11 +19,19 @@ const doc = new FDocument()
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const flush = async () => { for (let i = 0; i < 6; i++) await sleep(5) }
 
+// 目录选择器：打开面板，选 /r 下的某个 git 仓库。
+async function pickFav(t: { q(s: string): FElement }, name: string) {
+  t.q('[data-act=open-picker]').click()
+  await flush()
+  t.q('.ap-dir[data-path=/r/' + name + '] [data-act=pick-dir]').click()
+  await flush()
+}
+
 // ---------- 假后端 ----------
 interface Call { method: string; path: string; body?: any }
 interface World {
   authed: boolean; me: Record<string, unknown>; rows: LinkRow[]; detail: LinkDetail; pending: AskView[]; history: AskView[]
-  scenarios: ScenarioCard[]; calls: Call[]; es: FakeES | null; createError?: { status: number; body: unknown }; createGate?: Promise<void>; silentStream?: boolean; systemResult?: string; mergeConflictOnce: boolean
+  scenarios: ScenarioCard[]; calls: Call[]; es: FakeES | null; createError?: { status: number; body: unknown }; createGate?: Promise<void>; createResult?: { removed_paths: string[] }; silentStream?: boolean; systemResult?: string; mergeConflictOnce: boolean; copyMerge?: boolean
   passwordGate?: Promise<void>; passwordError?: { status: number; body: unknown }
 }
 class FakeES {
@@ -71,7 +79,7 @@ function makeWorld(): World {
     pending: [], history: [ask('old_1', { status: 'answered', answers: [{ index: 0, selected: ['保留'] }], answered_at: '2026-11-25T08:00:00.000Z' })],
     scenarios: [
       { name: 'prd', title: 'PRD 与原型对话', summary: '写 PRD 与原型', card: { description: '和代理一起写 PRD', artifacts: ['PRD 文件'], notes: ['代理只能接触指定项目'] },
-        params: [{ key: 'project', label: '项目', required: true, type: 'project' }, { key: 'branch', label: '分支', required: true, type: 'branch', depends_on: 'project' }] },
+        params: [{ key: 'project', label: '项目', required: true, type: 'dir', roots: ['/r'], git: 'optional' }, { key: 'branch', label: '分支', required: true, type: 'branch', depends_on: 'project' }] },
       { name: 'walk', title: '验收走查', summary: '逐条核对', card: { description: '走查', artifacts: [], notes: [] }, params: [{ key: 'list', label: '清单', required: true, type: 'string' }] },
     ],
   }
@@ -91,8 +99,20 @@ function backend(w: World) {
     if (path === '/logout') { w.authed = false; return json(200, {}) }
     if (path === '/links' && init.method === 'GET') return json(200, w.rows)
     if (path === '/links' && init.method === 'POST' && w.createGate) await w.createGate
-    if (path === '/links' && init.method === 'POST') return w.createError ? json(w.createError.status, w.createError.body) : json(200, { link: sampleLink(), url: 'http://192.168.50.20:7300/l/TTTT', words: '请打开此链接：http://192.168.50.20:7300/l/TTTT' })
+    if (path === '/links' && init.method === 'POST') return w.createError ? json(w.createError.status, w.createError.body) : json(200, { link: sampleLink(w.createResult ?? {}), url: 'http://192.168.50.20:7300/l/TTTT', words: '请打开此链接：http://192.168.50.20:7300/l/TTTT' })
     if (path === '/scenarios') return json(200, w.scenarios)
+    if (path.startsWith('/scenarios/prd/dirs')) {
+      const u = new URL('http://x' + path); const p = u.searchParams.get('path'); const q = (u.searchParams.get('q') ?? '').toLowerCase()
+      if (!p) return json(200, { path: null, git: false, crumbs: [], truncated: false, entries: [{ name: '/r', path: '/r', git: false }] })
+      const tree: Record<string, { name: string; git: boolean }[]> = {
+        '/r': [{ name: 'Ace', git: true }, { name: 'notes', git: false }, { name: 'Other', git: true }],
+        '/r/notes': [{ name: 'deep', git: false }, { name: 'repo2', git: true }],
+        '/r/Ace': [], '/r/Other': [],
+      }
+      if (!tree[p]) return json(403, { error: 'rejected', message: 'path is outside the allowed roots' })
+      const crumbs = p.split('/').filter(Boolean).map((n, i, a) => ({ name: i === 0 ? '/' + n : n, path: '/' + a.slice(0, i + 1).join('/') }))
+      return json(200, { path: p, git: ['/r/Ace', '/r/Other'].includes(p), crumbs, truncated: false, entries: tree[p].filter((e) => e.name.toLowerCase().includes(q)).map((e) => ({ name: e.name, path: p + '/' + e.name, git: e.git })) })
+    }
     if (path.startsWith('/scenarios/prd/options')) return json(200, path.includes('param=project') ? ['Ace', 'Other'] : ['main', 'feat/x'])
     if (path === '/asks?status=pending') return json(200, w.pending)
     if (path === '/asks?status=history') return json(200, w.history)
@@ -111,6 +131,11 @@ function backend(w: World) {
       return w.passwordError ? json(w.passwordError.status, w.passwordError.body) : json(200, { ok: true })
     }
     if (path === '/settings') return json(200, init.method === 'PUT' ? body : { admin_name: '管理员' })
+    if (path === '/links/lk_00000001/merge-preview' && w.copyMerge) return json(200, {
+      mode: 'copy', target_dir: '/r/notes', commits_hint: 0, target_branch: '', digest: 'D2',
+      files: [{ path: 'docs/a.md', status: 'modified', is_doc: true }, { path: 'docs/b.md', status: 'added', is_doc: true, source_changed: true }, { path: 'README.md', status: 'modified', is_doc: true, out_of_scope: true }],
+    })
+    if (path === '/links/lk_00000001/merge-back' && w.copyMerge) return json(200, { branch: '', copied: 1 })
     if (path === '/links/lk_00000001/merge-preview') return json(200, {
       files: [{ path: 'docs/prd.md', status: 'added', is_doc: true }, { path: 'package.json', status: 'modified', is_doc: false }, { path: 'docs/spec/x.md', status: 'added', is_doc: true, ignored_by_source: true }],
       commits_hint: 2, target_branch: 'portal/lk_00000001', digest: 'D1', merge_hint: '合回前先看 package.json',
@@ -447,6 +472,22 @@ describe('管理台冒烟', () => {
     assert.deepEqual(t.w.calls.find((c) => c.path.endsWith('/ip-lock'))!.body, { locked: true })
   })
 
+  it('合回（复制来源）：说明复制回原目录，范围外与原目录已变的条目带标注，确认后提示复制数', async () => {
+    const t = await boot()
+    t.w.copyMerge = true
+    await t.go('#/links/lk_00000001')
+    t.q('[data-act=merge-back]').click()
+    await flush()
+    assert.match(t.q('#merge-copy').textContent, /复制回原目录「\/r\/notes」/)
+    assert.match(t.q('#merge-copy').textContent, /其中 1 个/)
+    assert.equal(t.all('#merge-files [data-out=true]').length, 1)
+    assert.equal(t.all('#merge-files [data-changed=true]').length, 1)
+    assert.equal(t.all('#merge-nondoc').length, 0)
+    t.q('[data-act=confirm-merge]').click()
+    await flush()
+    assert.deepEqual(t.w.calls.find((c) => c.path.endsWith('/merge-back'))!.body, { digest: 'D2' })
+  })
+
   it('合回：改动清单标出非文档类，确认带 digest；清单变化(409)后重新读取', async () => {
     const t = await boot()
     t.w.mergeConflictOnce = true
@@ -509,8 +550,7 @@ describe('管理台冒烟', () => {
     await flush()
     assert.match(t.q('#new-errors').textContent, /给谁/)
     t.q('#new-who').value = '产品经理壬'
-    const proj = t.q('select[data-param=project]')
-    proj.value = 'Ace'; proj.dispatch('change')
+    await pickFav(t, 'Ace')
     await flush()
     t.q('select[data-param=branch]').value = 'main'
     t.q('select[data-param=branch]').dispatch('change')
@@ -526,7 +566,7 @@ describe('管理台冒烟', () => {
     assert.equal(post.body.label, '产品经理壬')
     assert.equal(post.body.ttl_days, 14)
     assert.equal(post.body.runner, 'dwc')
-    assert.equal(post.body.params.project, 'Ace')
+    assert.equal(post.body.params.project, '/r/Ace')
     assert.match(t.q('#new-url').textContent, /\/l\/TTTT/)
     assert.equal(t.q('#new-words').value.includes('请打开此链接'), true)
   })
@@ -540,7 +580,7 @@ describe('管理台冒烟', () => {
     assert.equal(t.q('[data-limit=daily_turns]').getAttribute('placeholder'), '默认 50', '配置里设了上限时占位显示它')
     assert.equal(t.q('[data-limit=disk_mb]').getAttribute('placeholder'), '默认 2048')
     t.q('#new-who').value = '丙'
-    t.q('select[data-param=project]').value = 'Ace'; t.q('select[data-param=project]').dispatch('change')
+    await pickFav(t, 'Ace')
     await flush()
     t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
     t.q('[data-limit=daily_turns]').value = 'abc'
@@ -561,7 +601,7 @@ describe('管理台冒烟', () => {
       t.q('[data-act=open-new]').click()
       await flush()
       t.q('#new-who').value = '丁'
-      t.q('select[data-param=project]').value = 'Ace'; t.q('select[data-param=project]').dispatch('change')
+      await pickFav(t, 'Ace')
       await flush()
       t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
     }
@@ -651,8 +691,7 @@ describe('管理台界面缺陷回归（问题 4：创建链接等待期间的 l
     t.q('[data-act=open-new]').click()
     await flush()
     t.q('#new-who').value = '产品经理壬'
-    const proj = t.q('select[data-param=project]')
-    proj.value = 'Ace'; proj.dispatch('change')
+    await pickFav(t, 'Ace')
     await flush()
     t.q('select[data-param=branch]').value = 'main'
     t.q('select[data-param=branch]').dispatch('change')
@@ -972,7 +1011,7 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     assert.equal(t.all('.ap-dbody').length, 1)
     assert.match(t.q('[data-runner=dwc]').textContent, /通过 dwc 运行（本机目前只能这样）/)
     t.q('#new-who').value = '产品经理壬'
-    const proj = t.q('select[data-param=project]'); proj.value = 'Ace'; proj.dispatch('change')
+    await pickFav(t, 'Ace')
     await flush()
     t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
     t.q('[data-act=create-link]').click()
@@ -1209,5 +1248,100 @@ describe('设置页：修改管理口令', () => {
     t.q('#set-pw-form').dispatch('submit')
     await flush()
     assert.ok(t.q('#login-pw'))
+  })
+})
+
+describe('新建链接：项目目录选择器（type=dir）', () => {
+  async function openPicker(t: Awaited<ReturnType<typeof boot>>) {
+    t.q('[data-act=open-new]').click()
+    await flush()
+    t.q('#new-who').value = '产品经理壬'
+    t.q('[data-act=open-picker]').click()
+    await flush()
+    return t.q('[data-panel=dirs]')
+  }
+  const paths = (panel: FElement) => panel.querySelectorAll('.ap-dir').map((r) => r.getAttribute('data-path'))
+
+  it('面板结构：面包屑、git 标记；git 为 optional 时任何目录都能选；进入、回上级、过滤；选 git 仓库后出现分支', async () => {
+    const t = await boot()
+    const panel = await openPicker(t)
+    assert.equal(t.all('select[data-param=project]').length, 0, '项目不是下拉')
+    assert.equal(t.all('select[data-param=branch]').length, 0, '还没选目录，没有分支')
+    assert.ok(panel.visible)
+    // 只有一个根目录：直接进入；面包屑到根为止
+    assert.deepEqual(panel.querySelectorAll('.ap-crumb').map((x) => x.textContent), ['/r'])
+    assert.deepEqual(paths(panel), ['/r/Ace', '/r/notes', '/r/Other'])
+    const rows = panel.querySelectorAll('.ap-dir')
+    assert.deepEqual(rows.map((r) => r.querySelectorAll('.ap-gitbadge').length), [1, 0, 1])
+    assert.deepEqual(rows.map((r) => r.querySelector('[data-act=pick-dir]')!.disabled), [false, false, false], 'git 标记只是标记，不限制可选')
+    // 进入子目录、按名称过滤、回上级
+    rows[1].querySelector('[data-act=enter-dir]')!.click()
+    await flush()
+    assert.deepEqual(panel.querySelectorAll('.ap-crumb').map((x) => x.textContent), ['/r', 'notes'])
+    t.q('[data-dir-q]').type('repo')
+    await flush()
+    assert.deepEqual(paths(panel), ['/r/notes/repo2'])
+    t.q('[data-dir-q]').type('')
+    await flush()
+    panel.querySelector('.ap-crumb')!.click()
+    await flush()
+    assert.equal(panel.querySelectorAll('.ap-dir').length, 3)
+    // 选 git 仓库：显示目录名与完整路径，分支下拉出现并按该路径加载
+    panel.querySelectorAll('.ap-dir')[0].querySelector('[data-act=pick-dir]')!.click()
+    await flush()
+    assert.ok(!panel.visible)
+    assert.equal(t.q('[data-pick-name]').textContent, 'Ace')
+    assert.equal(t.q('[data-pick-full]').textContent, '/r/Ace')
+    assert.equal(t.all('select[data-param=branch]').length, 1)
+    assert.ok(t.w.calls.some((c) => c.method === 'GET' && c.path.startsWith('/scenarios/prd/options?param=branch') && c.path.includes('project=' + encodeURIComponent('/r/Ace'))))
+    t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
+    t.q('[data-act=create-link]').click()
+    await flush()
+    const post = t.w.calls.find((c) => c.method === 'POST' && c.path === '/links')!
+    assert.deepEqual(post.body.params, { project: '/r/Ace', branch: 'main' })
+    assert.match(t.q('#new-done').textContent, /（Ace · main）/)
+  })
+
+  it('选普通目录：没有分支下拉，提交里不带分支；从 git 仓库改选普通目录后分支消失且不提交', async () => {
+    const t = await boot()
+    const panel = await openPicker(t)
+    await pickFav(t, 'Ace')
+    t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
+    t.q('[data-act=open-picker]').click()
+    await flush()
+    t.q('.ap-dir[data-path=/r/notes] [data-act=pick-dir]').click()
+    await flush()
+    assert.equal(t.q('[data-pick-name]').textContent, 'notes')
+    assert.equal(t.all('select[data-param=branch]').length, 0)
+    t.q('[data-act=create-link]').click()
+    await flush()
+    const post = t.w.calls.find((c) => c.method === 'POST' && c.path === '/links')!
+    assert.deepEqual(post.body.params, { project: '/r/notes' })
+    assert.match(t.q('#new-done').textContent, /（notes）/)
+    void panel
+  })
+
+  it('场景声明 git 为 required：非 git 目录的「选这个目录」禁用且点击无效', async () => {
+    const t = await boot()
+    t.w.scenarios[0].params[0].git = 'required'
+    const panel = await openPicker(t)
+    const rows = panel.querySelectorAll('.ap-dir')
+    assert.deepEqual(rows.map((r) => r.querySelector('[data-act=pick-dir]')!.disabled), [false, true, false])
+    rows[1].querySelector('[data-act=pick-dir]')!.click()
+    await flush()
+    assert.match(t.q('[data-pick-name]').textContent, /选择目录/)
+    assert.ok(panel.visible)
+  })
+
+  it('建链接后列出工作区准备时跳过的条目', async () => {
+    const t = await boot()
+    await openPicker(t)
+    await pickFav(t, 'Ace')
+    t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
+    t.w.createResult = { removed_paths: ['.env', 'node_modules/', 'big.bin（超过单文件上限 50 MB）'] }
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.match(t.q('#new-skipped').textContent, /跳过了 3 项/)
+    assert.match(t.q('#new-skipped').textContent, /big\.bin/)
   })
 })

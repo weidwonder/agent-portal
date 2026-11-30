@@ -71,3 +71,12 @@ test('动作清单：没有声明为空串；有声明列出名字、说明与�
   assert.ok(text.includes('node cli.mjs action <动作名> --input <JSON 文件>'))
   assert.ok(text.includes('- a：甲事（超时 60 秒）') && text.includes('- b：乙事（超时 9 秒）'))
 })
+
+test('dir 参数：roots 必须是非空的绝对或 ~ 路径数组，git 只能是 required、optional、none', async () => {
+  const ok = await load({ params: [{ key: 'd', label: 'd', required: true, type: 'dir', roots: ['/a', '~/b'], git: 'none' }, { key: 'br', label: 'b', required: true, type: 'branch', depends_on: 'd' }] })
+  assert.equal(ok.get('x')!.params[0].type, 'dir')
+  assert.match(await problems({ params: [{ key: 'd', label: 'd', required: true, type: 'dir' }] }), /roots must be a non-empty array/)
+  assert.match(await problems({ params: [{ key: 'd', label: 'd', required: true, type: 'dir', roots: [] }] }), /roots must be a non-empty array/)
+  assert.match(await problems({ params: [{ key: 'd', label: 'd', required: true, type: 'dir', roots: ['rel/path'] }] }), /roots must be a non-empty array/)
+  assert.match(await problems({ params: [{ key: 'd', label: 'd', required: true, type: 'dir', roots: ['/a'], git: 'always' }] }), /git must be required, optional or none/)
+})

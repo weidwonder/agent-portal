@@ -2,11 +2,11 @@ import {
   advance, buildAnswers, canSend, goTo, initState, isAnswered, pickSingle, setNote, setOther, setText,
   toggleMulti, toggleOther, unansweredCount,
 } from '../inbox-logic.mjs'
-import { btn, fmtDayTime, h, icon, relTime, replace, showError, toast } from './util.mjs'
+import { btn, fmtDayTime, h, icon, projectLabel, relTime, replace, showError, toast } from './util.mjs'
 
 const PICK_DELAY_MS = 300
 
-const projectLine = (p) => (p ? [p.project, p.branch].filter(Boolean).join(' · ') : '')
+const projectLine = (p) => (p ? [projectLabel(p.project), p.branch].filter(Boolean).join(' · ') : '')
 function questionSummary(a) { return (a.questions || []).map((q) => q.question).join(' / ') }
 function answerSummary(a) {
   if (a.status === 'cancelled') return '（已取消）'

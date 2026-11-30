@@ -1,5 +1,5 @@
 import { ApiError } from '../api.mjs'
-import { append, btn, h, icon, modal, replace, showError, toast } from './util.mjs'
+import { append, btn, h, icon, modal, projectLabel, replace, showError, toast } from './util.mjs'
 
 const TTLS = [1, 7, 14, 30]
 // 四项用量上限：键与服务端 link.limits 一致。留空不带该项，走配置（或场景）里的默认值；每日回合数的默认是不限，占位文字写「不填即不限」。
@@ -60,13 +60,89 @@ export async function openNewLink(app, onCreated) {
     return app.api.scenarioOptions(selected.name, p.key, ctx)
   }
 
+  const gitOf = {} // dir 参数键 → 所选目录是否 git 仓库（决定依赖它的分支参数出不出现）
+
+  /**
+   * 目录选择器（type=dir）：按钮显示当前选中，点开是可浏览的面板——面包屑（到根为止）、子目录列表、名称过滤。
+   * git 仓库带「git 仓库」标记；git 声明为 required 时只有 git 仓库能选，否则任何目录都能选。
+   */
+  function dirPicker(p) {
+    const needGit = p.git === 'required'
+    const label = h('span', { class: 'ap-pick-name', 'data-pick-name': '' }, values[p.key] ? projectLabel(values[p.key]) : '选择目录…')
+    const full = h('span', { class: 'ap-pick-full ap-mono ap-muted', 'data-pick-full': '' }, values[p.key] || '')
+    const panel = h('div', { class: 'ap-dirpanel', 'data-panel': 'dirs', hidden: true })
+    const crumbs = h('div', { class: 'ap-crumbs' })
+    const here = h('div', { class: 'ap-dirhere' })
+    const filter = h('input', { class: 'ap-in', 'data-dir-q': '', placeholder: '在当前目录里按名称过滤', oninput: () => load(cur.path, filter.value.trim()) })
+    const rows = h('div', { class: 'ap-dirs', 'data-dirs': '' })
+    const cur = { path: null, rootsCount: 0, rootsOnly: null }
+    let seq = 0
+
+    const choose = (path, isGit) => {
+      values[p.key] = path
+      gitOf[p.key] = isGit
+      for (const q of selected.params) if (q.depends_on === p.key) delete values[q.key] // 换了目录，分支重选
+      panel.hidden = true
+      drawCard()
+    }
+    const pickBtn = (path, isGit) => {
+      const ok = !needGit || isGit
+      return btn('选这个目录', { cls: 'ap-pickdir', act: 'pick-dir', disabled: !ok, title: ok ? '' : '这里只能选 git 仓库', onclick: (ev) => { ev.stopPropagation(); choose(path, isGit) } })
+    }
+    const gitTag = (isGit) => (isGit ? h('span', { class: 'ap-gitbadge' }, 'git 仓库') : null)
+
+    function draw(d) {
+      cur.path = d.path
+      if (d.path === null) { cur.rootsCount = d.entries.length; cur.rootsOnly = d.entries[0] ? d.entries[0].path : null }
+      const trail = d.path === null ? [] : [...(cur.rootsCount > 1 ? [{ name: '全部根目录', path: '' }] : []), ...d.crumbs]
+      replace(crumbs, trail.map((c, i) => [i ? h('span', { class: 'ap-muted' }, ' / ') : null,
+        h('button', { class: 'ap-crumb', type: 'button', 'data-path': c.path, onclick: () => { filter.value = ''; load(c.path || null, '') } }, c.name)]))
+      replace(here, d.path === null ? h('span', { class: 'ap-muted ap-xs' }, '选择一个根目录开始浏览')
+        : [h('span', { class: 'ap-mono ap-xs', 'data-here': d.path }, d.path), gitTag(d.git), pickBtn(d.path, d.git)])
+      replace(rows, d.entries.map((e) => h('div', { class: 'ap-dir' + (e.git ? ' is-git' : ''), 'data-path': e.path },
+        h('button', { class: 'ap-dirname', type: 'button', 'data-act': 'enter-dir', onclick: () => { filter.value = ''; load(e.path, '') } }, icon('folder'), e.name),
+        gitTag(e.git),
+        pickBtn(e.path, e.git))),
+      d.entries.length === 0 ? h('div', { class: 'ap-muted ap-xs ap-sempty' }, filter.value ? '没有匹配的子目录' : '这个目录下没有子目录') : null,
+      d.truncated ? h('div', { class: 'ap-muted ap-xs', 'data-truncated': '' }, '子目录太多，只显示了前 ' + d.entries.length + ' 个；输入名称过滤可缩小范围') : null)
+    }
+
+    async function load(path, q, quiet = false) {
+      const mine = ++seq
+      try {
+        const d = await app.api.scenarioDirs(selected.name, p.key, path, q)
+        if (mine === seq) draw(d)
+        return true
+      } catch (e) { if (mine === seq && !quiet) showError(e); return false }
+    }
+
+    async function open() {
+      if (!panel.hidden) { panel.hidden = true; return }
+      panel.hidden = false
+      filter.value = ''
+      const v = values[p.key]
+      // 已选过：从它的上一级打开，方便换同级目录；上一级出了根就退回根目录列表
+      const parent = v ? v.replace(/\/[^/]+\/?$/, '') : ''
+      if (!parent || !(await load(parent, '', true))) await load(null, '')
+      // 只有一个根目录且还没选过：直接进去
+      if (cur.path === null && cur.rootsCount === 1) await load(cur.rootsOnly, '')
+    }
+
+    append(panel, [crumbs, here, h('div', { class: 'ap-input-search' }, filter), rows])
+    return [h('button', { class: 'ap-in ap-pickbtn', type: 'button', 'data-act': 'open-picker', 'data-param': p.key, title: values[p.key] || '', onclick: open }, icon('folder'), label, full), panel]
+  }
+
   function paramField(p) {
-    const wrap = h('div', {}, h('label', { class: 'ap-lab' }, p.label + (p.required ? ' *' : '')))
+    const dep = p.type === 'branch' && p.depends_on ? selected.params.find((x) => x.key === p.depends_on) : null
+    if (dep && dep.type === 'dir' && !gitOf[dep.key]) { delete values[p.key]; return null } // 所选目录不是 git 仓库：没有分支可选
+    const wrap = h('div', p.type === 'dir' ? { style: 'grid-column:1/-1' } : {}, h('label', { class: 'ap-lab' }, p.label + (p.required ? ' *' : '')))
     let input
-    if (p.type === 'string') {
+    if (p.type === 'dir') {
+      input = dirPicker(p)
+    } else if (p.type === 'string') {
       input = h('input', { class: 'ap-in', 'data-param': p.key, value: values[p.key] || '', oninput: (ev) => { values[p.key] = ev.target.value } })
     } else {
-      input = h('select', { class: 'ap-in', 'data-param': p.key, onchange: (ev) => { values[p.key] = ev.target.value; if (p.type === 'project') drawCard() } })
+      input = h('select', { class: 'ap-in', 'data-param': p.key, onchange: (ev) => { values[p.key] = ev.target.value } })
       const fill = (opts) => {
         replace(input, h('option', { value: '' }, '请选择'), opts.map((o) => h('option', { value: o, selected: values[p.key] === o }, o)))
         input.value = values[p.key] || ''
@@ -90,7 +166,7 @@ export async function openNewLink(app, onCreated) {
       c.artifacts.length ? h('div', {}, h('div', { class: 'ap-lab' }, '会产出'), h('ul', { class: 'ap-ul' }, c.artifacts.map((a) => h('li', {}, a)))) : null,
       c.notes.length ? h('div', {}, h('div', { class: 'ap-lab' }, '注意'), h('ul', { class: 'ap-ul' }, c.notes.map((a) => h('li', {}, a)))) : null,
       selected.params.length ? h('div', { class: 'ap-lab' }, '需要填写的参数') : null,
-      h('div', { class: 'ap-two' }, selected.params.map(paramField))))
+      h('div', { class: 'ap-two' }, selected.params.map(paramField).filter(Boolean))))
   }
 
   // 表单区就是弹层的 .ap-dbody（本身是纵向 flex、间距 8px），不再套一层。
@@ -154,13 +230,16 @@ export async function openNewLink(app, onCreated) {
     } finally { setBusy(false) }
   }
 
-  const doneWhere = () => [values.project, values.branch].filter(Boolean).join(' · ')
+  const doneWhere = () => selected.params.filter((p) => values[p.key] && ['dir', 'project', 'branch'].includes(p.type)).map((p) => (p.type === 'branch' ? values[p.key] : projectLabel(values[p.key]))).join(' · ')
 
   function showDone(res) {
+    const skipped = (res.link && res.link.removed_paths) || []
     const words = h('textarea', { class: 'ap-in ap-ta', id: 'new-words', readOnly: true }, res.words || '')
     words.value = res.words || ''
     replace(m.body,
       h('div', { class: 'ap-okline', id: 'new-done' }, icon('check-circle'), ' 链接已创建，工作区已准备好' + (doneWhere() ? '（' + doneWhere() + '）' : '')),
+      skipped.length ? h('div', { class: 'ap-note', id: 'new-skipped' }, h('div', {}, '准备工作区时跳过了 ' + skipped.length + ' 项（敏感文件、.git、node_modules、符号链接、超大文件与你追加排除的目录）：'),
+        h('div', { class: 'ap-mono ap-xs', style: 'white-space:pre-wrap;word-break:break-all' }, skipped.slice(0, 20).join('\n') + (skipped.length > 20 ? '\n……另有 ' + (skipped.length - 20) + ' 项' : ''))) : null,
       h('label', { class: 'ap-lab' }, '链接'), h('div', { class: 'ap-linkbox ap-mono', id: 'new-url' }, res.url),
       res.words ? [h('label', { class: 'ap-lab' }, '复制发给对方的话'), words,
         h('div', { class: 'ap-muted ap-xs' }, '这个链接是给对方的 AI 读的；对方自己用浏览器打开，只会看到一段提示和上面那句话。')]

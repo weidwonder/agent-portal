@@ -47,6 +47,12 @@ export function createApi({ fetchImpl = (...a) => globalThis.fetch(...a), base =
     scenarios: () => req('GET', '/scenarios'),
     scenarioOptions: (name, param, ctx = {}) =>
       req('GET', '/scenarios/' + enc(name) + '/options?' + new URLSearchParams({ param, ...ctx })),
+    scenarioDirs: (name, param, path, q) => {
+      const qs = new URLSearchParams({ param })
+      if (path) qs.set('path', path)
+      if (q) qs.set('q', q)
+      return req('GET', '/scenarios/' + enc(name) + '/dirs?' + qs)
+    },
     createLink: (body) => req('POST', '/links', body),
     listLinks: (status) => req('GET', '/links' + (status ? '?status=' + enc(status) : '')),
     linkDetail: (id) => req('GET', link(id)),

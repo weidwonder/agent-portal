@@ -1,5 +1,6 @@
 import { mkdir, rm, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { dataPaths } from '../store/paths.js'
 import type { MergePreview } from '../types/api.js'
 import type { PortalConfig } from '../types/config.js'
 import type { LinkRecord } from '../types/link.js'
@@ -7,6 +8,9 @@ import type { ScenarioManifest } from '../types/scenario.js'
 import { atomicWriteJson } from '../util/atomic.js'
 import { makeSkeleton } from './emptydir.js'
 import { cloneRepo, makeOrphanBaseline } from './gitclone.js'
+import { copyBack, copyPreview } from './copyback.js'
+import { copyDirectory } from './dircopy.js'
+import { resolveSource } from './dirs.js'
 import { mergeBack, mergePreview } from './mergeback.js'
 import type { PortAllocator } from './ports.js'
 import { purge } from './sensitive.js'
@@ -20,7 +24,7 @@ export interface WorkspaceInfo extends NonNullable<LinkRecord['workspace']> {
 }
 
 export type WorkspaceErrorCode =
-  | 'workspace_exists' | 'project_unknown' | 'clone_failed' | 'purge_failed' | 'port_exhausted' | 'write_failed'
+  | 'workspace_exists' | 'project_unknown' | 'clone_failed' | 'copy_failed' | 'purge_failed' | 'port_exhausted' | 'write_failed'
 
 /** prepare 失败；code 就是链接 prepare_error 的原因码。 */
 export class WorkspaceError extends Error {
@@ -38,7 +42,7 @@ export interface WorkspaceManager {
   /** 删除工作区并释放端口；调用方须已停掉会话。目录不存在也不报错。 */
   cleanup(link: LinkRecord): Promise<void>
   mergePreview(link: LinkRecord): Promise<MergePreview>
-  mergeBack(link: LinkRecord, digest: string): Promise<{ branch: string }>
+  mergeBack(link: LinkRecord, digest: string): Promise<{ branch: string; copied?: number }>
 }
 
 export interface WorkspaceDeps {
@@ -50,6 +54,7 @@ export interface WorkspaceDeps {
   scenario: (name: string) => ScenarioManifest | undefined
 }
 
+const MiB = 1024 * 1024
 const exists = (p: string): Promise<boolean> => stat(p).then(() => true, () => false)
 
 async function step<T>(code: WorkspaceErrorCode, fn: () => Promise<T> | T): Promise<T> {
@@ -80,15 +85,32 @@ export function createWorkspaceManager(deps: WorkspaceDeps): WorkspaceManager {
         if (m.workspace.kind === 'git-clone') {
           const project = link.params[m.workspace.project_param]
           const branch = link.params[m.workspace.branch_param]
-          if (project === undefined || !Object.hasOwn(cfg.projects, project)) throw new WorkspaceError('project_unknown', String(project))
+          const src = resolveSource(cfg, m, link.params)
+          if (!src.ok) throw new WorkspaceError('project_unknown', String(project))
           const repo = join(root, 'repo')
-          info.base_commit = await step('clone_failed', () => cloneRepo(cfg.projects[project].path, repo, branch))
+          const patterns = [...cfg.sensitive_patterns, ...link.exclude_paths]
           info.repo = repo
           info.project = project
-          info.base_branch = branch
-          info.removed_paths = await step('purge_failed', () => purge(repo, [...cfg.sensitive_patterns, ...link.exclude_paths]))
-          // 代理工作区的基线是清除后的孤儿提交；base_commit 记源仓库里的基线，合回时作父提交。
-          await step('clone_failed', () => makeOrphanBaseline(repo))
+          info.source = src.path
+          if (src.git) {
+            if (branch === undefined || branch === '') throw new WorkspaceError('clone_failed', 'missing branch')
+            info.source_kind = 'git'
+            info.base_commit = await step('clone_failed', () => cloneRepo(src.path, repo, branch))
+            info.base_branch = branch
+            info.removed_paths = await step('purge_failed', () => purge(repo, patterns))
+            // 代理工作区的基线是清除后的孤儿提交；base_commit 记源仓库里的基线提交，合回时作父提交。
+            await step('clone_failed', () => makeOrphanBaseline(repo))
+          } else {
+            // 普通目录：复制一份作工作区（跳过敏感文件、.git、node_modules、符号链接与超大文件），基线哈希留在门户数据目录。
+            info.source_kind = 'copy'
+            const r = await step('copy_failed', () => copyDirectory(src.path, repo, { patterns, maxFileBytes: cfg.link_limits.file_mb * MiB, maxTotalBytes: cfg.link_limits.disk_mb * MiB }))
+            info.removed_paths = r.skipped
+            await step('write_failed', async () => {
+              const f = dataPaths(deps.dataDir).linkFile(link.id, 'copy-base.json')
+              await mkdir(dirname(f), { recursive: true })
+              await atomicWriteJson(f, { files: r.baseline }, 0o600)
+            })
+          }
         }
         info.preview_port = await step('port_exhausted', () => deps.ports.allocate(link.id))
         await step('write_failed', () => atomicWriteJson(join(portal, 'agent.json'), {
@@ -105,7 +127,7 @@ export function createWorkspaceManager(deps: WorkspaceDeps): WorkspaceManager {
       await rm(rootOf(link.id), { recursive: true, force: true })
       deps.ports.release(link.id)
     },
-    mergePreview: (link) => mergePreview(deps, link),
-    mergeBack: (link, digest) => mergeBack(deps, link, digest),
+    mergePreview: (link) => (link.workspace?.source_kind === 'copy' ? copyPreview(deps, link) : mergePreview(deps, link)),
+    mergeBack: (link, digest) => (link.workspace?.source_kind === 'copy' ? copyBack(deps, link, digest) : mergeBack(deps, link, digest)),
   }
 }

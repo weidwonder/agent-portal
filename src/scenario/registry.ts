@@ -7,7 +7,7 @@ import { deliverablePatternProblem } from '../workspace/deliverables.js'
 import { compileForbidden, setForbiddenRules } from '../engine/forbidden.js'
 
 const REQUIRED_FILES = ['scenario.json', 'instruction.md', 'client.md']
-const PARAM_TYPES = ['project', 'branch', 'string', 'select']
+const PARAM_TYPES = ['project', 'branch', 'string', 'select', 'dir']
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isStr = (v: unknown): v is string => typeof v === 'string' && v !== ''
 export const ACTION_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/
@@ -67,6 +67,11 @@ function checkManifest(dirName: string, raw: unknown): string[] {
     if (!isRecord(p) || !isStr(p.key) || !PARAM_TYPES.includes(String(p.type))) { errs.push('invalid param entry'); continue }
     if (keys.has(p.key)) errs.push('duplicate param key: ' + p.key)
     keys.add(p.key)
+    if (p.type === 'dir') {
+      const roots = p.roots
+      if (!Array.isArray(roots) || roots.length === 0 || !roots.every((r) => isStr(r) && (r === '~' || r.startsWith('~/') || r.startsWith('/')))) errs.push('param ' + p.key + ': roots must be a non-empty array of absolute paths or ~ paths')
+      if (p.git !== undefined && !['required', 'optional', 'none'].includes(String(p.git))) errs.push('param ' + p.key + ': git must be required, optional or none')
+    }
   }
   const ws = raw.workspace
   if (!isRecord(ws) || (ws.kind !== 'git-clone' && ws.kind !== 'empty-dir')) errs.push('workspace.kind must be git-clone or empty-dir')

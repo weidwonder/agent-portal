@@ -20,8 +20,10 @@
       "key": "project",
       "label": "项目",
       "required": true,
-      "type": "project",
-      "help": "选择要写 PRD 的项目"
+      "type": "dir",
+      "roots": ["/path/to/projects"],
+      "git": "optional",
+      "help": "选择要写 PRD 的项目目录；git 仓库按分支工作，普通目录会复制一份"
     },
     {
       "key": "branch",
@@ -29,7 +31,7 @@
       "required": true,
       "type": "branch",
       "depends_on": "project",
-      "help": "代理在这个分支的副本上工作"
+      "help": "所选目录是 git 仓库时才出现，代理在这个分支的副本上工作"
     }
   ],
   "workspace": {

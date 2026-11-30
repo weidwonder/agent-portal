@@ -420,7 +420,7 @@ describe('prd 场景目录', () => {
     assert.equal(m.name, 'prd')
     assert.equal(m.title, 'PRD 与原型对话')
     assert.equal(m.summary, '产品经理和代理对话，写出 PRD 与可点击原型')
-    assert.deepEqual(m.params.map((p) => [p.key, p.type, p.depends_on]), [['project', 'project', undefined], ['branch', 'branch', 'project']])
+    assert.deepEqual(m.params.map((p) => [p.key, p.type, p.depends_on]), [['project', 'dir', undefined], ['branch', 'branch', 'project']])
     assert.deepEqual(m.workspace, { kind: 'git-clone', project_param: 'project', branch_param: 'branch' })
     assert.deepEqual(m.runner, { model: 'sonnet' })
     assert.deepEqual(m.access, { ro: ['{scenario_dir}/tools'] })
@@ -451,11 +451,14 @@ describe('prd 场景目录', () => {
     const t = await makeTmp('serve-tool-repo')
     try {
       const repo = await makeGitRepo(path.join(t.dir, 'proj'), { 'README.md': '# demo\n' })
-      const cfg = { projects: { self: { path: repo } } }
-      assert.deepEqual(r.validateParams(m, { project: 'self', branch: 'main' }, cfg), [], '存在的项目与分支通过')
-      const badBranch = r.validateParams(m, { project: 'self', branch: 'no-such-branch' }, cfg)
+      const cfg = { projects: {}, sensitive_patterns: ['.env*'] }
+      const local = JSON.parse(JSON.stringify(m)) as { params: { key: string; roots?: string[] }[] }
+      local.params.find((p) => p.key === 'project')!.roots = [t.dir] // 声明里的 roots 是开发机目录，这里换成临时目录
+      assert.deepEqual(r.validateParams(local, { project: repo, branch: 'main' }, cfg), [], 'roots 内的 git 仓库与分支通过')
+      const badBranch = r.validateParams(local, { project: repo, branch: 'no-such-branch' }, cfg)
       assert.equal(badBranch.length, 1); assert.match(badBranch[0], /branch not found/)
-      assert.ok(r.validateParams(m, { project: 'nope', branch: 'main' }, { projects: {} }).length > 0, '项目不在白名单被拒')
+      assert.deepEqual(r.validateParams(local, { project: path.join(t.dir) }, cfg), [], 'optional：普通目录可选且不带分支')
+      assert.ok(r.validateParams(local, { project: '/', branch: 'main' }, cfg).length > 0, 'roots 之外被拒')
     } finally { await t.cleanup() }
   })
 })
