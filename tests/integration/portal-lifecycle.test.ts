@@ -10,7 +10,7 @@ import type { PortalEvent } from '../../src/types/events.js'
 import { DwcStub } from '../helpers/dwcStub.js'
 import { previewProbePass } from '../../src/core/lifecycle.js'
 import { sampleRequest } from '../helpers/s3Env.js'
-import { drive, http, makeEnv, newLink, sleep, type Env, type NewLink } from '../helpers/portalEnv.js'
+import { drive, http, makeEnv, newLink, prdRequest, sleep, type Env, type NewLink } from '../helpers/portalEnv.js'
 
 const exists = (p: string): Promise<boolean> => access(p).then(() => true, () => false)
 const disk = async (e: Env, id: string): Promise<any> => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', id, 'link.json'), 'utf8'))
@@ -64,6 +64,19 @@ test('AC-033 / AC-060 到期、延期、收回、撤销与清理：延期有累�
     assert.ok(!(await exists(l.root)))
     const log = await readFile(join(e.cfg.data_dir, 'events.log'), 'utf8')
     assert.match(log, /expired/)
+  } finally { await e.close() }
+})
+
+test('建链接 limits.daily_turns：null 存为不限（不影响其余默认），0 与其余三项给 null 都 422', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e, { limits: { daily_turns: null } })
+    assert.equal(l.link.limits.daily_turns, null)
+    assert.equal(l.link.limits.disk_mb, e.cfg.link_limits.disk_mb)
+    for (const bad of [{ daily_turns: 0 }, { disk_mb: null }, { file_mb: 0 }]) {
+      const r = await e.api('POST', '/links', prdRequest({ limits: bad }))
+      assert.equal(r.status, 422, JSON.stringify(bad))
+    }
   } finally { await e.close() }
 })
 

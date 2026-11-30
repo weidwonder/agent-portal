@@ -188,7 +188,7 @@ export function createAskEngine(deps: EngineDeps): AskEngine {
   const applyUsageRestore = async (link: LinkRecord): Promise<boolean> => {
     if (!link.paused) return false
     const key = LIMIT_KEY[link.paused.reason]
-    await stores.links.update(link.id, (l) => { l.limits[key] *= 2; delete l.paused })
+    await stores.links.update(link.id, (l) => { const v = l.limits[key]; if (v != null) l.limits[key] = v * 2; delete l.paused })
     const u = await stores.usage.get(link.id)
     if (u.paused_reason !== undefined) { delete u.paused_reason; await stores.usage.save(link.id, u) }
     return true

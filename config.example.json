@@ -95,7 +95,7 @@
     "pdf"
   ],
   "link_limits": {
-    "daily_turns": 50,
+    "daily_turns": null,
     "disk_mb": 2048,
     "file_mb": 50,
     "exchange_mb": 500

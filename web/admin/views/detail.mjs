@@ -12,7 +12,14 @@ const USAGE = { daily_turns: '当日回合数', disk: '磁盘', file_size: '单�
 /** 链接详情：对话（对方靠左，代理与管理员靠右）、代理与会话、产物、往来文件、操作。 */
 export async function renderDetail(app, id) {
   let d = await app.api.linkDetail(id)
-  const chat = h('div', { class: 'ap-chat', id: 'ap-chat' })
+  // 对话区是整列一屏高的独立滚动容器：消息列表在 chat 里滚动，插话框固定在底部。
+  // pinned：管理员停在底部附近（含刚打开时）。新消息只在 pinned 时自动跟随，否则亮「有新消息」提示。
+  let pinned = true
+  let lastSeq = -1
+  const nearBottom = () => chat.scrollTop + chat.clientHeight >= chat.scrollHeight - 40
+  const toEnd = () => { chat.scrollTop = chat.scrollHeight; pinned = true; newHint.hidden = true }
+  const chat = h('div', { class: 'ap-chat', id: 'ap-chat', onscroll: () => { pinned = nearBottom(); if (pinned) newHint.hidden = true } })
+  const newHint = h('button', { class: 'ap-newmsg', id: 'ap-newmsg', type: 'button', hidden: true, onclick: () => toEnd() }, icon('arrow-right'), '有新消息')
   const banner = h('div', { class: 'ap-banner', id: 'ap-banner', hidden: true })
   const pausedBar = h('div', { class: 'ap-banner', id: 'ap-paused', hidden: true })
   const progress = h('div', { class: 'ap-card ap-progress', id: 'ap-progress', hidden: true })
@@ -21,7 +28,7 @@ export async function renderDetail(app, id) {
     const text = say.value.trim()
     if (!text) return
     sayBtn.disabled = true
-    try { await app.api.say(id, text); say.value = ''; await reload() } catch (e) { showError(e) } finally { sayBtn.disabled = false }
+    try { await app.api.say(id, text); say.value = ''; pinned = true; await reload() } catch (e) { showError(e) } finally { sayBtn.disabled = false }
   } })
   const side = h('aside', { class: 'ap-side', id: 'ap-side' })
 
@@ -52,9 +59,13 @@ export async function renderDetail(app, id) {
   }
 
   function drawChat() {
-    const atBottom = chat.scrollTop + chat.clientHeight >= chat.scrollHeight - 40
+    const top = d.messages.reduce((n, m) => Math.max(n, m.seq), -1)
+    const fresh = lastSeq >= 0 && top > lastSeq
+    lastSeq = top
+    const keep = chat.scrollTop
     replace(chat, d.messages.map(msgEl))
-    if (atBottom) chat.scrollTop = chat.scrollHeight
+    if (pinned) toEnd()
+    else { chat.scrollTop = keep; if (fresh) newHint.hidden = false }
   }
 
   function drawBanners() {
@@ -217,8 +228,8 @@ export async function renderDetail(app, id) {
 
   function kv(k, ...v) { return h('div', {}, h('dt', {}, k), h('dd', {}, v)) }
 
-  /** 标题栏右侧：状态徽章（原型里详情页的标题栏是返回键 + 标题 + 状态）。 */
-  const barBadge = h('span', { id: 'ap-detail-badge' })
+  /** 标题栏：状态徽章紧跟标题（原型里详情页的标题栏是返回键 + 标题 + 状态，退出键在最右）。 */
+  const barBadge = h('span', { class: 'ap-bar-badges', id: 'ap-detail-badge' })
   function drawBar() {
     replace(barBadge, d.link.self_test ? h('span', { class: 'ap-badge ap-b-help ap-mtag' }, '自测') : null, badge(d.display_status, d.link.paused), modeTag(d.link.mode), queueTag(d.queued))
   }
@@ -236,11 +247,12 @@ export async function renderDetail(app, id) {
   return {
     bare: true,
     barTitle: [btn('返回', { icon: 'arrow-left', cls: 'ap-sm', act: 'back', onclick: () => app.go('#/links') }),
-      h('span', { id: 'detail-title' }, '　' + d.link.label + (d.link.params && d.link.params.branch ? ' · ' + d.link.params.branch : ''))],
-    headerExtra: barBadge,
-    el: h('div', { class: 'status is-default' },
+      h('span', { id: 'detail-title' }, '　' + d.link.label + (d.link.params && d.link.params.branch ? ' · ' + d.link.params.branch : '')),
+      barBadge],
+    mounted: toEnd,
+    el: h('div', { class: 'status is-default ap-detailview' },
       h('div', { class: 'ap-split' },
-        h('div', { class: 'ap-chatcol' }, progress, banner, pausedBar, chat, h('div', { class: 'ap-composer' }, say, sayBtn)),
+        h('div', { class: 'ap-chatcol' }, progress, banner, pausedBar, h('div', { class: 'ap-chatwrap' }, chat, newHint), h('div', { class: 'ap-composer' }, say, sayBtn)),
         side)),
     onEvent: (e) => { if ((e.type === 'link_updated' || e.type === 'message') && e.link_id === id) reload() },
     onResync: reload,

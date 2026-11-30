@@ -112,7 +112,8 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     if (!core.runners().kinds().includes(req.runner)) errors.push('runner not available: ' + String(req.runner))
     if (req.self_test && !cfg.allow_unconfined) errors.push('self_test requires allow_unconfined')
     for (const [k, v] of Object.entries(req.limits ?? {})) {
-      if (!LIMIT_KEYS.includes(k as keyof LinkLimits) || !Number.isInteger(v) || (v as number) < 1) errors.push('invalid limit: ' + k)
+      const unlimited = k === 'daily_turns' && v === null // 每日回合数 null 表示不限
+      if (!LIMIT_KEYS.includes(k as keyof LinkLimits) || (!unlimited && (!Number.isInteger(v) || (v as number) < 1))) errors.push('invalid limit: ' + k)
     }
     const exclude = (req.exclude_paths ?? []).map((p) => (typeof p === 'string' ? p.trim() : '')).filter(Boolean)
     if (exclude.some((p) => p.includes('..') || p.startsWith('/'))) errors.push('exclude_paths must be relative paths inside the project')

@@ -34,7 +34,7 @@ export interface AdminDeps {
   /** 覆盖「恢复暂停」的默认实现（答复暂停求助「恢复并提高上限」）。 */
   unpause?: (id: LinkId) => Promise<void>
   /** GET /me 返回给管理台的能力开关：是否允许建自测链接、直接 claude 运行器是否可选；缺省都为 false。 */
-  capabilities?: () => { allow_unconfined: boolean; claude_enabled: boolean; link_limits?: { daily_turns: number; disk_mb: number; file_mb: number; exchange_mb: number } }
+  capabilities?: () => { allow_unconfined: boolean; claude_enabled: boolean; link_limits?: { daily_turns: number | null; disk_mb: number; file_mb: number; exchange_mb: number } }
   /** 把新口令散列写进配置文件并让运行中的服务改用它；未提供时 POST /password 回 501。抛错表示没存上。 */
   persistPasswordHash?: (hash: string) => Promise<void>
   /** 往全局 events.log 追加一行；不得带口令或散列。出错只忽略，不影响请求结果。 */

@@ -299,8 +299,23 @@
 .ap-linkbox{padding:9px 12px;background:var(--muted);border-radius:6px}
 .ap-split{display:grid;grid-template-columns:1fr 340px;gap:16px;flex:1;min-height:0}
 .ap-split2{display:grid;grid-template-columns:1fr 300px;gap:16px;flex:1;min-height:0}
-.ap-chatcol{display:flex;flex-direction:column;gap:10px;min-width:0}
-.ap-chat{display:flex;flex-direction:column;gap:10px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:14px;max-height:520px;overflow-y:auto}
+.ap-chatcol{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0}
+.ap-chatwrap{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.ap-chat{display:flex;flex-direction:column;gap:10px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:14px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.ap-newmsg{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border:1px solid var(--border);border-radius:999px;background:var(--primary);color:var(--primary-foreground,#fff);font:inherit;font-size:12.5px;cursor:pointer;box-shadow:var(--shadow-md)}
+.ap-newmsg .icon{transform:rotate(90deg)}
+.app-title .ap-bar-badges{display:inline-flex;align-items:center;gap:8px;margin-left:12px;vertical-align:middle}
+/* 详情页：整列一屏高（视口减标题栏），对话在区内滚动、插话框贴底；右栏自己滚动。 */
+.device:has(.ap-detailview){height:100vh;min-height:0}
+.ap-detailview .ap-split{grid-template-rows:minmax(0,1fr)}
+.ap-detailview .ap-side{overflow-y:auto;min-height:0;overscroll-behavior:contain}
+@media (max-width:900px){
+  /* 窄屏：单列，页面整体滚动；对话列固定一屏高、只有它自己的列表滚动，右栏接在下面随页面走。 */
+  .device:has(.ap-detailview){height:auto;min-height:100vh}
+  .ap-detailview .ap-split{grid-template-columns:minmax(0,1fr);grid-template-rows:none}
+  .ap-detailview .ap-chatcol{height:calc(100vh - 110px);min-height:360px}
+  .ap-detailview .ap-side{overflow:visible}
+}
 .ap-msg{max-width:82%;padding:8px 12px;border-radius:10px;font-size:13.5px;line-height:1.6;border:1px solid var(--border);background:var(--card)}
 .ap-mhead{display:flex;gap:8px;font-size:12px;margin-bottom:2px}
 .ap-m-user{align-self:flex-start;background:var(--card)}
@@ -311,7 +326,7 @@
 .ap-thumb{display:inline-flex;align-items:center;gap:8px;margin-top:6px;padding:4px 8px 4px 4px;border:1px solid var(--border);border-radius:6px;background:var(--card);font-size:12px;color:var(--muted-foreground)}
 .ap-thsvg{width:60px;height:40px;background:var(--muted);border-radius:4px}
 .th-a{fill:none;stroke:var(--muted-foreground);stroke-width:2}.th-b{fill:color-mix(in srgb,var(--success) 25%,white);stroke:var(--success);stroke-width:2}.th-l{fill:none;stroke:var(--muted-foreground);stroke-width:2}
-.ap-composer{display:flex;gap:8px;align-items:flex-end}
+.ap-composer{display:flex;gap:8px;align-items:flex-end;flex:none}
 .ap-side{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ap-kv{margin:0;display:flex;flex-direction:column;gap:8px;font-size:13px}.ap-kv>div{display:grid;grid-template-columns:82px 1fr;gap:8px}.ap-kv dt{color:var(--muted-foreground)}.ap-kv dd{margin:0;word-break:break-all}
 .ap-item{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);font-size:13px}.ap-item:last-child{border-bottom:0}.ap-item>div{flex:1;min-width:0}

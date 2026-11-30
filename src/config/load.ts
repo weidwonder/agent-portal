@@ -32,7 +32,7 @@ function defaults(): Json {
       '.env*', '.secrets/', '*.pem', '*.key', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'id_dsa*', 'credentials*', '*.p12', '*.pfx', '*.jks', '*.keystore', '.npmrc', '.netrc', '.pypirc', '.git-credentials', '.aws/', '.ssh/', '.docker/config.json',
     ],
     doc_extensions: ['md', 'html', 'htm', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'pdf'],
-    link_limits: { daily_turns: 50, disk_mb: 2048, file_mb: 50, exchange_mb: 500 },
+    link_limits: { daily_turns: null, disk_mb: 2048, file_mb: 50, exchange_mb: 500 },
     limits: {
       max_active_turns: null, turn_minutes: 30, inbox_files: 200, max_total_days: 90,
       ask_cli_wait_seconds: 100, ask_reminder_minutes: 10, ask_escalate_minutes: 30, takeover_idle_minutes: 30,

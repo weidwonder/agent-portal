@@ -41,7 +41,8 @@ export function validateConfig(c: PortalConfig): string[] {
       e.push('projects.' + name + ': path 必须是已存在的 git 仓库（' + String(p?.path) + '）')
     }
   }
-  for (const k of ['daily_turns', 'disk_mb', 'file_mb', 'exchange_mb'] as const) {
+  if (c.link_limits.daily_turns != null && !isPosInt(c.link_limits.daily_turns)) e.push('link_limits.daily_turns: 必须是正整数或 null（不填即不限）')
+  for (const k of ['disk_mb', 'file_mb', 'exchange_mb'] as const) {
     if (!isPosInt(c.link_limits[k])) e.push('link_limits.' + k + ': 必须是正整数')
   }
   const lim = c.limits
