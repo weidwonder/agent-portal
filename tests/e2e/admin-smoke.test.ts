@@ -460,7 +460,7 @@ describe('管理台冒烟', () => {
     } finally { if (orig) Object.defineProperty(globalThis, 'navigator', orig); else delete (globalThis as any).navigator }
   })
 
-  it('彻底删除（AC-077）：详情页按钮只在已收回、已过期、准备失败出现；确认层写明删什么、不可恢复；取消不调接口，确认调 DELETE 并回一览', async () => {
+  it('彻底删除（AC-078）：详情页按钮只在已收回、已过期、准备失败出现；确认层写明删什么、不可恢复；取消不调接口，确认调 DELETE 并回一览', async () => {
     const t = await boot()
     await t.go('#/links/lk_00000001')
     assert.equal(doc.body.querySelector('[data-act=purge]'), null, '进行中的链接没有彻底删除')
@@ -486,7 +486,7 @@ describe('管理台冒烟', () => {
     assert.equal(t.b.log.hash, '#/links', '删除后回一览')
   })
 
-  it('彻底删除（AC-077）：一览「清除已结束的链接…」——列名单、按状态勾选，确认只带名单内的编号；可勾「已清理」；单条失败留在弹窗里列出原因', async () => {
+  it('彻底删除（AC-078）：一览「清除已结束的链接…」——列名单、按状态勾选，确认只带名单内的编号；可勾「已清理」；单条失败留在弹窗里列出原因', async () => {
     const w = makeWorld()
     const base = w.rows[3] // dddd：已过期
     w.rows[3] = { ...base, status: 'expired' }
@@ -523,7 +523,7 @@ describe('管理台冒烟', () => {
     assert.ok(t.q('.ap-modal'))
   })
 
-  it('彻底删除（AC-077）：一览没有已结束或准备失败的链接时不显示入口，切到「已过期 / 已收回」视图总有入口', async () => {
+  it('彻底删除（AC-078）：一览没有已结束或准备失败的链接时不显示入口，切到「已过期 / 已收回」视图总有入口', async () => {
     const w = makeWorld(); w.rows.pop()
     const t = await boot({ world: w })
     assert.equal(t.q('[data-act=open-purge]').visible, false)

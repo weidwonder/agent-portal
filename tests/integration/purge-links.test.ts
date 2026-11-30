@@ -8,7 +8,7 @@ import { dataPaths } from '../../src/store/paths.js'
 import type { LinkRecord } from '../../src/types/link.js'
 import { drive, http, makeEnv, newLink, type Env, type NewLink } from '../helpers/portalEnv.js'
 
-// 彻底删除（FR-057 / AC-075）：状态门禁、数据与令牌、在跑会话先停后删、批量部分失败、留痕。
+// 彻底删除（FR-058 / AC-076）：状态门禁、数据与令牌、在跑会话先停后删、批量部分失败、留痕。
 
 const exists = (p: string): Promise<boolean> => access(p).then(() => true, () => false)
 const linkDir = (e: Env, id: string): string => join(e.cfg.data_dir, 'links', id)
@@ -25,7 +25,7 @@ async function populate(e: Env, l: NewLink): Promise<void> {
   await writeFile(join(l.root, 'inbox', '0001-a.txt'), 'in'); await writeFile(join(l.root, 'preview', 'index.html'), '<p>x</p>')
 }
 
-test('AC-075 状态门禁：进行中、准备中一律 409 且什么都不删；不存在 404', async () => {
+test('AC-076 状态门禁：进行中、准备中一律 409 且什么都不删；不存在 404', async () => {
   const e = await makeEnv()
   try {
     const l = await newLink(e); await populate(e, l)
@@ -41,7 +41,7 @@ test('AC-075 状态门禁：进行中、准备中一律 409 且什么都不删�
   } finally { await e.close() }
 })
 
-test('AC-075 彻底删除：目录与工作区消失、端口登记释放、令牌 410、一览与详情不再出现、留痕；场景数据与项目文件不动', async () => {
+test('AC-076 彻底删除：目录与工作区消失、端口登记释放、令牌 410、一览与详情不再出现、留痕；场景数据与项目文件不动', async () => {
   const e = await makeEnv()
   try {
     const l = await newLink(e, { label: '要删的甲' }); await populate(e, l)
@@ -78,7 +78,7 @@ test('AC-075 彻底删除：目录与工作区消失、端口登记释放、令�
   } finally { await e.close() }
 })
 
-test('AC-075 已过期与准备失败的链接同样可删（准备失败时工作区可能不完整）', async () => {
+test('AC-076 已过期与准备失败的链接同样可删（准备失败时工作区可能不完整）', async () => {
   const e = await makeEnv()
   try {
     const a = await newLink(e); const b = await newLink(e)
@@ -91,7 +91,7 @@ test('AC-075 已过期与准备失败的链接同样可删（准备失败时工�
   } finally { await e.close() }
 })
 
-test('AC-075 仍有在跑的会话：先停会话、托管服务与宿主动作，再删；会话停不下来则 409 且什么都不删', async () => {
+test('AC-076 仍有在跑的会话：先停会话、托管服务与宿主动作，再删；会话停不下来则 409 且什么都不删', async () => {
   const e = await makeEnv()
   try {
     const l = await newLink(e)
@@ -119,7 +119,7 @@ test('AC-075 仍有在跑的会话：先停会话、托管服务与宿主动作�
   } finally { await e.close() }
 })
 
-test('AC-076 批量：只接受三种状态；ids 钉住范围；单条失败进失败清单、不影响其他；进行中的链接不受影响', async () => {
+test('AC-077 批量：只接受三种状态；ids 钉住范围；单条失败进失败清单、不影响其他；进行中的链接不受影响', async () => {
   const e = await makeEnv()
   try {
     // 端口池只有 4 个：先建四条，戊等甲释放端口后再建
@@ -152,7 +152,7 @@ test('AC-076 批量：只接受三种状态；ids 钉住范围；单条失败进
   } finally { await e.close() }
 })
 
-test('AC-075 令牌清单：清单损坏不影响未知令牌（仍 401 并计入限流）；已删令牌连发不计入限流；并发删除两条都落盘；非法编号 404', async () => {
+test('AC-076 令牌清单：清单损坏不影响未知令牌（仍 401 并计入限流）；已删令牌连发不计入限流；并发删除两条都落盘；非法编号 404', async () => {
   const e = await makeEnv()
   try {
     const a = await newLink(e); const b = await newLink(e)
@@ -170,7 +170,7 @@ test('AC-075 令牌清单：清单损坏不影响未知令牌（仍 401 并计�
   } finally { await e.close() }
 })
 
-test('AC-075 令牌清单冷启动并发：全新 store 同时删两条，两个散列都在', async () => {
+test('AC-076 令牌清单冷启动并发：全新 store 同时删两条，两个散列都在', async () => {
   const e = await makeEnv()
   try {
     const l = await newLink(e); const rec = (await e.portal.core.stores.links.get(l.id)) as LinkRecord
@@ -183,7 +183,7 @@ test('AC-075 令牌清单冷启动并发：全新 store 同时删两条，两个
   } finally { await e.close() }
 })
 
-test('AC-075 删除中途失败：链接转 cleaned，不能再恢复或延期，再删一次成功；事件日志记 purge_failed', async () => {
+test('AC-076 删除中途失败：链接转 cleaned，不能再恢复或延期，再删一次成功；事件日志记 purge_failed', async () => {
   const e = await makeEnv()
   try {
     const l = await newLink(e); await populate(e, l)
