@@ -97,7 +97,9 @@ test('接管等待期间回合收尾追加的改写要求已过期：不折叠�
     await clientSay(s.e, s.token, '开始')
     await sleep(100)
     assert.equal((await s.e.api('POST', '/links/' + s.id + '/takeover', {})).status, 200)
-    await drive(s.e, async () => (await s.e.portal.core.stores.links.get(s.id))!.mode === 'manual', { what: '转人工接管' })
+    // 转 manual 与处置待发条目在同一次回合收尾里先后发生：等两步都完成再断言，免得读到中间状态
+    await drive(s.e, async () => (await s.e.portal.core.stores.links.get(s.id))!.mode === 'manual'
+      && (await s.e.portal.core.stores.queue.read(s.id)).some((i) => i.solo && i.status !== 'pending'), { what: '转人工接管并处置改写要求' })
     const q = await s.e.portal.core.stores.queue.read(s.id)
     const solo = q.filter((i) => i.solo)
     assert.equal(solo.length, 1)

@@ -92,6 +92,9 @@ describe('say', () => {
   it('缺文字退出 2', async () => {
     await setup()
     assert.equal((await runCli(['say'], { cwd })).code, 2)
+    const split = await runCli(['say', '--text', '好的，我去查', '2026', '年的文件'], { cwd })
+    assert.equal(split.code, 2, '参数值没加引号被拆开时报错，不静默截断')
+    assert.match(split.stderr, /多出参数：2026 年的文件/)
   })
 })
 

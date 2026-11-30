@@ -281,14 +281,21 @@ async function cmdWhoami(cfg) {
   out('可用命令：' + COMMANDS.join('、'))
 }
 
+/** 各命令允许的裸参数个数（其余命令为 0）。 */
+const POSITIONALS = { 'send-file': 1, action: 1 }
+
 const HANDLERS = { ask: cmdAsk, say: cmdSay, 'send-file': cmdSendFile, register: cmdRegister, event: cmdEvent, action: cmdAction, status: cmdStatus, notice: cmdNotice, whoami: cmdWhoami }
 
 async function main() {
   const [sub, ...rest] = process.argv.slice(2)
   const handler = HANDLERS[sub]
   if (!handler) throw new Exit(1, '用法：portal.mjs <' + COMMANDS.join('|') + '> …')
+  const args = parseArgs(rest)
+  // 多出来的裸参数几乎都是参数值含空格却没加引号，被 shell 拆开了；照收会把文字静默截断，所以直接报错让调用方重来。
+  const maxPos = POSITIONALS[sub] ?? 0
+  if (args.pos.length > maxPos) throw new Exit(2, '多出参数：' + args.pos.slice(maxPos).join(' ') + '。参数值里有空格时要整体加引号，长文字改用 --text-file <文件>')
   const cfg = await findConfig()
-  await handler(cfg, parseArgs(rest))
+  await handler(cfg, args)
 }
 
 main().then(() => process.exit(0), (e) => {
