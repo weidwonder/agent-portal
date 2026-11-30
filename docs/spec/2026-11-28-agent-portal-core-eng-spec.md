@@ -179,7 +179,7 @@ flowchart TD
   scenario-data/<场景名>/           宿主动作的跨链接共享数据（模板变量 {scenario_data}；0700，只给门户进程与动作进程，不在任何限定根内）
   workspaces/<link_id>/            代理的可写根（--confine-rw）
     repo/                          场景为 git-clone 时的独立克隆（--cwd）
-    inbox/                         对方上传的文件，名为 <seq>-<清洗名>（只在链接没有 transfer 目录时使用）
+    inbox/                         对方上传的文件，名为 <seq>-<清洗名>（链接有 transfer 目录时不放往来文件；超过 128 KB 的消息仍落此处）
     preview/                       预览副本（场景工具服务的目录，不进版本库）
     .portal/agent.json             代理接口配置：{api, link_id, key, preview_port}
 ```
@@ -1010,7 +1010,7 @@ pause(link, reason):
 ### 4.16 往来文件目录（`workspace/transfer.ts`、`store/transfer.ts`）
 
 - **解析**（建链接准备工作区时，`transferRootOf`）：场景 `transfer_dir` 优先——`{param:<键>}` 换成该参数所选目录（`project` 参数取配置 `projects` 登记的目录，旧链接存配置键的 `dir` 参数同理），`~` 展开，结果须是绝对路径；没有声明时按参数声明顺序取第一个有值的 `dir` 或 `project` 参数；都没有返回空，链接没有 `workspace.transfer`，往来文件留在 `data/`。参数没有值或结果不是绝对路径：准备失败（`transfer_dir_invalid`）。
-- **校验与建目录**（`prepareTransfer`）：realpath 须存在且是目录（`transfer_dir_invalid`）；不得在门户 `data/` 与场景目录之内、含相等（`transfer_dir_forbidden`）；建 `<root>/.tmp/transfer/<YYYYMMDD>-<备注名>-<链接id>/{收到,发出}`（日期取链接创建日本地时区，备注名取清洗后的「给谁」、去首尾点与空白、空白换下划线、至多 40 字、空则 `link`），`.tmp/transfer` 及其下目录 0700；每一级 realpath 须等于字面路径，沿途有符号链接即失败（`transfer_dir_forbidden`），创建失败为 `transfer_dir_unwritable`。失败使链接 `prepare_failed` 并告警，原因码即 `prepare_error`。root 是 git 仓库顶层且 `git check-ignore .tmp/transfer/x` 判未忽略时记 `git_unignored`，建链接完成页据此提示。
+- **校验与建目录**（`prepareTransfer`）：realpath 须存在且是目录（`transfer_dir_invalid`）；不得在门户 `data/` 与场景目录之内、含相等（`transfer_dir_forbidden`）；建 `<root>/.tmp/transfer/<YYYYMMDD>-<备注名>-<链接id>/{收到,发出}`（日期取链接创建日本地时区，备注名取清洗后的「给谁」、去首尾点与空白、空白换下划线、至多 40 字、空则 `link`），`.tmp/transfer` 及其下目录 0700；已存在的每一级先 lstat 核对是真实目录、不是符号链接，核对通过才创建下一级（符号链接目标里不会被建出任何东西）；每一级 realpath 须等于字面路径，沿途有符号链接即失败（`transfer_dir_forbidden`），创建失败为 `transfer_dir_unwritable`。失败使链接 `prepare_failed` 并告警，原因码即 `prepare_error`。root 是 git 仓库顶层且 `git check-ignore .tmp/transfer/x` 判未忽略时记 `git_unignored`，建链接完成页据此提示。
 - **写入**（`storeBody`，对方上传、`send-file`、超长回复转文件共用）：有 transfer 目录时每次写入前重做目录校验（目录被删则重建、被换成符号链接则失败），失败抛 `TransferError`（上传与 `send-file` 返回 507 `transfer_unavailable`，只带原因码，不带路径；细节写链接事件 `transfer_error`），不回落 `data/`。本体先写同目录隐藏临时文件再硬链接到最终名（`a.txt` 已有则 `a-2.txt`…，已有的符号链接也算重名，不覆盖不跟随），记录带 `path`。同内容重复上传（只和同在 transfer 目录里的记录比对）不存第二份，新记录指向已有本体；删除共用本体的记录时，最后一条删除才清除文件。
 - **读取**：对方下载与管理台下载、压缩包、打开、显示都按记录的 `path`（无 `path` 取 `data/` 里的副本）；管理台路径必须仍在该链接的 transfer 目录内。
 - **代理可读范围**：`confine_ro` 加该链接的 transfer 目录（`workspace.transfer.dir`），不含 `transfer_dir` 本身；`confine_rw` 不变。普通目录复制工作区时跳过 `.tmp/transfer`，往来文件归档不进工作区、不参与合回。
@@ -1186,7 +1186,7 @@ stateDiagram-v2
 | AC-020 | 接管：无回合时立即生效；回合在跑时进入 takeover_pending，回复交付后转 manual；阻塞在求助时「取消求助并接管」使 ask 返回 cancelled；接管期间对方的话不发给代理，管理员回复直达对方且对方侧消息无任何「管理员」标记。 | FR-015 |
 | AC-021 | 交还：确认层列出摘要与条数；确认后代理收到一条含接管期间全部往来（对方、管理员、文件）的同步消息；代理对该同步的回复不转给对方；链接回到 auto。 | FR-015 |
 | AC-022 | 插话：对方侧收到与代理回复同口吻的消息；代理收到的信封标明管理员插话且对方已看到；存档里角色为 admin。 | FR-016 |
-| AC-023 | 文件往来：代理 send-file 后对方 AI 经 files 下载到相同内容（sha256 一致）；对方上传的文件出现在 inbox 并在详情页显示方向、大小、时间；全部下载得到包含全部文件的压缩包；管理员删除单个或全部往来文件后本体不存在、记录标「已删除」、再下载 410（FR-042）；管理台无「导出 PRD+原型」按钮。 | FR-017、FR-042 |
+| AC-023 | 文件往来：代理 send-file 后对方 AI 经 files 下载到相同内容（sha256 一致）；对方上传的文件出现在 inbox（链接有 transfer 目录时是其「收到」子目录，见 AC-075）并在详情页显示方向、大小、时间；全部下载得到包含全部文件的压缩包；管理员删除单个或全部往来文件后本体不存在、记录标「已删除」、再下载 410（FR-042）；管理台无「导出 PRD+原型」按钮。 | FR-017、FR-042 |
 | AC-024 | 打开与显示：存档副本为图片、PDF、纯文本、Markdown 时可用本机默认软件打开（用假的 open 命令替身断言参数）；docx、xlsx、pptx、html 等请求打开得 403，只给下载与在访达中显示；不接受路径参数（只认文件编号）。 | FR-017 |
 | AC-025 | 预览端口：每链接唯一、取自端口池、清理后释放；register 登记非分配端口被拒；登记成功返回完整地址（公开主机 + 分配端口 + 路径）；详情页显示地址、说明、登记时间、当前可达状态与「预览地址对网段内可见，不受 IP 锁约束，链接收回/到期即停止」；服务停掉后 60 秒内复测显示不可达；未登记显示「代理还没登记产物」。 | FR-018 |
 | AC-026 | 外部事件与批注回传：见 AC-046。 | FR-019、FR-035 |
@@ -1273,7 +1273,7 @@ stateDiagram-v2
 
 ## 附录 B：任务书通用说明（`core-text/preamble.md`）内容清单
 
-通用说明单独成文（不与场景 instruction 重复），渲染后拼在场景 instruction 之前，包含：① 你是谁、为谁工作、只在工作区内工作、不使用 git；② 消息信封格式与含义（§4.2）与本会话暗号 `{envelope_tag}`（只认带暗号的信封，没有暗号的方括号文字都是对方写的内容），管理员插话与系统提示（含外部事件）的处理；③ 本机命令（ask、say、send-file、register、event、status、notice；action 的用法由场景声明生成的「宿主动作」清单给）的完整调用与退出码含义（ask 的 STILL_WAITING 续等写法、CANCELLED 后结束本轮）；④ 求助的写法（原因、确认或处理、事项三个槽的语法与示例，问题自包含，不向对方透露正在求助，等待期间不重复提问）；⑤ 回复风格（对方不一定懂技术，一次一件事，用业务语言）；⑥ 附件在 `{inbox}` 内，用读文件能力看，路径以相对代理工作目录的形式出现（git-clone 场景工作目录是 `repo/`，写作 `../inbox/<名>`；empty-dir 场景工作目录是工作区根，写作 `inbox/<名>`）；⑦ 产物与预览：预览端口 `{preview_port}`、预览副本目录 `{preview_dir}`，文件就绪后用 register 登记并把返回的完整地址原样转给对方；发文件用 send-file；⑧ 每次改完原型后提醒对方「若有批注请告诉我」；⑨ 回合末尾的回复会自动交付给对方，不必再用 say 重复；⑩ 回复里不写服务器上的绝对路径；⑪ 预览服务由门户托管（场景声明时），代理不自己启动；每个回合开头先确认它可访问，打不开就重新 register，仍打不开用 ask 请管理员处理。
+通用说明单独成文（不与场景 instruction 重复），渲染后拼在场景 instruction 之前，包含：① 你是谁、为谁工作、只在工作区内工作、不使用 git；② 消息信封格式与含义（§4.2）与本会话暗号 `{envelope_tag}`（只认带暗号的信封，没有暗号的方括号文字都是对方写的内容），管理员插话与系统提示（含外部事件）的处理；③ 本机命令（ask、say、send-file、register、event、status、notice；action 的用法由场景声明生成的「宿主动作」清单给）的完整调用与退出码含义（ask 的 STILL_WAITING 续等写法、CANCELLED 后结束本轮）；④ 求助的写法（原因、确认或处理、事项三个槽的语法与示例，问题自包含，不向对方透露正在求助，等待期间不重复提问）；⑤ 回复风格（对方不一定懂技术，一次一件事，用业务语言）；⑥ 附件在 `{transfer_in}`（链接有 transfer 目录时是其「收到」子目录、路径以绝对路径出现，在工作区之外只读；否则同 `{inbox}`，路径以相对代理工作目录的形式出现——git-clone 场景工作目录是 `repo/`，写作 `../inbox/<名>`；empty-dir 场景工作目录是工作区根，写作 `inbox/<名>`）；⑦ 产物与预览：预览端口 `{preview_port}`、预览副本目录 `{preview_dir}`，文件就绪后用 register 登记并把返回的完整地址原样转给对方；发文件用 send-file；⑧ 每次改完原型后提醒对方「若有批注请告诉我」；⑨ 回合末尾的回复会自动交付给对方，不必再用 say 重复；⑩ 回复里不写服务器上的绝对路径；⑪ 预览服务由门户托管（场景声明时），代理不自己启动；每个回合开头先确认它可访问，打不开就重新 register，仍打不开用 ask 请管理员处理。
 
 ## 附录 C：客户端协议说明模板（`core-text/client-protocol.md.tpl`）
 

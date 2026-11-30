@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { chmod, mkdir, realpath, stat } from 'node:fs/promises'
+import { chmod, lstat, mkdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { PortalConfig } from '../types/config.js'
@@ -83,13 +83,14 @@ export async function ensureTransferDirs(t: Pick<TransferInfo, 'root' | 'dir' | 
     const rootReal = await realpath(t.root)
     if (rootReal !== t.root || !(await stat(rootReal)).isDirectory()) throw new TransferError('transfer_dir_invalid', 'transfer root is not a real directory: ' + t.root)
     const base = join(t.root, '.tmp', 'transfer')
-    await mkdir(join(t.root, '.tmp'), { recursive: true })
-    await mkdir(base, { recursive: true, mode: 0o700 })
-    await chmod(base, 0o700)
-    for (const d of [t.dir, t.in, t.out]) await mkdir(d, { recursive: true, mode: 0o700 })
+    // 逐级先核对再创建：已存在的一级必须是真实目录（不是符号链接），符号链接的目标里不会被建出任何东西。
     for (const d of [join(t.root, '.tmp'), base, t.dir, t.in, t.out]) {
+      const st = await lstat(d).catch(() => null)
+      if (st === null) await mkdir(d, { mode: d === join(t.root, '.tmp') ? 0o755 : 0o700 })
+      else if (!st.isDirectory()) throw new TransferError('transfer_dir_forbidden', 'transfer path is not a real directory: ' + d)
       if ((await realpath(d)) !== d) throw new TransferError('transfer_dir_forbidden', 'transfer path escapes the transfer root: ' + d)
     }
+    await chmod(base, 0o700)
   } catch (e) {
     if (e instanceof TransferError) throw e
     throw new TransferError('transfer_dir_unwritable', e instanceof Error ? e.message : String(e))

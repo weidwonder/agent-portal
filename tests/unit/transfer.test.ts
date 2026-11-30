@@ -99,6 +99,7 @@ test('ensureTransferDirs：.tmp 或 transfer 被换成指向别处的符号链�
     const { rm } = await import('node:fs/promises')
     await rm(join(info.root, '.tmp'), { recursive: true }); await symlink(outside, join(info.root, '.tmp'))
     await assert.rejects(ensureTransferDirs(info), (e: unknown) => e instanceof TransferError)
+    assert.deepEqual(await readdir(outside), [], '符号链接的目标里没有被建出任何东西')
   } finally { await t.cleanup() }
 })
 

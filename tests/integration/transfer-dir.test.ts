@@ -72,6 +72,20 @@ test('同内容重复上传只存一份、记录标重复；任务书里的附�
   } finally { await e.close() }
 })
 
+test('超长回复转成的 reply-N.md 落「发出」，对方可下载', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    const t = (await disk(e, l.id)).workspace.transfer
+    e.fake.reply('甲'.repeat(30_000)); await say(e, l, '写长一点')
+    await drive(e, async () => (await readdir(t.out)).includes('reply-1.md'), { what: '超长回复转文件' })
+    assert.equal((await readFile(join(t.out, 'reply-1.md'), 'utf8')).length, 30_000)
+    const msgs = (await http(e.client, 'GET', l.base + '/messages?after=0&limit=50')).json.messages
+    const withFile = msgs.find((m: { files: unknown[] }) => m.files.length > 0)
+    assert.equal((await http(e.client, 'GET', l.base + '/files/' + withFile.files[0].id + '/reply-1.md')).bytes.length, Buffer.byteLength('甲'.repeat(30_000)))
+  } finally { await e.close() }
+})
+
 test('代理会话的只读范围含该链接的 transfer 目录，不含整个 transfer_dir 与项目目录', async () => {
   const e = await makeEnv()
   try {
