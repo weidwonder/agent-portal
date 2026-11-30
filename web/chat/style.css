@@ -11,7 +11,7 @@ body { display: flex; flex-direction: column; font: 14px/1.5 -apple-system, Blin
 #state { font-weight: 400; color: var(--muted-foreground); font-size: 12px; }
 #banner { padding: 8px 16px; background: color-mix(in srgb, var(--destructive) 10%, white); color: var(--destructive); border-bottom: 1px solid color-mix(in srgb, var(--destructive) 35%, white); font-size: 13px; }
 #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-.msg { max-width: min(720px, 82%); padding: 8px 12px; border-radius: 10px; font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; background: var(--card); border: 1px solid var(--border); }
+.msg { max-width: min(720px, 82%); padding: 8px 12px; border-radius: 10px; font-size: 13.5px; line-height: 1.6; word-break: break-word; background: var(--card); border: 1px solid var(--border); }
 .msg.me { align-self: flex-end; background: var(--muted); }
 .msg.agent { background: color-mix(in srgb, var(--success) 9%, white); border-color: color-mix(in srgb, var(--success) 30%, white); }
 .msg.system { align-self: center; color: var(--muted-foreground); font-size: 12px; background: transparent; border: none; padding: 0; text-align: center; max-width: 90%; }

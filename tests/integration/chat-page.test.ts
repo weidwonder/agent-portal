@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createStubWorld, stubClientFacade } from '../helpers/stubFacades.js'
 import { sampleLink } from '../helpers/sampleLink.js'
 import { httpRequest } from '../helpers/httpClient.js'
+import { FDocument, type FElement } from '../e2e/fakeDom.js'
 // @ts-expect-error 无构建的 ES module，没有类型声明
 import * as chat from '../../web/chat/chat.mjs'
 
@@ -30,6 +31,8 @@ async function startServer() {
     if (rest === '/chat') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(await readFile(join(WEB, 'index.html'))); return }
     const asset = /^\/chat\/(chat\.mjs|style\.css)$/.exec(rest)
     if (asset) { res.writeHead(200, { 'content-type': asset[1].endsWith('css') ? 'text/css' : 'text/javascript' }).end(await readFile(join(WEB, asset[1]))); return }
+    const shared = /^\/shared\/(markdown\.mjs|markdown\.css)$/.exec(rest)
+    if (shared) { res.writeHead(200, { 'content-type': shared[1].endsWith('css') ? 'text/css' : 'text/javascript' }).end(await readFile(join(WEB, '../shared', shared[1]))); return }
     if (rest === '/say') {
       const files = (url.searchParams.get('files') ?? '').split(',').filter(Boolean)
       json(await facade.say(r.link, body.toString('utf8'), files)); return
@@ -143,12 +146,24 @@ test('AC-040 错误：401/403/410 映射为固定文字且终止轮询，其它�
   } finally { await s.close() }
 })
 
-test('AC-040 文本分段：链接变成可点的段，HTML 不被解释', () => {
-  const parts = chat.splitText('预览在 http://192.168.1.5:5301/a?b=1 看，<script>alert(1)</script>')
-  assert.deepEqual(parts.filter((p: { type: string }) => p.type === 'link').map((p: { href: string }) => p.href), ['http://192.168.1.5:5301/a?b=1'])
-  assert.equal(parts.map((p: { text: string }) => p.text).join(''), '预览在 http://192.168.1.5:5301/a?b=1 看，<script>alert(1)</script>')
-  assert.ok(!parts.some((p: { type: string }) => p.type === 'html'))
-  assert.deepEqual(chat.splitText('javascript:alert(1)').filter((p: { type: string }) => p.type === 'link'), [])
+test('AC-040 气泡：消息按 Markdown 渲染成元素，HTML 与危险链接不产生可执行内容，附件照常列出', () => {
+  const doc = new FDocument()
+  const files = [{ id: 'f_1', name: 'a.png', bytes: 2048 }]
+  const el = chat.buildBubble(doc, 'agent', '## 结论\n- **一** 见 http://192.168.1.5:5301/a?b=1\n\n[坏](javascript:alert(1)) <script>alert(1)</script> <img src=x onerror=alert(1)>', files, () => '/f/a.png') as FElement
+  assert.equal(el.className, 'msg agent')
+  assert.ok(el.querySelector('.md h2'), '标题')
+  assert.equal(el.querySelectorAll('.md li strong').length, 1)
+  assert.deepEqual(el.querySelectorAll('.md a').map((a) => a.getAttribute('href')), ['http://192.168.1.5:5301/a?b=1'])
+  assert.equal(el.querySelector('.md a')!.getAttribute('target'), '_blank')
+  for (const tag of ['script', 'img', 'iframe']) assert.equal(el.querySelectorAll('.md ' + tag).length, 0, tag)
+  assert.match(el.querySelector('.md')!.textContent, /<script>alert\(1\)<\/script>/)
+  assert.match(el.querySelector('.md')!.textContent, /\[坏\]\(javascript:alert\(1\)\)/)
+  assert.match(el.querySelector('.files a')!.textContent, /a\.png（2\.0 KB）/)
+})
+
+test('AC-040 对话页引用共用的渲染样式，脚本引入共用渲染模块', async () => {
+  assert.match(await readFile(join(WEB, 'index.html'), 'utf8'), /href="shared\/markdown\.css"/)
+  assert.match(await readFile(join(WEB, 'chat.mjs'), 'utf8'), /from '\.\.\/shared\/markdown\.mjs'/)
 })
 
 test('AC-040 同一组接口：整个收发过程只触发 client.* 门面方法', async () => {

@@ -1,6 +1,8 @@
 // 浏览器对话页：与 AI 客户端走同一组客户端接口（POST /say、GET /wait、PUT /upload、GET /messages、GET /files）。
 // 请求基址取自页面路径（去掉末尾 /chat），令牌不由页面脚本另行传入。
-// 除 mount 外不依赖 DOM，集成测试直接在 Node 里驱动。
+import { renderMarkdown } from '../shared/markdown.mjs'
+
+// 除 mount 与 renderMarkdown 外不依赖 DOM，集成测试直接在 Node 里驱动。
 
 /** 终止性错误（令牌、IP 锁、到期收回）不重试；其余可重试。文字与服务端固定文案无关，只说明处境。 */
 const ERRORS = {
@@ -80,21 +82,6 @@ export function startPolling(client, { after = 0, onMessages, onError, retryMs =
   return { stop() { stopped = true; ctl.abort() } }
 }
 
-const URL_RE = /https?:\/\/[^\s<>"'）)，。；！？]+/g
-
-/** 把文本切成纯文字段与 http(s) 链接段；只产出数据，不产出 HTML。 */
-export function splitText(text) {
-  const parts = []
-  let i = 0
-  for (const m of text.matchAll(URL_RE)) {
-    if (m.index > i) parts.push({ type: 'text', text: text.slice(i, m.index) })
-    parts.push({ type: 'link', text: m[0], href: m[0] })
-    i = m.index + m[0].length
-  }
-  if (i < text.length) parts.push({ type: 'text', text: text.slice(i) })
-  return parts
-}
-
 export function formatSize(n) {
   if (n < 1024) return n + ' B'
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
@@ -102,6 +89,25 @@ export function formatSize(n) {
 }
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i
+
+/** 一条消息气泡：文字按 Markdown 渲染，文件附件列在下面。 */
+export function buildBubble(doc, cls, body, files, fileUrl) {
+  const el = doc.createElement('div')
+  el.className = 'msg ' + cls
+  el.append(renderMarkdown(body, doc))
+  if (files.length) {
+    const box = doc.createElement('div'); box.className = 'files'
+    for (const f of files) {
+      const url = fileUrl(f)
+      const a = doc.createElement('a')
+      a.href = url; a.download = f.name; a.textContent = f.name + (f.bytes != null ? '（' + formatSize(f.bytes) + '）' : '')
+      box.append(a)
+      if (IMAGE_EXT.test(f.name)) { const img = doc.createElement('img'); img.src = url; img.alt = f.name; box.append(img) }
+    }
+    el.append(box)
+  }
+  return el
+}
 
 function mount(doc, loc) {
   const $ = (id) => doc.getElementById(id)
@@ -111,27 +117,7 @@ function mount(doc, loc) {
   let busy = false
 
   function bubble(cls, body, files = []) {
-    const el = doc.createElement('div')
-    el.className = 'msg ' + cls
-    for (const p of splitText(body)) {
-      if (p.type === 'link') {
-        const a = doc.createElement('a')
-        a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = p.text
-        el.append(a)
-      } else el.append(doc.createTextNode(p.text))
-    }
-    if (files.length) {
-      const box = doc.createElement('div'); box.className = 'files'
-      for (const f of files) {
-        const url = client.fileUrl(f)
-        const a = doc.createElement('a')
-        a.href = url; a.download = f.name; a.textContent = f.name + (f.bytes != null ? '（' + formatSize(f.bytes) + '）' : '')
-        box.append(a)
-        if (IMAGE_EXT.test(f.name)) { const img = doc.createElement('img'); img.src = url; img.alt = f.name; box.append(img) }
-      }
-      el.append(box)
-    }
-    log.append(el)
+    log.append(buildBubble(doc, cls, body, files, (f) => client.fileUrl(f)))
     log.scrollTop = log.scrollHeight
   }
 
