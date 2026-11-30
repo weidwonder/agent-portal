@@ -423,7 +423,7 @@ describe('管理台冒烟', () => {
       assert.equal(box.readOnly, true)
       t.q('.ap-modal [data-act=close-copy]').click()
       assert.equal(doc.body.querySelector('.ap-modal'), null)
-    } finally { if (orig) Object.defineProperty(globalThis, 'navigator', orig) }
+    } finally { if (orig) Object.defineProperty(globalThis, 'navigator', orig); else delete (globalThis as any).navigator }
   })
 
   it('详情：标题栏有复制链接按钮，结束态没有', async () => {

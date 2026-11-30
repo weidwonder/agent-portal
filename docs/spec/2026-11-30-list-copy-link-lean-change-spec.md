@@ -12,7 +12,7 @@ authority_refs:
 
 - **Issue / 链接**：N/A（拍板人 weidwonder 经派发任务书直接给出）
 - **Owner**：solo
-- **写作进度**：Done（验证命令已跑，见〈如何验证〉）
+- **写作进度**：实现完成，评审门已过（P0/P1 已处置），待拍板人过目
 - **Triage 复核**：AI/LLM 行为？否　鉴权/安全/设备？否　跨服务/迁移/不可逆？否　指标/规则/对外承诺？否
   - borderline：第 2 问。新增的 `url` 含对方令牌，但管理端本就能读到令牌（详情的 `link.token`），没有扩大任何人的可见范围；对方接口不新增字段，故判否，并用测试钉住「对方接口不含 url」。
 
@@ -30,13 +30,13 @@ authority_refs:
 地址失效后复制无意义，所以结束态不显示；列表接口带 `url` 免去前端拼地址（拼地址要知道 `public_base`，那是服务端配置）。
 
 ## 影响范围 / 不做什么
-- 影响：管理台一览与详情页，`LinkRow`、`LinkDetail` 两个管理端类型。
+- 影响：管理台一览与详情页，`LinkRow`、`LinkDetail` 两个管理端类型；详情标题栏 `#header-extra` 放复制按钮（徽章仍在标题之内，2026-11-29 spec 的 AC-005 文字同步）。
 - **不做**：不动新建链接弹层（`new.mjs`）；不动「项目与分支」列；不给对方接口加任何字段；不加「复制那段话」到一览。
 - 既有系统清单：`src/core/admin.ts#row` / `linkDetail`（`row` 读 `core.cfg()`，`createLinkOnce` 已用 `linkBase`）；`src/http/client/entry.ts#linkBase`（地址的唯一生成处）；`web/admin/views/list.mjs#rowEl`、`web/admin/views/detail.mjs#drawBar`、`web/admin/views/util.mjs`（新增 `copyText`、`copyLinkBtn`）。对方接口路由在 `src/http/client/routes.ts`，不改。
 - 本次补的卡片：无需新补（registry 为起步态，改动落在已读模块）。
 
 ## 兼容取舍（用户拍板）
-- 本次不改变任何既有可观察行为，无兼容取舍：只新增字段与按钮。详情页 `#header-extra` 原为空，现放复制按钮（徽章仍在标题之内），已同步 2026-11-29 spec 的 AC-005 文字。
+- 本次不改变任何既有可观察行为，无兼容取舍：只新增字段与按钮。
 
 ## 过稿记录
 - 2026-11-30｜拍板人经任务书给出全部需求，本页未另行过目｜拍板人 weidwonder｜实现按任务书逐条落稿，合并前请他过目本页与评审结论。
@@ -55,7 +55,7 @@ authority_refs:
 ## 如何验证
 - [x] `npx tsc --noEmit` 无错；`npm test` 与 `npm run test:e2e` 全过。
 - [ ] 真实 Chrome 里按钮排布（操作列 10% 宽放两枚小按钮是否换行）：座位沙箱不能运行浏览器，留联调。
-- [ ] 代码评审门：见 `.tmp/list-copy-link/回报.md`。
+- [x] 代码评审门（2026-11-30）：轴集合 {A,B,C,D}，P0 无；P1 两条（弹层文本框样式、覆盖度台账未登记）已修。
 
 ## 回滚方式
 `git revert` 本分支合并提交。
