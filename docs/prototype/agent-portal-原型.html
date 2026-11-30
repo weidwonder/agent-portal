@@ -1187,7 +1187,7 @@ document.addEventListener('click',function(e){
  else if(k==='extend'){q('#ap-left').textContent='剩 19 天（12-16 到期）';toast('已延期 7 天')}
  else if(k==='revoke'){if(a.getAttribute('data-sure')){q('#ap-detail-badge').innerHTML='<span class="ap-badge ap-b-rev">已收回</span>';q('#ap-left').textContent='已收回';q('#ap-agent-st').innerHTML='<span class="ap-badge ap-b-rev">已停止</span>';a.removeAttribute('data-sure');a.lastChild.textContent=' 收回链接';q('[data-act=purge]').hidden=false;toast('链接已收回，对方再打开会看到「链接已失效」')}else{a.setAttribute('data-sure','1');a.lastChild.textContent=' 再点一次确认收回'}}
  else if(k==='purge'){if(a.getAttribute('data-sure')){a.removeAttribute('data-sure');a.hidden=true;toast('已彻底删除（示意）：对话、往来文件、工作区都已清除，不可恢复')}else{a.setAttribute('data-sure','1');a.lastChild.textContent=' 再点一次确认彻底删除（不可恢复）'}}
- else if(k==='purge-ended')toast('示意：弹窗里勾选「已收回 / 已过期 / 准备失败」，列出将删除的链接名单，确认后一次删除，不可恢复');
+ else if(k==='purge-ended')toast('示意：弹窗里勾选「已收回 / 已过期 / 已清理 / 准备失败」，列出将删除的链接名单，确认后一次删除，不可恢复');
  else if(k==='open-log')q('#ap-log').hidden=false;
  else if(k==='close-log')q('#ap-log').hidden=true;
  else if(k==='next-q'){var cd2=a.closest('.ap-help');var pn=a.closest('.ap-qb');if(!paneDone(pn)){toast('这题还没答，先选一项或写几句');return}advance(cd2)}

@@ -486,7 +486,7 @@ describe('管理台冒烟', () => {
     assert.equal(t.b.log.hash, '#/links', '删除后回一览')
   })
 
-  it('彻底删除（AC-077）：一览「清除已结束的链接…」——列名单、按状态勾选，确认只带名单内的编号；已清理的不列入；单条失败留在弹窗里列出原因', async () => {
+  it('彻底删除（AC-077）：一览「清除已结束的链接…」——列名单、按状态勾选，确认只带名单内的编号；可勾「已清理」；单条失败留在弹窗里列出原因', async () => {
     const w = makeWorld()
     const base = w.rows[3] // dddd：已过期
     w.rows[3] = { ...base, status: 'expired' }
@@ -497,21 +497,21 @@ describe('管理台冒烟', () => {
     assert.equal(t.q('[data-act=open-purge]').visible, true)
     t.q('[data-act=open-purge]').click()
     await flush()
-    assert.equal(t.all('#purge-statuses input').length, 3)
+    assert.equal(t.all('#purge-statuses input').length, 4)
     assert.deepEqual(t.all('#purge-list li'), [], '默认一个都不勾，名单为空')
     assert.equal(t.q('[data-act=confirm-purge-ended]').disabled, true)
-    for (const s of ['expired', 'revoked', 'prepare_failed']) { const b = t.q('#purge-statuses input[data-status=' + s + ']'); b.checked = true; b.click() }
-    assert.deepEqual(t.all('#purge-list li').map((x) => x.textContent), ['产品经理丁 · 已过期', '已收回的甲 · 已收回', '准备失败的乙 · 准备失败'])
+    for (const s of ['expired', 'revoked', 'prepare_failed', 'cleaned']) { const b = t.q('#purge-statuses input[data-status=' + s + ']'); b.checked = true; b.click() }
+    assert.deepEqual(t.all('#purge-list li').map((x) => x.textContent), ['产品经理丁 · 已过期', '已收回的甲 · 已收回', '准备失败的乙 · 准备失败', '已清理的丙 · 已清理'])
     assert.match(t.q('.ap-modal').textContent, /删除后无法恢复/); assert.match(t.q('.ap-modal').textContent, /不会删除：原项目目录/)
-    assert.equal(t.q('[data-act=confirm-purge-ended]').textContent, '彻底删除 3 条')
+    assert.equal(t.q('[data-act=confirm-purge-ended]').textContent, '彻底删除 4 条')
     const cb = t.q('#purge-statuses input[data-status=prepare_failed]'); cb.checked = false; cb.click()
-    assert.deepEqual(t.all('#purge-list li').map((x) => x.getAttribute('data-link')), ['dddd', 'r1'])
-    assert.equal(t.q('[data-act=confirm-purge-ended]').textContent, '彻底删除 2 条')
+    assert.deepEqual(t.all('#purge-list li').map((x) => x.getAttribute('data-link')), ['dddd', 'r1', 'c1'])
+    assert.equal(t.q('[data-act=confirm-purge-ended]').textContent, '彻底删除 3 条')
     const rowsBefore = t.w.calls.filter((c) => c.path === '/links' && c.method === 'GET').length
     t.q('[data-act=confirm-purge-ended]').click()
     await flush()
     const call = t.w.calls.find((c) => c.path === '/links/purge')!
-    assert.deepEqual(call.body, { statuses: ['expired', 'revoked'], ids: ['dddd', 'r1'] })
+    assert.deepEqual(call.body, { statuses: ['expired', 'revoked', 'cleaned'], ids: ['dddd', 'r1', 'c1'] })
     assert.equal(doc.body.querySelector('.ap-modal'), null, '全部成功就关弹窗')
     assert.ok(t.w.calls.filter((c) => c.path === '/links' && c.method === 'GET').length > rowsBefore, '刷新一览')
     // 失败：留在弹窗里列出原因

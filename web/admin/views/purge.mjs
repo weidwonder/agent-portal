@@ -1,7 +1,7 @@
 import { append, btn, confirmDialog, h, modal, replace, showError, toast } from './util.mjs'
 
-// 彻底删除：只对已收回、已过期、准备失败的链接开放；删除不可恢复，确认层逐项写明删什么、不删什么。
-const STATUS_NAME = { revoked: '已收回', expired: '已过期', prepare_failed: '准备失败' }
+// 彻底删除：只对已收回、已过期、已清理、准备失败的链接开放；删除不可恢复，确认层逐项写明删什么、不删什么。
+const STATUS_NAME = { revoked: '已收回', expired: '已过期', cleaned: '已清理', prepare_failed: '准备失败' }
 const STATUSES = Object.keys(STATUS_NAME)
 const GONE = '对话记录与往来文件、工作区（含克隆或复制的副本、收件目录、预览）、求助与事件记录、用量等这条链接的全部数据，并释放预览端口；对方手里的链接永久失效。'
 const KEPT = '不会删除：原项目目录与已合回的内容、场景数据目录、全局事件日志（只追加一行删除记录）。'

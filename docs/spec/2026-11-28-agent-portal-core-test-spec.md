@@ -75,8 +75,8 @@ authority_refs:
 | `tests/unit/forbidden.test.ts`、`tests/unit/scenario-manifest-extras.test.ts`、`tests/unit/ratelimit.test.ts`、`tests/unit/compose.test.ts`（附件路径） | 违禁词三类规则的编译与匹配（归一、「」豁免词表与普通正则不豁免严格正则、区分大小写）、`host_actions`、`outbound_forbidden`、`admin_display_name`、`access.ro` 的加载期校验、动作清单文字、滑动窗口限频、附件相对路径 | AC-065 AC-068 |
 | `tests/unit/project-dirs.test.ts`、`tests/unit/scenario-manifest-extras.test.ts`（`dir` 声明）、`tests/integration/project-dir-workspace.test.ts` | 目录浏览边界与目录参数校验（根外、符号链接逃逸、点目录、敏感目录、截断与过滤、git 声明、分支依赖）、复制来源的工作区与合回（范围、冲突、不穿符号链接）、`/scenarios/:name/dirs` 的鉴权与错误码 | AC-070 AC-071 AC-073 AC-074 |
 | `tests/e2e/admin-smoke.test.ts`（新建链接目录选择器、复制来源合回弹层） | 面板结构与 git 声明、分支显隐、跳过条目、合回标注 | AC-072 AC-074 |
-| `tests/integration/purge-links.test.ts` | 彻底删除的状态门禁与 404；删除后链接目录、工作区、端口登记消失、令牌 410（散列落盘、不含原文）、一览与详情不再出现、`events.log` 留痕、场景数据与项目目录不动；已过期与准备失败可删；仍有会话先停后删、停不下来 409 不删；批量的三种状态校验、`ids` 钉范围、部分失败进失败清单；删工作区后失败转 `cleaned` 并标 `purge_failed`（不可恢复、可再删）、令牌清单损坏按空处理、已删令牌不计限流、并发删除的散列都落盘（含冷启动首次加载清单时并发）、非法编号 404 | AC-075 AC-076 |
-| `tests/e2e/admin-smoke.test.ts`（彻底删除） | 详情页按钮只在三种状态出现、确认层内容、取消不调接口、确认调 DELETE 并回一览；一览入口显隐、弹层名单（不含已清理）、按状态勾选与条数、只提交名单内编号、失败留在弹层 | AC-077 |
+| `tests/integration/purge-links.test.ts` | 彻底删除的状态门禁与 404；删除后链接目录、工作区、端口登记消失、令牌 410（散列落盘、不含原文）、一览与详情不再出现、`events.log` 留痕、场景数据与项目目录不动；已过期、已清理与准备失败可删；仍有会话先停后删、停不下来 409 不删；批量的四种状态校验、`ids` 钉范围、部分失败进失败清单；删工作区后失败转 `cleaned`（不可恢复、可再删）、令牌清单损坏按空处理、已删令牌不计限流、并发删除的散列都落盘（含冷启动首次加载清单时并发）、非法编号 404 | AC-075 AC-076 |
+| `tests/e2e/admin-smoke.test.ts`（彻底删除） | 详情页按钮只在四种可删状态出现、确认层内容、取消不调接口、确认调 DELETE 并回一览；一览入口显隐、弹层默认不勾选、名单（含已清理）按状态勾选与条数、只提交名单内编号、失败留在弹层 | AC-077 |
 | `tests/helpers/portalEnv.ts` | 默认把 prd 复制进临时场景目录；`git ls-files scenarios` 只含 prd 由合并前人工核对 | AC-069 |
 | `tests/integration/portal-admin.test.ts`（自测链接） | 端口池未装时自测链接仍可建，普通链接仍 409 | AC-030 AC-054 |
 | `tests/integration/portal-admin.test.ts`（对方地址）、`tests/e2e/admin-smoke.test.ts`（复制链接） | 一览行与详情的 `url` 等于建链接返回的地址，对方消息接口不含 `url`；复制按钮的显隐、写剪贴板、不跳转、手动复制文本框 | AC-038 |

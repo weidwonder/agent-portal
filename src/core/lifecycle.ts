@@ -86,14 +86,11 @@ async function retryStop(core: Core, link: LinkRecord): Promise<void> {
   }
 }
 
-/** 可以彻底删除：三种可删状态；或上一次彻底删除中途失败、已转 cleaned 的链接（只能重试删除，不能恢复）。 */
-export const canPurge = (l: LinkRecord): boolean => isPurgeable(l.status) || (l.status === 'cleaned' && l.purge_failed === true)
-
 /**
  * 彻底删除一条已结束或准备失败的链接（不可恢复）：停会话、托管服务与宿主动作 → 删工作区并释放端口
  * → 删链接目录（记录、对话、队列、求助、往来文件、用量、事件等全部按链接存放的数据）并从令牌索引移除 → 全局 events.log 留痕。
  * 全程持链接锁：状态在锁内复核，进行中的链接一律 409；会话没能停下 409 且什么都不删。
- * 动手删工作区之后若出错，链接转 cleaned 并标 purge_failed：它已没有完整工作区，不能再被恢复或延期，只能再删一次。
+ * 动手删工作区之后若出错，链接转 cleaned：它已没有完整工作区，不能再被恢复或延期，只能再删一次。
  * allowed 给出时，锁内还要核对链接仍在该状态集合内（批量用，防止名单生成后状态又变了）。
  * 场景数据目录与项目目录里的归档文件不动，全局 events.log 只追加。
  */
@@ -101,7 +98,7 @@ export async function purgeLink(core: Core, id: string, allowed?: ReadonlySet<st
   const done = await withLink(id, async () => {
     const cur = await core.stores.links.get(id).catch(() => null) // 编号格式不合法时读不到，按不存在处理
     if (!cur) throw new HttpError(404, 'link not found')
-    if (!canPurge(cur) || (allowed && !allowed.has(cur.status))) throw new HttpError(409, '只有已收回、已过期或准备失败的链接可以彻底删除')
+    if (!isPurgeable(cur.status) || (allowed && !allowed.has(cur.status))) throw new HttpError(409, '只有已收回、已过期、已清理或准备失败的链接可以彻底删除')
     let touched = false
     try {
       if (!(await core.stopSession(cur, { quiet: true }))) throw new HttpError(409, '代理会话没能停下，未删除任何内容；请稍后再试')
@@ -114,7 +111,7 @@ export async function purgeLink(core: Core, id: string, allowed?: ReadonlySet<st
       if (!(e instanceof HttpError)) {
         await core.stores.events.append(id, { kind: 'purge_failed', text: (e instanceof Error ? e.message : String(e)).slice(0, 500) }).catch(() => undefined)
         if (touched) {
-          await core.stores.links.update(id, (l) => { l.status = 'cleaned'; l.purge_failed = true }).catch(() =>
+          await core.stores.links.update(id, (l) => { l.status = 'cleaned' }).catch(() =>
             core.stores.events.log({ type: 'purge_failed', link_id: id, label: cur.label, text: '彻底删除中途失败且没能标记状态：工作区已删，链接仍显示可恢复，请再次彻底删除' }).catch(() => undefined))
         }
       }

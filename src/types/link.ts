@@ -3,8 +3,8 @@ export type LinkId = string
 export type Token = string
 export type IsoTime = string // ISO-8601 UTC
 export type LinkStatus = 'preparing' | 'prepare_failed' | 'active' | 'expired' | 'revoked' | 'cleaned'
-/** 可以彻底删除的状态：只有已结束或准备失败的链接；进行中（active、preparing）与已清理（cleaned）不在内。 */
-export const PURGEABLE_STATUSES = ['revoked', 'expired', 'prepare_failed'] as const
+/** 可以彻底删除的状态：已结束（含工作区已按保留期清理的 cleaned）或准备失败的链接；进行中（active、preparing）不在内。 */
+export const PURGEABLE_STATUSES = ['revoked', 'expired', 'prepare_failed', 'cleaned'] as const
 export type PurgeableStatus = (typeof PURGEABLE_STATUSES)[number]
 export const isPurgeable = (s: string): s is PurgeableStatus => (PURGEABLE_STATUSES as readonly string[]).includes(s)
 /** daily_turns 为 null 或缺省表示不限每日回合数；其余三项必填正整数。 */
@@ -49,8 +49,6 @@ export interface LinkRecord {
   progress?: { lines: string[]; updated_at: IsoTime }
   /** 出站违禁词：上一份回复命中后已追加改写要求，正在等改写后的回复。 */
   rewrite_pending?: boolean
-  /** 彻底删除中途失败：工作区可能已删，链接转 cleaned 并标此项，只能再次彻底删除。 */
-  purge_failed?: boolean
   version: number // 每次更新 +1
 }
 

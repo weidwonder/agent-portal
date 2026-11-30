@@ -46,7 +46,7 @@ export async function renderList(app) {
       class: 'ap-chip' + (k === filter ? ' is-on' : ''), 'data-filter': k, type: 'button',
       onclick: () => { filter = k; draw() },
     }, label + ' ' + count(k))))
-    // 「已过期 / 已收回」视图总是给入口（超过保留天数、一览里已隐藏的也在清除范围内）；其余视图有已结束或准备失败的行时才给
+    // 「已过期 / 已收回」视图总是给入口（超过保留天数、一览里已隐藏的也在清除范围内）；其余视图有已结束、已清理或准备失败的行时才给
     purgeBtn.hidden = !(filter === 'end' || rows.some((r) => r.display_status === 'prepare_failed' || r.display_status === 'expired' || r.display_status === 'revoked'))
     const shown = rows.filter((r) => matches(r, filter))
     replace(tbody, shown.map(rowEl))
@@ -96,7 +96,7 @@ export async function renderList(app) {
   return {
     el: h('div', { class: 'status is-default' }, banner, chips, h('div', { class: 'ap-prow ap-purge-row', id: 'ap-purge-row' }, purgeBtn),
       queuedNote, h('div', { class: 'ap-card ap-flush' }, table), empty,
-      h('p', { class: 'ap-muted ap-xs' }, '已过期和已收回的链接在一览里保留 30 天；要清掉已结束或准备失败的链接，用「清除已结束的链接…」彻底删除（对话存档一并清除，不可恢复）。')),
+      h('p', { class: 'ap-muted ap-xs' }, '已过期和已收回的链接在一览里保留 30 天；要清掉已结束、已清理或准备失败的链接，用「清除已结束的链接…」彻底删除（对话存档一并清除，不可恢复）。')),
     headerExtra: newBtn,
     onPending: drawBanner,
     onEvent: (e) => { if (e.type === 'link_updated' || e.type === 'message' || e.type === 'help_new' || e.type === 'help_answered' || e.type === 'help_cancelled') reload() },

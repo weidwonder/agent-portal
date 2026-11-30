@@ -25,15 +25,13 @@ async function populate(e: Env, l: NewLink): Promise<void> {
   await writeFile(join(l.root, 'inbox', '0001-a.txt'), 'in'); await writeFile(join(l.root, 'preview', 'index.html'), '<p>x</p>')
 }
 
-test('AC-075 状态门禁：进行中、准备中、已清理一律 409 且什么都不删；不存在 404', async () => {
+test('AC-075 状态门禁：进行中、准备中一律 409 且什么都不删；不存在 404', async () => {
   const e = await makeEnv()
   try {
     const l = await newLink(e); await populate(e, l)
     assert.equal((await e.api('DELETE', '/links/' + l.id)).status, 409, 'active')
-    for (const st of ['preparing', 'cleaned'] as const) {
-      await setStatus(e, l.id, st)
-      assert.equal((await e.api('DELETE', '/links/' + l.id)).status, 409, st)
-    }
+    await setStatus(e, l.id, 'preparing')
+    assert.equal((await e.api('DELETE', '/links/' + l.id)).status, 409, 'preparing')
     await setStatus(e, l.id, 'active')
     assert.ok(await exists(join(linkDir(e, l.id), 'link.json'))); assert.ok(await exists(join(l.root, 'repo')))
     assert.equal((await http(e.client, 'GET', l.base + '/messages')).status, 200, '链接仍可用')
@@ -127,7 +125,7 @@ test('AC-076 批量：只接受三种状态；ids 钉住范围；单条失败进
     // 端口池只有 4 个：先建四条，戊等甲释放端口后再建
     const [rev, exp, pf, act] = [await newLink(e, { label: '甲' }), await newLink(e, { label: '乙' }), await newLink(e, { label: '丙' }), await newLink(e, { label: '丁' })]
     await setStatus(e, rev.id, 'revoked'); await setStatus(e, exp.id, 'expired'); await setStatus(e, pf.id, 'prepare_failed')
-    for (const bad of [[], ['active'], ['revoked', 'cleaned'], ['preparing'], 'revoked', [1]]) {
+    for (const bad of [[], ['active'], ['revoked', 'bogus'], ['preparing'], 'revoked', [1]]) {
       assert.equal((await e.api('POST', '/links/purge', { statuses: bad })).status, 422, JSON.stringify(bad))
     }
     assert.equal((await e.api('POST', '/links/purge', {})).status, 422)
@@ -185,7 +183,7 @@ test('AC-075 令牌清单冷启动并发：全新 store 同时删两条，两个
   } finally { await e.close() }
 })
 
-test('AC-075 删除中途失败：链接转 cleaned 并标 purge_failed，不能再恢复或延期，再删一次成功；事件日志记 purge_failed', async () => {
+test('AC-075 删除中途失败：链接转 cleaned，不能再恢复或延期，再删一次成功；事件日志记 purge_failed', async () => {
   const e = await makeEnv()
   try {
     const l = await newLink(e); await populate(e, l)
@@ -195,7 +193,7 @@ test('AC-075 删除中途失败：链接转 cleaned 并标 purge_failed，不能
     links.purge = async (id) => { if (boom) { boom = false; throw new Error('disk full') } return real(id) }
     assert.equal((await e.api('DELETE', '/links/' + l.id)).status >= 500, true)
     const cur = (await links.get(l.id))!
-    assert.equal(cur.status, 'cleaned'); assert.equal(cur.purge_failed, true)
+    assert.equal(cur.status, 'cleaned')
     assert.ok(!(await exists(l.root)), '工作区已删')
     assert.equal((await e.api('POST', '/links/' + l.id + '/restore')).status, 409, '不能撤销收回成无工作区的链接')
     assert.equal((await e.api('POST', '/links/' + l.id + '/extend', { days: 7 })).status, 409)
@@ -203,8 +201,12 @@ test('AC-075 删除中途失败：链接转 cleaned 并标 purge_failed，不能
     assert.match(await readFile(join(linkDir(e, l.id), 'events.jsonl'), 'utf8'), /purge_failed/)
     assert.equal((await e.api('DELETE', '/links/' + l.id)).status, 200)
     assert.ok(!(await exists(linkDir(e, l.id))))
-    // 普通的 cleaned 链接（没有 purge_failed）仍然 409
+    // 保留期满清理后的 cleaned 链接同样可删（单条与批量）
     const c = await newLink(e); await setStatus(e, c.id, 'cleaned')
-    assert.equal((await e.api('DELETE', '/links/' + c.id)).status, 409)
+    const batch = await e.api('POST', '/links/purge', { statuses: ['cleaned'] })
+    assert.deepEqual(batch.json.deleted.map((x: { id: string }) => x.id), [c.id])
+    assert.ok(!(await exists(linkDir(e, c.id))))
+    const c2 = await newLink(e); await setStatus(e, c2.id, 'cleaned')
+    assert.equal((await e.api('DELETE', '/links/' + c2.id)).status, 200)
   } finally { await e.close() }
 })
