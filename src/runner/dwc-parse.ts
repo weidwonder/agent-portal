@@ -38,7 +38,7 @@ const pct = (v: unknown): number | null => typeof v === 'number' && Number.isFin
 /**
  * 解析 `<前缀> result <name>` 的固定字段 JSON。
  * 在跑只有 ok/status/name/detail，没有轮次与回复，round 记 0（运行器自己保证对外 round 不回退）。
- * 会话名不在登记里（unknown_name）与已被 stop 的会话都是 gone；状态词不认识时抛错，不猜。
+ * done 带出 ended_at（秒，可缺省）。会话名不在登记里（unknown_name）与已被 stop 的会话都是 gone；状态词不认识时抛错，不猜。
  */
 export function parseResult(raw: string): TurnSnapshot {
   const o = jsonObject(raw)
@@ -49,10 +49,11 @@ export function parseResult(raw: string): TurnSnapshot {
   }
   const round = typeof o.round === 'number' ? o.round : 0
   const log = str(o.log)
+  const endedAt = typeof o.ended_at === 'number' && Number.isFinite(o.ended_at) ? o.ended_at : undefined
   const withLog = (s: TurnSnapshot): TurnSnapshot => log ? { ...s, log_path: log } : s
   switch (o.status) {
     case 'running': return { state: 'running', round: 0, reply: null, ...(str(o.detail) ? { detail: str(o.detail) } : {}) }
-    case 'done': return withLog({ state: 'idle', round, reply: str(o.result) ?? '' })
+    case 'done': return withLog({ state: 'idle', round, reply: str(o.result) ?? '', ...(endedAt === undefined ? {} : { ended_at: endedAt }) })
     case 'failed':
     case 'failed_to_start': return withLog({ state: 'failed', round, reply: null, detail: str(o.error_summary) || String(o.status) })
     case 'stopped': return withLog({ state: 'gone', round, reply: null })

@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-29'
+last_confirmed: '2026-11-30'
 authority_refs:
   - '测试分层与各层的责任边界'
   - '假运行器的脚本化行为契约'
@@ -69,7 +69,7 @@ authority_refs:
 | `tests/unit/sysnotify.test.ts`、`tests/integration/system-notify.test.ts`、`tests/unit/notify.test.ts` | 宿主系统通知（固定脚本、文字清洗、开关与失败只写 `events.log`）、测试通知接口鉴权、浏览器通知授权时机 | AC-019 |
 | `tests/integration/mergeback-deliverables.test.ts` | 场景 `deliverables` 声明下被源仓库忽略的交付物进清单与提交，声明之外的忽略文件与敏感路径不进，加载时拒绝非法模式 | AC-032 |
 | `tests/integration/serve-tool.test.ts` | prd 预览服务的路径防护、写回契约、来源网段与 Origin 校验、事件上报、链接结束后自检退出 | AC-046 AC-061（自动化部分） |
-| `tests/unit/dwc-argv.test.ts`（`stop` 纯文字回执）、`tests/integration/turns.test.ts`（首个会话 `failed_to_start` 后重新起会话） | 真实 `dwc stop` 退出码 0 即成功；启动即失败的会话不再续聊 | AC-036 AC-009 |
+| `tests/unit/dwc-argv.test.ts`（`stop` 纯文字回执）、`tests/integration/turns.test.ts`（首个会话 `failed_to_start` 后重新起会话；dwc 恢复会话失败的旧结果） | 真实 `dwc stop` 退出码 0 即成功；启动即失败的会话不再续聊；`result` 的 round 加一但 `ended_at` 早于发话时不交付旧回复、走运行器失败路径、消息留队列、恢复后重送，`ended_at` 缺省或不早于发话照常交付 | AC-036 AC-009 |
 | `tests/integration/host-actions.test.ts` | 宿主动作的环境与参数、退出码、超时与进程组、截断、404/410/422/413/429、每链接合计限频、排队深度、收回与请求方断开时取消、串行、回调进度、真实代理命令 `action`/`status`/`notice`、任务书动作清单、进度的覆盖与上限、提醒限频、出站违禁词（回复改写、固定话术、T14 后补发，另见 `rewrite-batch.test.ts`、「」豁免、严格正则、机密优先、say 路径、求助等待语与 `admin_display_name`、文件说明与登记标题、原文留痕、待改写标记）、empty-dir 附件相对路径 | AC-065 AC-066 AC-067 AC-068 |
 | `tests/integration/rewrite-batch.test.ts` | 改写要求独占回合（同时在队列的管理员插话与对方消息留到下一回合并各自得到回复）、T14 之后补发一次且干净则正常交付、补发仍命中不发第二条 T14 并告警且不再补发、接管等待期间追加的改写要求不折叠进交还同步 | AC-068 |
 | `tests/unit/forbidden.test.ts`、`tests/unit/scenario-manifest-extras.test.ts`、`tests/unit/ratelimit.test.ts`、`tests/unit/compose.test.ts`（附件路径） | 违禁词三类规则的编译与匹配（归一、「」豁免词表与普通正则不豁免严格正则、区分大小写）、`host_actions`、`outbound_forbidden`、`admin_display_name`、`access.ro` 的加载期校验、动作清单文字、滑动窗口限频、附件相对路径 | AC-065 AC-068 |
@@ -82,6 +82,7 @@ authority_refs:
 
 - 连发三条消息、回合在跑：断言本轮结束后恰有一次 `send`，文本含三条且顺序正确；队列状态 `sent→done` 逐条核对。
 - `dropNextSend`：假时钟推进 20 秒后断言重发一次且文本带 `[批次 …]`；再丢一次则断言 `send_unverified` 告警、条目保持 `sent`、`runner_failed` 为真。
+- 旧结果：续聊时用 dwc 命令行替身回放 round 加一、`ended_at` 一小时前、`result` 为旧值的输出，连发三句；断言不追加 agent 消息、`start_failures` 计数、三次重试用尽后 `runner_failed` 与告警、对方只收到 T12、三条仍为 `pending`；替身改回新回合输出并管理员重试后三条一起送出、交付新回复。另断言 `ended_at` 不早于发话、缺省、早于发话 3 秒（容差内）三种情形照常交付。
 - 重启恢复：在 `sending`、`running`、`求助 pending` 三种状态下销毁服务实例、用同一数据目录新建实例，断言状态一致、不重复起会话、已交付回合不重复交付。
 
 ### 5.2 求助（AC-014 AC-015 AC-016 AC-049）

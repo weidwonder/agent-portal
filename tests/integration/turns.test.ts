@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { renderT13 } from '../../src/guard/texts.js'
+import { createDwcRunner } from '../../src/runner/dwc.js'
 import { retryRunner, recoverActiveLinks } from '../../src/engine/lifecycle.js'
 import type { MessageRecord } from '../../src/types/message.js'
 import { makeWorld, type World } from './turn-harness.js'
@@ -424,4 +425,73 @@ test('非 active 链接不调度', async () => withWorld(async (w) => {
   const { id } = await w.addLink({ status: 'revoked' })
   await say(w, id, '你好')
   assert.equal(w.startCalls, 0)
+}))
+
+// ───── 旧回复不当新回复（dwc 恢复会话失败，result 仍报 done、round 照涨、ended_at 与 result 是旧值）─────
+function dwcStub(w: World, kind: 'stale' | 'fresh' | 'nodate') {
+  const st = { kind, round: 1, staleEndedAt: Math.floor(w.clock.now().getTime() / 1000) - 3600, reply: '旧回复' }
+  const dwc = createDwcRunner({ command: ['dwc'], quota_command: [], seats: [] }, async () => {
+    const o: Record<string, unknown> = { ok: true, status: 'done', round: st.round, result: st.reply, turns: 1 }
+    if (st.kind === 'stale') o.ended_at = st.staleEndedAt
+    if (st.kind === 'fresh') o.ended_at = Math.floor(w.clock.now().getTime() / 1000)
+    return { stdout: JSON.stringify(o), stderr: '', exitCode: 0 }
+  })
+  const send = w.runner.send.bind(w.runner)
+  w.runner.send = async (r, t) => { st.round++; await send(r, t) }
+  w.runner.poll = (r) => dwc.poll(r)
+  return st
+}
+const T12b = '稍等，我这边处理一下'
+
+test('dwc 恢复会话失败：round 加一但 ended_at 早于发话，不交付旧回复，走运行器失败路径，消息留在队列，恢复后重新送给代理', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一轮真回复')
+  await say(w, id, '你好'); await w.drive(id, 2)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['第一轮真回复'])
+  const st = dwcStub(w, 'stale')
+  for (const s of ['甲', '乙', '丙']) await say(w, id, s)
+  await w.drive(id, 1)
+  assert.equal((await w.stores.turn.get(id)).phase, 'idle')
+  assert.equal((await w.link(id)).agent.start_failures, 1, '按运行器失败计数')
+  assert.deepEqual((await w.stores.queue.read(id)).slice(1).map((q) => q.status), ['pending', 'pending', 'pending'])
+  await w.drive(id, 200)
+  const link = await w.link(id)
+  assert.equal(link.agent.runner_failed, true)
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'runner_failed'), '告警管理员')
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['第一轮真回复', T12b], '对方只看到现有失败文案，没有旧回复')
+  assert.equal((await w.stores.messages.readAll(id)).some((m) => m.role === 'agent' && m.text === '旧回复'), false)
+  assert.deepEqual((await w.stores.queue.read(id)).slice(1).map((q) => q.status), ['pending', 'pending', 'pending'], '消息仍待发')
+  // 登录恢复：运行器给出真实新回合，管理员重试后同一批消息被送给代理并交付新回复
+  st.kind = 'fresh'; st.reply = '这次是真回复'
+  await retryRunner({ stores: w.stores, engine: w.engine }, id)
+  await w.drive(id, 3)
+  assert.equal((await visibleAgent(w, id)).at(-1)!.text, '这次是真回复')
+  assert.deepEqual((await w.stores.queue.read(id)).map((q) => q.status), ['done', 'done', 'done', 'done'])
+}))
+
+test('dwc 返回 ended_at 不早于发话：照常交付', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一轮'); await say(w, id, '你好'); await w.drive(id, 2)
+  const st = dwcStub(w, 'fresh'); st.reply = '新回复'
+  await say(w, id, '再问'); await w.drive(id, 2)
+  assert.equal((await visibleAgent(w, id)).at(-1)!.text, '新回复')
+  assert.equal((await w.link(id)).agent.start_failures, 0)
+}))
+
+test('dwc 的 result 不带 ended_at（旧版）：维持原行为，照常交付', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一轮'); await say(w, id, '你好'); await w.drive(id, 2)
+  const st = dwcStub(w, 'nodate'); st.reply = '兼容回复'
+  await say(w, id, '再问'); await w.drive(id, 2)
+  assert.equal((await visibleAgent(w, id)).at(-1)!.text, '兼容回复')
+}))
+
+test('ended_at 比发话早几秒（时钟误差、回合极快）：仍算本回合完成', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一轮'); await say(w, id, '你好'); await w.drive(id, 2)
+  const st = dwcStub(w, 'stale'); st.reply = '快回复'
+  st.staleEndedAt = Math.floor(w.clock.now().getTime() / 1000) - 3
+  await say(w, id, '再问')
+  await w.drive(id, 2)
+  assert.equal((await visibleAgent(w, id)).at(-1)!.text, '快回复')
 }))

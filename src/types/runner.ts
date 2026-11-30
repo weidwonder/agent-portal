@@ -14,6 +14,8 @@ export interface TurnSnapshot {
   state: 'running' | 'idle' | 'failed' | 'gone'
   round: number // 会话已完成的回合数，单调不减
   reply: string | null // 最近一个已完成回合的完整回复
+  /** 最近一个已完成回合的结束时刻（Unix 秒）；运行器不提供时缺省。核心据此识别「round 涨了但回合其实没跑」的旧结果。 */
+  ended_at?: number
   log_path?: string; detail?: string
 }
 export interface RunnerCapabilities { hardConfine: boolean; resume: boolean; inbound: boolean }
