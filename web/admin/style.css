@@ -242,7 +242,7 @@
 .ap-swbtn:hover:not(.is-on){background:var(--muted)}
 .device{position:relative}
 .ap-muted{color:var(--muted-foreground)}.ap-xs{font-size:12px}.ap-sm2{font-size:12px;font-weight:400}.ap-mono{font-family:var(--font-mono,ui-monospace,Menlo,monospace);font-size:12.5px}
-.ap-right{text-align:right}.ap-right2{margin-left:auto}.ap-ok{color:var(--success)}.ap-warn{color:var(--warning)}
+.ap-right{text-align:right}.ap-rowacts{white-space:nowrap}.ap-rowacts .ap-btn+.ap-btn{margin-left:6px}.ap-right2{margin-left:auto}.ap-ok{color:var(--success)}.ap-warn{color:var(--warning)}
 .ap-btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid var(--border);background:var(--card);border-radius:6px;font-size:13px;cursor:pointer;color:var(--foreground);font-family:inherit}
 .ap-btn:hover{background:var(--muted)}.ap-btn.ap-sm{padding:3px 9px;font-size:12px}
 .ap-btn.ap-primary{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}.ap-btn.ap-primary:hover{opacity:.88}

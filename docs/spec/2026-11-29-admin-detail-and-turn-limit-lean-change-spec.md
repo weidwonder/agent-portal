@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-29'
+last_confirmed: '2026-11-30'
 authority_refs:
   - 'LinkLimits.daily_turns 取值与用量守卫对 null 的处理'
   - '管理台新建链接表单的用量上限输入'
@@ -63,7 +63,7 @@ authority_refs:
 - [x] AC-002 配置里 null 通过、缺省得 null、0/-1/'x'/1.5 被拒、其余三项给 null 被拒；建链接 `limits` 同理（422） —— 满足：FR-002
 - [x] AC-003 表单留空不带 `limits`（默认 null 即不限）；填 8 提交 8；配置默认为 null 时占位「不填即不限」、为数字时占位「默认 N」，其余三项占位仍为「默认 N」；非正整数拒绝 —— 满足：FR-003
 - [x] AC-004 数字上限的链接行为不变（既有暂停、恢复翻倍用例全绿） —— 满足：FR-004
-- [x] AC-005 徽章是标题栏标题的子节点且紧随标题，`#header-extra` 为空，退出键是标题栏最后一个子节点 —— 满足：FR-005
+- [x] AC-005 徽章是标题栏标题的子节点且紧随标题，`#header-extra` 里只有复制链接按钮（不含徽章），退出键是标题栏最后一个子节点 —— 满足：FR-005
 - [x] AC-006 消息列表是独立滚动容器且插话框在其外；样式契约（`overflow-y:auto`、无 max-height、整列 100vh、窄屏分支）；首次渲染滚到底；停在底部跟随、翻看不打断并亮提示、点提示回到最新 —— 满足：FR-006
 
 ## 如何验证

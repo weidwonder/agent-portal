@@ -37,6 +37,26 @@ test('AC-002 建链接成功：link.json 含令牌、暗号、端口；克隆无
   } finally { await e.close() }
 })
 
+test('管理台一览与详情带对方地址 url（与建链接返回的一致）；对方接口拿不到 url 字段', async () => {
+  const e = await makeEnv()
+  try {
+    const r = await e.api('POST', '/links', prdRequest())
+    assert.equal(r.status, 201, r.text)
+    const { link, url } = r.json
+    const list = await e.api('GET', '/links')
+    assert.equal(list.json.length, 1)
+    assert.equal(list.json[0].url, url)
+    assert.equal(list.json[0].url, e.cfg.public_base + '/l/' + JSON.parse(await readFile(join(e.cfg.data_dir, 'links', link.id, 'link.json'), 'utf8')).token)
+    const detail = await e.api('GET', '/links/' + link.id)
+    assert.equal(detail.json.url, url)
+    const token = url.split('/l/')[1]
+    const msgs = await http(e.client, 'GET', '/l/' + token + '/messages')
+    assert.equal(msgs.status, 200, msgs.text)
+    assert.doesNotMatch(msgs.text, /"url"/, '对方的消息接口不含 url 字段')
+    assert.ok(!msgs.text.includes(url), '对方的消息接口不含完整地址')
+  } finally { await e.close() }
+})
+
 test('AC-001 建链接参数非法：一次返回全部错误，不落盘', async () => {
   const e = await makeEnv()
   try {

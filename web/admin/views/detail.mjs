@@ -1,5 +1,5 @@
 import { ApiError } from '../api.mjs'
-import { append, badge, btn, confirmDialog, fmtBytes, fmtDayTime, fmtDuration, fmtTime, h, icon, lockIcons, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
+import { append, badge, btn, confirmDialog, copyLinkBtn, fmtBytes, fmtDayTime, fmtDuration, fmtTime, h, icon, lockIcons, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
 
 // 本机默认软件只打开这些类型；其余走下载。服务端另有白名单兜底（eng-spec §3.3）。
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i
@@ -230,7 +230,9 @@ export async function renderDetail(app, id) {
 
   /** 标题栏：状态徽章紧跟标题（原型里详情页的标题栏是返回键 + 标题 + 状态，退出键在最右）。 */
   const barBadge = h('span', { class: 'ap-bar-badges', id: 'ap-detail-badge' })
+  const barCopy = h('span', { id: 'ap-detail-copy' })
   function drawBar() {
+    replace(barCopy, copyLinkBtn(d.url, d.display_status, { label: '复制链接' }))
     replace(barBadge, d.link.self_test ? h('span', { class: 'ap-badge ap-b-help ap-mtag' }, '自测') : null, badge(d.display_status, d.link.paused), modeTag(d.link.mode), queueTag(d.queued))
   }
 
@@ -249,6 +251,7 @@ export async function renderDetail(app, id) {
     barTitle: [btn('返回', { icon: 'arrow-left', cls: 'ap-sm', act: 'back', onclick: () => app.go('#/links') }),
       h('span', { id: 'detail-title' }, '　' + d.link.label + (d.link.params && d.link.params.branch ? ' · ' + d.link.params.branch : '')),
       barBadge],
+    headerExtra: barCopy,
     mounted: toEnd,
     el: h('div', { class: 'status is-default ap-detailview' },
       h('div', { class: 'ap-split' },

@@ -78,6 +78,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       expires_in_days: Math.max(0, Math.ceil((Date.parse(l.expires_at) - nowMs()) / DAY)),
       self_test: l.self_test, mode: l.mode, ...(l.paused ? { paused: l.paused } : {}),
       queued: core.turns.isQueued(l.id),
+      url: linkBase(l, core.cfg()),
       ...(l.progress?.lines[0] !== undefined ? { progress_first: l.progress.lines[0] } : {}),
     }
   }
@@ -201,7 +202,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
         .map((e) => ({ ts: e.ts, ...(e.data as Omit<ActionLogEntry, 'ts'>) }))
       const detail: LinkDetail = {
         action_log: actionLog,
-        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, artifacts, files, asks, actions,
+        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, url: r.url, artifacts, files, asks, actions,
         session: {
           ...(l.agent.session_name ? { name: l.agent.session_name } : {}), ...(l.agent.started_at ? { started_at: l.agent.started_at } : {}),
           turns: l.agent.turns, resumes: l.agent.resumes, running_ms: l.agent.running_ms, runner_failed: l.agent.runner_failed,
