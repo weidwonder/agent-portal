@@ -497,8 +497,11 @@ describe('管理台冒烟', () => {
     assert.equal(t.q('[data-act=open-purge]').visible, true)
     t.q('[data-act=open-purge]').click()
     await flush()
-    assert.deepEqual(t.all('#purge-list li').map((x) => x.textContent), ['产品经理丁 · 已过期', '已收回的甲 · 已收回', '准备失败的乙 · 准备失败'])
     assert.equal(t.all('#purge-statuses input').length, 3)
+    assert.deepEqual(t.all('#purge-list li'), [], '默认一个都不勾，名单为空')
+    assert.equal(t.q('[data-act=confirm-purge-ended]').disabled, true)
+    for (const s of ['expired', 'revoked', 'prepare_failed']) { const b = t.q('#purge-statuses input[data-status=' + s + ']'); b.checked = true; b.click() }
+    assert.deepEqual(t.all('#purge-list li').map((x) => x.textContent), ['产品经理丁 · 已过期', '已收回的甲 · 已收回', '准备失败的乙 · 准备失败'])
     assert.match(t.q('.ap-modal').textContent, /删除后无法恢复/); assert.match(t.q('.ap-modal').textContent, /不会删除：原项目目录/)
     assert.equal(t.q('[data-act=confirm-purge-ended]').textContent, '彻底删除 3 条')
     const cb = t.q('#purge-statuses input[data-status=prepare_failed]'); cb.checked = false; cb.click()
@@ -508,12 +511,13 @@ describe('管理台冒烟', () => {
     t.q('[data-act=confirm-purge-ended]').click()
     await flush()
     const call = t.w.calls.find((c) => c.path === '/links/purge')!
-    assert.deepEqual(call.body, { statuses: ['revoked', 'expired'], ids: ['dddd', 'r1'] })
+    assert.deepEqual(call.body, { statuses: ['expired', 'revoked'], ids: ['dddd', 'r1'] })
     assert.equal(doc.body.querySelector('.ap-modal'), null, '全部成功就关弹窗')
     assert.ok(t.w.calls.filter((c) => c.path === '/links' && c.method === 'GET').length > rowsBefore, '刷新一览')
     // 失败：留在弹窗里列出原因
     t.w.purgeFail = ['p1']
     t.q('[data-act=open-purge]').click(); await flush()
+    { const b = t.q('#purge-statuses input[data-status=prepare_failed]'); b.checked = true; b.click() }
     t.q('[data-act=confirm-purge-ended]').click(); await flush()
     assert.match(t.q('#purge-failed').textContent, /准备失败的乙：代理会话没能停下/)
     assert.ok(t.q('.ap-modal'))

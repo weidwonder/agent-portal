@@ -49,6 +49,8 @@ export interface LinkRecord {
   progress?: { lines: string[]; updated_at: IsoTime }
   /** 出站违禁词：上一份回复命中后已追加改写要求，正在等改写后的回复。 */
   rewrite_pending?: boolean
+  /** 彻底删除中途失败：工作区可能已删，链接转 cleaned 并标此项，只能再次彻底删除。 */
+  purge_failed?: boolean
   version: number // 每次更新 +1
 }
 

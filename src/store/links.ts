@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { mkdir, readdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { LinkId, LinkRecord, Token } from '../types/link.js'
 import { atomicWriteJson, readJsonOr } from '../util/atomic.js'
 import type { DataPaths } from './paths.js'
@@ -26,7 +27,10 @@ export function createLinksStore(paths: DataPaths) {
     await atomicWriteJson(paths.linkFile(rec.id, 'link.json'), rec, 0o600)
   }
   let purged: Set<string> | null = null // 已彻底删除的令牌散列：让旧令牌继续得到 410，而不是 401（401 计入来源 IP 的失败限流）
-  const purgedSet = async (): Promise<Set<string>> => (purged ??= new Set(await readJsonOr<string[]>(paths.purgedTokens, [])))
+  // 清单损坏（手改、截断）当空集合：不能让未知令牌的请求变成 500 并绕过失败限流
+  const purgedSet = async (): Promise<Set<string>> => (purged ??= new Set(await readJsonOr<unknown>(paths.purgedTokens, []).then((v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []), () => [] as string[])))
+  let purgedWrite: Promise<void> = Promise.resolve() // 并发删除时令牌散列的落盘串行，后写的快照不会盖掉先写的
+
   const list = async (): Promise<LinkRecord[]> => {
     const ids = await readdir(paths.linksDir).catch(() => [] as string[])
     const all = await Promise.all(ids.map((id) => get(id)))
@@ -62,10 +66,14 @@ export function createLinksStore(paths: DataPaths) {
       if (cur) {
         const set = await purgedSet()
         set.add(tokenHash(cur.token))
-        await mkdir(paths.root, { recursive: true })
-        await atomicWriteJson(paths.purgedTokens, [...set].sort())
+        const run = purgedWrite.then(async () => { await mkdir(paths.root, { recursive: true }); await atomicWriteJson(paths.purgedTokens, [...set].sort()) })
+        purgedWrite = run.catch(() => undefined)
+        await run
       }
-      await rm(paths.link(id), { recursive: true, force: true })
+      // link.json 最后删：中途失败时记录还在，可以再删一次
+      const dir = paths.link(id)
+      for (const name of await readdir(dir).catch(() => [] as string[])) if (name !== 'link.json') await rm(join(dir, name), { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true })
       for (const m of [byToken, byKey]) for (const [k, v] of m) if (v === id) m.delete(k)
     },
     /** 该令牌属于一条已被彻底删除的链接。 */

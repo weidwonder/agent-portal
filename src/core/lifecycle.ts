@@ -1,4 +1,5 @@
-import { isPurgeable, PURGEABLE_STATUSES, type LinkRecord, type PurgeableStatus } from '../types/link.js'
+import type { PurgeResult } from '../types/api.js'
+import { isPurgeable, PURGEABLE_STATUSES, type LinkRecord } from '../types/link.js'
 import { HttpError, ValidationError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import { probePreview } from './agent.js'
@@ -85,37 +86,42 @@ async function retryStop(core: Core, link: LinkRecord): Promise<void> {
   }
 }
 
-/** 批量彻底删除的结果：成功清单与失败清单（单条失败不影响其他）。 */
-export interface PurgeOutcome {
-  deleted: { id: string; label: string }[]
-  failed: { id: string; label: string; reason: string }[]
-}
+/** 可以彻底删除：三种可删状态；或上一次彻底删除中途失败、已转 cleaned 的链接（只能重试删除，不能恢复）。 */
+export const canPurge = (l: LinkRecord): boolean => isPurgeable(l.status) || (l.status === 'cleaned' && l.purge_failed === true)
 
 /**
  * 彻底删除一条已结束或准备失败的链接（不可恢复）：停会话、托管服务与宿主动作 → 删工作区并释放端口
  * → 删链接目录（记录、对话、队列、求助、往来文件、用量、事件等全部按链接存放的数据）并从令牌索引移除 → 全局 events.log 留痕。
  * 全程持链接锁：状态在锁内复核，进行中的链接一律 409；会话没能停下 409 且什么都不删。
+ * 动手删工作区之后若出错，链接转 cleaned 并标 purge_failed：它已没有完整工作区，不能再被恢复或延期，只能再删一次。
+ * allowed 给出时，锁内还要核对链接仍在该状态集合内（批量用，防止名单生成后状态又变了）。
  * 场景数据目录与项目目录里的归档文件不动，全局 events.log 只追加。
  */
-export async function purgeLink(core: Core, id: string): Promise<{ id: string; label: string }> {
+export async function purgeLink(core: Core, id: string, allowed?: ReadonlySet<string>): Promise<{ id: string; label: string }> {
   const done = await withLink(id, async () => {
-    const cur = await core.stores.links.get(id)
+    const cur = await core.stores.links.get(id).catch(() => null) // 编号格式不合法时读不到，按不存在处理
     if (!cur) throw new HttpError(404, 'link not found')
-    if (!isPurgeable(cur.status)) throw new HttpError(409, '只有已收回、已过期或准备失败的链接可以彻底删除')
+    if (!canPurge(cur) || (allowed && !allowed.has(cur.status))) throw new HttpError(409, '只有已收回、已过期或准备失败的链接可以彻底删除')
+    let touched = false
     try {
       if (!(await core.stopSession(cur, { quiet: true }))) throw new HttpError(409, '代理会话没能停下，未删除任何内容；请稍后再试')
       await core.hosted.stop(id)
       core.actions.cancelLink(id)
+      touched = true
       await core.workspace.cleanup(cur)
       await core.stores.links.purge(id)
     } catch (e) {
-      if (!(e instanceof HttpError)) await core.stores.events.append(id, { kind: 'purge_failed', text: (e instanceof Error ? e.message : String(e)).slice(0, 500) }).catch(() => undefined)
+      if (!(e instanceof HttpError)) {
+        await core.stores.events.append(id, { kind: 'purge_failed', text: (e instanceof Error ? e.message : String(e)).slice(0, 500) }).catch(() => undefined)
+        if (touched) await core.stores.links.update(id, (l) => { l.status = 'cleaned'; l.purge_failed = true }).catch(() => undefined)
+      }
       throw e
     }
     return { id: cur.id, label: cur.label }
   })
   stopRetries.delete(id); previewAlertAt.delete(id)
-  await core.stores.events.log({ type: 'link_purged', link_id: id, label: done.label, text: '管理员「' + (await core.adminName()) + '」彻底删除了链接，数据已清除' })
+  // 数据已删：留痕失败不能把「已删除」报成失败
+  try { await core.stores.events.log({ type: 'link_purged', link_id: id, label: done.label, text: '管理员「' + (await core.adminName()) + '」彻底删除了链接，数据已清除' }) } catch { /* 见上 */ }
   core.emit({ type: 'link_updated', link_id: id })
   await refreshSelfTestBanner(core)
   return done
@@ -126,14 +132,14 @@ export async function purgeLink(core: Core, id: string): Promise<{ id: string; l
  * ids 给出时只删「状态在集合内且编号在 ids 里」的链接，管理台用它把删除范围钉在管理员刚看过的名单上。
  * 逐条执行，单条失败记入失败清单、不影响其他。
  */
-export async function purgeLinks(core: Core, statuses: readonly string[], ids?: readonly string[]): Promise<PurgeOutcome> {
+export async function purgeLinks(core: Core, statuses: readonly string[], ids?: readonly string[]): Promise<PurgeResult> {
   if (statuses.length === 0 || !statuses.every(isPurgeable)) throw new ValidationError(['statuses 只能是 ' + PURGEABLE_STATUSES.join('、') + ' 中的一种或几种'])
   const want = new Set<string>(statuses)
   const only = ids ? new Set(ids) : null
-  const out: PurgeOutcome = { deleted: [], failed: [] }
-  const targets = (await core.stores.links.list()).filter((l) => want.has(l.status as PurgeableStatus) && (!only || only.has(l.id)))
+  const out: PurgeResult = { deleted: [], failed: [] }
+  const targets = (await core.stores.links.list()).filter((l) => want.has(l.status) && (!only || only.has(l.id)))
   for (const l of targets.sort((a, b) => a.id.localeCompare(b.id))) {
-    try { out.deleted.push(await purgeLink(core, l.id)) } catch (e) {
+    try { out.deleted.push(await purgeLink(core, l.id, want)) } catch (e) {
       out.failed.push({ id: l.id, label: l.label, reason: e instanceof Error ? e.message : String(e) })
     }
   }

@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-29'
+last_confirmed: '2026-11-30'
 authority_refs:
   - '尚未实现或尚未决定的事项清单'
 ---

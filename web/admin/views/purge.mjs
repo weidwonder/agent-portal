@@ -25,7 +25,7 @@ export async function openPurgeEnded(app, onDone) {
   replace(m.body, '读取名单…')
   let rows
   try { rows = (await app.api.listLinks('all')).filter((r) => STATUSES.includes(r.status)) } catch (e) { m.close(); return showError(e) }
-  const on = new Set(STATUSES.filter((s) => rows.some((r) => r.status === s)))
+  const on = new Set() // 默认一个都不勾：由管理员主动选要清除的状态
   const boxes = h('div', { class: 'ap-acts', id: 'purge-statuses' })
   const names = h('ul', { class: 'ap-purge-list', id: 'purge-list' })
   const go = btn('', { cls: 'ap-danger', act: 'confirm-purge-ended' })
@@ -35,16 +35,16 @@ export async function openPurgeEnded(app, onDone) {
     replace(boxes, STATUSES.map((s) => {
       const n = rows.filter((r) => r.status === s).length
       const cb = h('input', { type: 'checkbox', 'data-status': s, checked: on.has(s), disabled: n === 0, onclick: () => { if (cb.checked) on.add(s); else on.delete(s); draw() } })
-      return h('label', { class: 'ap-fname' }, cb, ' ' + STATUS_NAME[s] + '（' + n + '）')
+      return h('label', { class: 'ap-purge-opt' }, cb, ' ' + STATUS_NAME[s] + '（' + n + '）')
     }))
     const list = chosen()
     replace(names, list.map((r) => h('li', { 'data-link': r.id }, r.label + ' · ' + STATUS_NAME[r.status])))
-    go.textContent = list.length ? '彻底删除 ' + list.length + ' 条' : '没有可删除的链接'
+    go.textContent = list.length ? '彻底删除 ' + list.length + ' 条' : '先勾选要清除的状态'
     go.disabled = list.length === 0
   }
   draw()
   replace(m.body,
-    h('div', { class: 'ap-muted ap-xs' }, '勾选要清除的状态，下面是将被删除的链接名单。'),
+    h('div', { class: 'ap-muted ap-xs' }, '勾选要清除的状态，下面列出将被删除的链接名单。'),
     boxes, names,
     h('div', { class: 'ap-muted ap-xs', id: 'purge-gone' }, '每条会删除：' + GONE), h('div', { class: 'ap-muted ap-xs', id: 'purge-kept' }, KEPT),
     h('div', { class: 'ap-warn', id: 'purge-warn' }, '删除后无法恢复。'))

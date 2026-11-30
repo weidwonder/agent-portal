@@ -14,7 +14,7 @@ export function createEventsStore(paths: DataPaths, clock: Clock) {
     read: (id: LinkId): Promise<LinkEventRecord[]> => file(id).readAll(),
     /**
      * 追加一行到 events.log：`时间 | 类型 | link_id | 给谁 | 一句话`（管理员的会话按此格式监听，属于接口）。
-     * 类型是 AlertCode（含 hosted_service_failed）、help、admin_password_changed 或 system_notify_failed（系统通知发送失败）；不属于某个链接的事件，link_id 与给谁写 -；各字段里的换行折成空格、竖线换成全角，保证单行且可按 " | " 切分。
+     * 类型是 AlertCode（含 hosted_service_failed）、help、admin_password_changed、system_notify_failed（系统通知发送失败）或 link_purged（彻底删除链接，给谁写链接名）；不属于某个链接的事件，link_id 与给谁写 -；各字段里的换行折成空格、竖线换成全角，保证单行且可按 " | " 切分。
      */
     async log(e: { type: string; link_id?: string; label?: string; text: string }): Promise<void> {
       const field = (s: string | undefined): string => (s ?? '').replace(/[\r\n]+/g, ' ').replace(/\|/g, '｜').trim() || '-'

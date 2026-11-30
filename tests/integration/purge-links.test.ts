@@ -153,3 +153,45 @@ test('AC-076 批量：只接受三种状态；ids 钉住范围；单条失败进
     assert.deepEqual((await e.api('POST', '/links/purge', { statuses: ['expired'] })).json, { deleted: [], failed: [] })
   } finally { await e.close() }
 })
+
+test('AC-075 令牌清单：清单损坏不影响未知令牌（仍 401 并计入限流）；已删令牌连发不计入限流；并发删除两条都落盘；非法编号 404', async () => {
+  const e = await makeEnv()
+  try {
+    const a = await newLink(e); const b = await newLink(e)
+    await setStatus(e, a.id, 'revoked'); await setStatus(e, b.id, 'revoked')
+    const [ra, rb] = await Promise.all([e.api('DELETE', '/links/' + a.id), e.api('DELETE', '/links/' + b.id)])
+    assert.deepEqual([ra.status, rb.status], [200, 200])
+    const fresh = createLinksStore(dataPaths(e.cfg.data_dir))
+    assert.equal(await fresh.isPurged(a.token), true); assert.equal(await fresh.isPurged(b.token), true, '并发删除的两条令牌散列都在')
+    for (let i = 0; i < 30; i++) assert.equal((await http(e.client, 'GET', a.base + '/messages')).status, 410, '已删令牌不计入来源 IP 的失败限流，连发不会变 429')
+    // 清单损坏：未知令牌按没见过处理（401），不是 500
+    await writeFile(join(e.cfg.data_dir, 'purged-tokens.json'), '{not json')
+    assert.equal(await createLinksStore(dataPaths(e.cfg.data_dir)).isPurged('whatever'), false)
+    assert.equal((await e.api('DELETE', '/links/bad')).status, 404)
+    assert.equal((await e.api('DELETE', '/links/..%2Fx')).status, 404)
+  } finally { await e.close() }
+})
+
+test('AC-075 删除中途失败：链接转 cleaned 并标 purge_failed，不能再恢复或延期，再删一次成功；事件日志记 purge_failed', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e); await populate(e, l)
+    await setStatus(e, l.id, 'revoked')
+    const links = e.portal.core.stores.links; const real = links.purge.bind(links)
+    let boom = true
+    links.purge = async (id) => { if (boom) { boom = false; throw new Error('disk full') } return real(id) }
+    assert.equal((await e.api('DELETE', '/links/' + l.id)).status >= 500, true)
+    const cur = (await links.get(l.id))!
+    assert.equal(cur.status, 'cleaned'); assert.equal(cur.purge_failed, true)
+    assert.ok(!(await exists(l.root)), '工作区已删')
+    assert.equal((await e.api('POST', '/links/' + l.id + '/restore')).status, 409, '不能撤销收回成无工作区的链接')
+    assert.equal((await e.api('POST', '/links/' + l.id + '/extend', { days: 7 })).status, 409)
+    assert.equal(((await e.api('GET', '/links/' + l.id)).json as { actions: { purge: boolean } }).actions.purge, true, '详情仍给彻底删除入口')
+    assert.match(await readFile(join(linkDir(e, l.id), 'events.jsonl'), 'utf8'), /purge_failed/)
+    assert.equal((await e.api('DELETE', '/links/' + l.id)).status, 200)
+    assert.ok(!(await exists(linkDir(e, l.id))))
+    // 普通的 cleaned 链接（没有 purge_failed）仍然 409
+    const c = await newLink(e); await setStatus(e, c.id, 'cleaned')
+    assert.equal((await e.api('DELETE', '/links/' + c.id)).status, 409)
+  } finally { await e.close() }
+})
