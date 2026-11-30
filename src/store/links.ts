@@ -26,9 +26,10 @@ export function createLinksStore(paths: DataPaths) {
     await mkdir(paths.link(rec.id), { recursive: true })
     await atomicWriteJson(paths.linkFile(rec.id, 'link.json'), rec, 0o600)
   }
-  let purged: Set<string> | null = null // 已彻底删除的令牌散列：让旧令牌继续得到 410，而不是 401（401 计入来源 IP 的失败限流）
-  // 清单损坏（手改、截断）当空集合：不能让未知令牌的请求变成 500 并绕过失败限流
-  const purgedSet = async (): Promise<Set<string>> => (purged ??= new Set(await readJsonOr<unknown>(paths.purgedTokens, []).then((v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []), () => [] as string[])))
+  // 已彻底删除的令牌散列：让旧令牌继续得到 410，而不是 401（401 计入来源 IP 的失败限流）。
+  // 缓存的是 Promise：首次加载时并发的调用共用同一个集合。清单损坏（手改、截断）当空集合：不能让未知令牌的请求变成 500 并绕过失败限流。
+  let purgedLoad: Promise<Set<string>> | null = null
+  const purgedSet = (): Promise<Set<string>> => (purgedLoad ??= readJsonOr<unknown>(paths.purgedTokens, []).then((v) => new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []), () => new Set<string>()))
   let purgedWrite: Promise<void> = Promise.resolve() // 并发删除时令牌散列的落盘串行，后写的快照不会盖掉先写的
 
   const list = async (): Promise<LinkRecord[]> => {

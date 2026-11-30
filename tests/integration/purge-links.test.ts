@@ -172,6 +172,19 @@ test('AC-075 令牌清单：清单损坏不影响未知令牌（仍 401 并计�
   } finally { await e.close() }
 })
 
+test('AC-075 令牌清单冷启动并发：全新 store 同时删两条，两个散列都在', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e); const rec = (await e.portal.core.stores.links.get(l.id)) as LinkRecord
+    const paths = dataPaths(join(e.cfg.data_dir, 'race'))
+    const store = createLinksStore(paths)
+    await store.create({ ...rec, id: 'lk_race0001', token: 'TokenRaceOne', agent_key: 'k1' }); await store.create({ ...rec, id: 'lk_race0002', token: 'TokenRaceTwo', agent_key: 'k2' })
+    await Promise.all([store.purge('lk_race0001'), store.purge('lk_race0002')]) // 没有预热过清单
+    const fresh = createLinksStore(paths)
+    assert.equal(await fresh.isPurged('TokenRaceOne'), true); assert.equal(await fresh.isPurged('TokenRaceTwo'), true)
+  } finally { await e.close() }
+})
+
 test('AC-075 删除中途失败：链接转 cleaned 并标 purge_failed，不能再恢复或延期，再删一次成功；事件日志记 purge_failed', async () => {
   const e = await makeEnv()
   try {

@@ -113,7 +113,10 @@ export async function purgeLink(core: Core, id: string, allowed?: ReadonlySet<st
     } catch (e) {
       if (!(e instanceof HttpError)) {
         await core.stores.events.append(id, { kind: 'purge_failed', text: (e instanceof Error ? e.message : String(e)).slice(0, 500) }).catch(() => undefined)
-        if (touched) await core.stores.links.update(id, (l) => { l.status = 'cleaned'; l.purge_failed = true }).catch(() => undefined)
+        if (touched) {
+          await core.stores.links.update(id, (l) => { l.status = 'cleaned'; l.purge_failed = true }).catch(() =>
+            core.stores.events.log({ type: 'purge_failed', link_id: id, label: cur.label, text: '彻底删除中途失败且没能标记状态：工作区已删，链接仍显示可恢复，请再次彻底删除' }).catch(() => undefined))
+        }
       }
       throw e
     }
