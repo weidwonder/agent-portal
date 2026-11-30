@@ -495,3 +495,14 @@ test('ended_at 比发话早几秒（时钟误差、回合极快）：仍算本�
   await w.drive(id, 2)
   assert.equal((await visibleAgent(w, id)).at(-1)!.text, '快回复')
 }))
+
+test('旧结果在 sending 阶段就被识别：发话当次 tick 即退回 pending，不进入 running', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一轮'); await say(w, id, '你好'); await w.drive(id, 2)
+  dwcStub(w, 'stale')
+  await say(w, id, '再问')
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'idle'); assert.equal(t.blocked, undefined)
+  assert.equal((await w.stores.queue.read(id))[1].status, 'pending')
+  assert.equal((await visibleAgent(w, id)).length, 1)
+}))

@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-29'
+last_confirmed: '2026-11-30'
 authority_refs:
   - 'web/admin/'
   - 'web/chat/'
@@ -123,3 +123,10 @@ authority_refs:
 - 修复版本：未发布（分支 fix/rewrite-batch）
 - 回归测试：tests/integration/rewrite-batch.test.ts「T14 之后自动补发一次…」「补发仍命中…」
 - 测试样本：无（限定复测 2026-11-29 发现）
+
+### [2026-11-30] dwc 恢复会话失败时旧回复被当新回复发出
+- 根因：使用位登录过期时 `dwc send` 返回 ok，后台恢复会话立即失败；`dwc result` 仍报 `done`、`round` 每次加一，`result` 与 `ended_at` 是上一次真正跑完那轮的旧值。核心只看 `round` 前进，把旧回复当本回合回复发出，对方连发的话全部丢失；同时续聊发送成功就清零重试计数，持续失败无法收敛到 `runner_failed`。
+- 处理方案：运行器带出 `ended_at`（Unix 秒，可缺省）；`round` 前进且 `ended_at` 早于 `sent_at` 超过 10 秒判为旧结果，按运行器失败处置（条目退回 pending、重试、用尽后告警与 T12），不交付旧回复；`ended_at` 缺省不判；`start_failures` 改为回合完成时才清零。
+- 修复版本：未发布（分支 fix/stale-dwc-result）
+- 回归测试：tests/integration/turns.test.ts「dwc 恢复会话失败：round 加一但 ended_at 早于发话…」及三条正常投递用例；tests/unit/dwc-parse.test.ts「parseResult：done 带出 ended_at」
+- 测试样本：tests/fixtures/dwc/result-done.json（真实输出，带 ended_at）；旧结果输出样例按 2026-11-30 现场输出由桩 exec 复现

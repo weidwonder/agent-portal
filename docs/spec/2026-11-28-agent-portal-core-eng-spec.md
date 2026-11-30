@@ -737,7 +737,7 @@ finish(link, t, s):
 - 回合在跑时到达的消息只入队，MUST NOT 直接调用 `send`（D8）。
 - 求助期间到达的条目：`awaitAsk` 返回 `answered` 时，把此刻全部 pending 的 `chat` 条目随答复返回并置 `folded`（代理已收到，之后不再发送）；回合结束时若这些条目已 folded，不再重复发送。
 - 并发上限：`limits.max_active_turns` 非空时，当前 `phase≠idle` 的链接数达到上限则不启动新的 idle→sending，并在链接上标 `queued` 供管理台显示。
-- 旧结果：`staleResult(t, s)` 为 `s.state=='idle' and s.round > t.round_before and s.ended_at 存在 and s.ended_at 早于 t.sent_at 超过 10 秒`。dwc 在使用位登录过期等情形下恢复会话失败，`result` 仍报 `done`、`round` 照涨，`result` 与 `ended_at` 是上一次真正跑完那轮的旧值；此时本回合没有跑，MUST NOT 把 `reply` 当本回合回复交付，按「运行器失败」处置：本批条目退回 `pending`、回合回到 `idle`、按 5 秒、30 秒、2 分钟重试，用尽后置 `runner_failed`、告警并向对方交付 T12；恢复后同一批条目重新发送。重试计数（`start_failures`）在回合完成时才清零，发送成功不清零，持续的旧结果因此会用尽重试而不是无限重试。`ended_at` 缺省（旧版 dwc、其他运行器）时不判。
+- 旧结果：`staleResult(t, s)` 为 `s.state=='idle' and s.round > t.round_before and s.ended_at（Unix 秒）存在 and t.sent_at 存在 and s.ended_at 早于 t.sent_at 超过 10 秒`。上一回合恰好在发话前 10 秒内结束时按容差放行，这是已接受的残余窗口。dwc 在使用位登录过期等情形下恢复会话失败，`result` 仍报 `done`、`round` 照涨，`result` 与 `ended_at` 是上一次真正跑完那轮的旧值；此时本回合没有跑，MUST NOT 把 `reply` 当本回合回复交付，按「运行器失败」处置：本批条目退回 `pending`、回合回到 `idle`、按 5 秒、30 秒、2 分钟重试，用尽后置 `runner_failed`、告警并向对方交付 T12；恢复后同一批条目重新发送。重试计数（`start_failures`）在回合完成、新会话起成功、管理员重试时清零，续聊发送成功不清零，持续的旧结果因此会用尽重试而不是无限重试。`ended_at` 缺省（旧版 dwc、其他运行器）时不判。
 - `round` 的权威来源是运行器 `poll` 的 `round`；dwc 解析器从 `result` 输出取轮次，取不到时 MUST 以「日志大小或最后一轮全文变化」为二次判据并在夹具里固化（D2）。
 
 ### 4.2 信封与任务书
@@ -1000,7 +1000,7 @@ pause(link, reason):
 |---|---|---|---|
 | 建链接参数非法 | 一次返回全部错误，不落盘 | 无状态 | 修正参数重提 |
 | 工作区准备失败（克隆失败、磁盘满） | 回滚、`prepare_failed`、对方 503 | 状态存活 | 管理台「重试准备」 |
-| 起会话失败（含 RunnerRefused、选不出席位） | 重试 3 次后 `runner_failed`，消息保留在队列；放行未装入（`inbound_unavailable`）同时置「端口池未装」并禁止建链接 | 状态与队列存活；重启后不自动重试已 failed 链接 | 管理台「重试」；检查 dwc、限定能力与防火墙安装 |
+| 起会话失败（含 RunnerRefused、选不出席位；续聊时的旧结果同此处置） | 重试 3 次后 `runner_failed`，消息保留在队列；放行未装入（`inbound_unavailable`）同时置「端口池未装」并禁止建链接 | 状态与队列存活；重启后不自动重试已 failed 链接 | 管理台「重试」；检查 dwc、限定能力与防火墙安装 |
 | send 丢失 | 20 秒核验、重发一次、再失败告警，条目保持 sent | 存活：重启后先 `poll` 核对再决定是否重发 | 告警后人工查看日志 |
 | 回合超时 | 告警一次，不杀会话 | 存活 | 管理员决定等或收回 |
 | 求助命令断开（会话被杀） | 提问保持 pending，管理员可答复；答复在命令不存在时留存 | 存活 | 管理员可手动关闭该求助 |
@@ -1122,8 +1122,9 @@ stateDiagram-v2
   sending --> running: 核验看到运行或轮次前进
   sending --> sending: 超时重发一次
   sending --> idle: 二次超时 blocked=runner_failed（条目保持 sent）
+  sending --> idle: 旧结果 按运行器失败处置
   running --> idle: 回合完成 交付 去重
-  running --> idle: 会话失败 重试或 runner_failed
+  running --> idle: 会话失败或旧结果 重试或 runner_failed
 ```
 
 | 状态 | 含义 | 允许的转移 | 幂等 / 恢复 |
