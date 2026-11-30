@@ -46,6 +46,8 @@ export interface TurnDeps {
 
 const VERIFY_MS = 20_000
 const RETRY_DELAYS_MS = [5_000, 30_000, 120_000]
+const STALE_DETAIL = '会话没有跑新回合：结果的结束时间早于本次发话（多为使用位登录过期，会话恢复失败）'
+const ENDED_AT_SKEW_MS = 10_000 // 运行器 ended_at 与发话时刻允许的时钟误差
 const MAX_REPLY_BYTES = 64 * 1024
 const REPLY_HEAD_CHARS = 2000
 const GATE = '__turn-gate__'
@@ -136,6 +138,12 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     schedule(link.id, delay)
   }
 
+  /** round 涨了但 ended_at 早于本次发话：会话没有真正跑起来，result 还是上一次跑完的旧值。ended_at 缺省不判。 */
+  function staleResult(t: TurnState, s: TurnSnapshot): boolean {
+    if (s.state !== 'idle' || s.round <= t.round_before || s.ended_at === undefined || !t.sent_at) return false
+    return s.ended_at * 1000 < Date.parse(t.sent_at) - ENDED_AT_SKEW_MS
+  }
+
   async function safePoll(link: LinkRecord): Promise<TurnSnapshot> {
     try { return await d.runnerFor(link).poll(ref(link)) } catch (e) {
       return { state: 'failed', round: 0, reply: null, detail: e instanceof Error ? e.message : String(e) }
@@ -199,7 +207,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       } else {
         roundBefore = (await safePoll(link)).round
         try { await runner.send(ref(link), batch.text) } catch (e) { await onFailure(link, e); return 'stop' }
-        link = await stores.links.update(link.id, (l) => { l.agent.resumes += 1; l.agent.start_failures = 0 })
+        link = await stores.links.update(link.id, (l) => { l.agent.resumes += 1 })
       }
       retryAt.delete(link.id)
       await markItems(link.id, items.map((i) => i.id), ['pending'], { status: 'sent', batch_id: batch.batch_id })
@@ -214,6 +222,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
 
   async function stepSending(link: LinkRecord, t: TurnState): Promise<StepResult> {
     const s = await safePoll(link)
+    if (staleResult(t, s)) { await handleRunnerFailure(link, t, STALE_DETAIL); return 'stop' }
     if (s.state === 'running' || s.round > t.round_before) { await setTurn(link.id, { ...t, phase: 'running' }); return 'again' }
     if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail); return 'stop' }
     if (t.verify_deadline && now().getTime() <= Date.parse(t.verify_deadline)) return 'stop'
@@ -244,6 +253,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
 
   async function stepRunning(link: LinkRecord, t: TurnState): Promise<StepResult> {
     const s = await safePoll(link)
+    if (staleResult(t, s)) { await handleRunnerFailure(link, t, STALE_DETAIL); return 'stop' }
     if (s.state === 'idle' && s.round > t.round_before) { await finish(link, t, s); return 'stop' }
     if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail); return 'stop' }
     const key = link.id + ':' + t.batch_id

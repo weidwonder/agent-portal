@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-29'
+last_confirmed: '2026-11-30'
 authority_refs:
   - '核心数据模型与目录布局（链接、消息、队列、求助、文件、产物）'
   - '客户端接口（监听 A）、代理接口（监听 C）、管理接口（监听 B）的路由与载荷'
@@ -569,6 +569,7 @@ export interface TurnSnapshot {
   state: 'running' | 'idle' | 'failed' | 'gone';
   round: number;                                // 会话已完成的回合数，单调不减
   reply: string | null;                         // 最近一个已完成回合的完整回复
+  ended_at?: number;                            // 最近一个已完成回合的结束时刻（Unix 秒）；运行器不提供时缺省
   log_path?: string; detail?: string;
 }
 export interface Runner {
@@ -646,7 +647,7 @@ export type AlertCode = 'runner_failed' | 'turn_timeout' | 'prepare_failed' | 'i
 |---|---|---|
 | start | `<前缀> run --task-file <task_file> --seat <位> [--model <模型>] [--effort <档>] --cwd <repo> --confine-rw <workspace_root> --confine-ro <skills_dir> --confine-ro <场景 tools> --confine-ro <agent-cli 目录> --append-system-prompt-file <guard_file> --global-instructions <global_file> --allow-inbound <端口>@<CIDR>（每个网段一条）` | 以参数数组调用，不经 shell。从输出取一行 JSON：`name`、`log`；dwclaude 合入后另核验 `confined===true` 且 `guarded===true`，不为真立即 `stop` 并抛 `RunnerRefused('output_unverified')`。`--seat` 必填，来自选座（设计 §3.3） |
 | send | `<前缀> send <name> "<文本>"` | 在跑直送、已结束自动续聊（沿用原限定）；文本 > 128 KB 时写入工作区收件目录文件并改发「详见 <路径>」；核心保证只在空闲时调用 |
-| poll | `<前缀> result <name>` | 解析固定字段 JSON：`status`（在跑时只有 `ok` `status` `name` `detail`）、`round`、`result`（最后一轮全文）、`log`；夹具取自真实输出（D2） |
+| poll | `<前缀> result <name>` | 解析固定字段 JSON：`status`（在跑时只有 `ok` `status` `name` `detail`）、`round`、`result`（最后一轮全文）、`ended_at`（Unix 秒，可缺省）、`log`；夹具取自真实输出（D2） |
 | stop | `<前缀> stop <name>` | 到期、收回、管理员停止；失败重试并告警 |
 
 - 运行器 MUST 在 `start` 前自检：`capabilities.hardConfine` 与 `inbound` 由 `<前缀> run --help` 的输出是否同时含 `--cwd --confine-rw --confine-ro --append-system-prompt-file --global-instructions` 与 `--allow-inbound` 得出（启动时探测一次并缓存；探测不到即视为 false）；为 false 且非自测放行时抛 `RunnerRefused('confine_unavailable')`（缺入站参数抛 `'inbound_unavailable'`）。派发被 dwc 以「放行未装入防火墙」拒绝时，运行器抛 `RunnerRefused('inbound_unavailable')`，核心据此置「端口池未装」状态（FR-044）。
@@ -704,13 +705,15 @@ tick(link):                                   # 持链接锁
       turn.set(phase='sending', batch, verify_deadline=now+20s, resend_done=false)
     sending:
       s = runner.poll(ref)
-      if s.state=='running' or s.round > t.round_before: turn.set(phase='running')
+      if staleResult(t, s): handleRunnerFailure(link)                  # 见下「旧结果」
+      elif s.state=='running' or s.round > t.round_before: turn.set(phase='running')
       elif now > t.verify_deadline:
         if !t.resend_done: runner.send(ref, '[批次 '+t.batch_id+'] ' + batch.text); turn.set(resend_done=true, verify_deadline=now+20s)
         else: link.agent.runner_failed = true; alert('send_unverified'); turn.set(blocked='runner_failed')   # 条目保持 sent
     running:
       s = runner.poll(ref)
-      if s.state=='idle' and s.round > t.round_before: finish(link, t, s)
+      if staleResult(t, s): handleRunnerFailure(link)
+      elif s.state=='idle' and s.round > t.round_before: finish(link, t, s)
       elif s.state in ('failed','gone'): handleRunnerFailure(link)       # 同起会话失败的重试与告警
       elif now - t.sent_at > turnMinutes: alertOnce('turn_timeout')      # 不自动杀
 
@@ -734,6 +737,7 @@ finish(link, t, s):
 - 回合在跑时到达的消息只入队，MUST NOT 直接调用 `send`（D8）。
 - 求助期间到达的条目：`awaitAsk` 返回 `answered` 时，把此刻全部 pending 的 `chat` 条目随答复返回并置 `folded`（代理已收到，之后不再发送）；回合结束时若这些条目已 folded，不再重复发送。
 - 并发上限：`limits.max_active_turns` 非空时，当前 `phase≠idle` 的链接数达到上限则不启动新的 idle→sending，并在链接上标 `queued` 供管理台显示。
+- 旧结果：`staleResult(t, s)` 为 `s.state=='idle' and s.round > t.round_before and s.ended_at（Unix 秒）存在 and t.sent_at 存在 and s.ended_at 早于 t.sent_at 超过 10 秒`。上一回合恰好在发话前 10 秒内结束时按容差放行，这是已接受的残余窗口。dwc 在使用位登录过期等情形下恢复会话失败，`result` 仍报 `done`、`round` 照涨，`result` 与 `ended_at` 是上一次真正跑完那轮的旧值；此时本回合没有跑，MUST NOT 把 `reply` 当本回合回复交付，按「运行器失败」处置：本批条目退回 `pending`、回合回到 `idle`、按 5 秒、30 秒、2 分钟重试，用尽后置 `runner_failed`、告警并向对方交付 T12；恢复后同一批条目重新发送。重试计数（`start_failures`）在回合完成、新会话起成功、管理员重试时清零，续聊发送成功不清零，持续的旧结果因此会用尽重试而不是无限重试。`ended_at` 缺省（旧版 dwc、其他运行器）时不判。
 - `round` 的权威来源是运行器 `poll` 的 `round`；dwc 解析器从 `result` 输出取轮次，取不到时 MUST 以「日志大小或最后一轮全文变化」为二次判据并在夹具里固化（D2）。
 
 ### 4.2 信封与任务书
@@ -996,7 +1000,7 @@ pause(link, reason):
 |---|---|---|---|
 | 建链接参数非法 | 一次返回全部错误，不落盘 | 无状态 | 修正参数重提 |
 | 工作区准备失败（克隆失败、磁盘满） | 回滚、`prepare_failed`、对方 503 | 状态存活 | 管理台「重试准备」 |
-| 起会话失败（含 RunnerRefused、选不出席位） | 重试 3 次后 `runner_failed`，消息保留在队列；放行未装入（`inbound_unavailable`）同时置「端口池未装」并禁止建链接 | 状态与队列存活；重启后不自动重试已 failed 链接 | 管理台「重试」；检查 dwc、限定能力与防火墙安装 |
+| 起会话失败（含 RunnerRefused、选不出席位；续聊时的旧结果同此处置） | 重试 3 次后 `runner_failed`，消息保留在队列；放行未装入（`inbound_unavailable`）同时置「端口池未装」并禁止建链接 | 状态与队列存活；重启后不自动重试已 failed 链接 | 管理台「重试」；检查 dwc、限定能力与防火墙安装 |
 | send 丢失 | 20 秒核验、重发一次、再失败告警，条目保持 sent | 存活：重启后先 `poll` 核对再决定是否重发 | 告警后人工查看日志 |
 | 回合超时 | 告警一次，不杀会话 | 存活 | 管理员决定等或收回 |
 | 求助命令断开（会话被杀） | 提问保持 pending，管理员可答复；答复在命令不存在时留存 | 存活 | 管理员可手动关闭该求助 |
@@ -1118,8 +1122,9 @@ stateDiagram-v2
   sending --> running: 核验看到运行或轮次前进
   sending --> sending: 超时重发一次
   sending --> idle: 二次超时 blocked=runner_failed（条目保持 sent）
+  sending --> idle: 旧结果 按运行器失败处置
   running --> idle: 回合完成 交付 去重
-  running --> idle: 会话失败 重试或 runner_failed
+  running --> idle: 会话失败或旧结果 重试或 runner_failed
 ```
 
 | 状态 | 含义 | 允许的转移 | 幂等 / 恢复 |
@@ -1140,7 +1145,7 @@ stateDiagram-v2
 | AC-006 | say、wait（有回复 200、无回复 204）、upload（超限 413、可执行扩展名拒收、重复文件提示 dup_of）、messages、files 全部可用；带 BOM 的 UTF-8 请求体被正确读取；令牌错 401、过期与收回 410。 | FR-005 |
 | AC-007 | 客户端游标丢失或过旧：wait 与 messages 仍不丢不重地补发；同一回合回复只交付一次。 | FR-005、FR-034 |
 | AC-008 | 首条消息才起代理（建链接后无会话）；会话在跑时连发 3 条消息，本轮结束后只发出一条合并消息，顺序与内容完整；假运行器模拟 send 丢失时 20 秒内重发一次，最终每条恰好被处理一次。 | FR-006 |
-| AC-009 | 起会话失败三次（5 秒、30 秒、2 分钟，测试用假时钟）后置 runner_failed、events.log 一行、对方收到「稍等，我这边处理一下」；消息仍在队列，管理员重试后恢复。 | FR-006 |
+| AC-009 | 起会话失败三次（5 秒、30 秒、2 分钟，测试用假时钟）后置 runner_failed、events.log 一行、对方收到「稍等，我这边处理一下」；消息仍在队列，管理员重试后恢复。续聊时运行器报 round 加一但 ended_at 早于发话（旧结果）同样按此处置，旧回复不交付；ended_at 缺省或不早于发话则照常交付。 | FR-006 |
 | AC-010 | 服务重启后链接状态、队列、已交付进度全部恢复；sent 未回复的批次先 result 核对再决定是否重发；隔天用同一令牌续聊进入同一会话名，存档 seq 连续。 | FR-007、FR-034 |
 | AC-011 | 对方 IP 取自第一次业务请求（只访问入口页的请求不记 IP、不更新最后活动）；hello 上报电脑名；列表显示 IP、悬停显示电脑名；不上报电脑名也能正常对话。 | FR-008 |
 | AC-012 | IP 锁：锁定后同 IP 正常、其他 IP 的所有客户端路由 403 且管理员收到一次通知（10 分钟内同 IP 不重复）；解锁恢复；无 IP 的链接不显示锁。链接未锁时，第二个 IP 的业务请求被放行并通知管理员（每个新 IP 一次，不拦截）。 | FR-009 |
