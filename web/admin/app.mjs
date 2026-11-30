@@ -192,6 +192,7 @@ export function startApp(env = {}) {
     nav.hidden = !!v.bare; controls.hidden = name !== 'inbox' // 原型里这排控件只在求助收件箱的标题栏；提醒本身（通知、提示音、标题闪烁、横幅）与页面无关
     if (v.barTitle) replace(titleEl, v.barTitle)
     replace(extra, v.headerExtra)
+    v.mounted?.() // 视图挂上页面后才有真实尺寸，滚动位置等在这里定
     if (name === 'inbox') { topBanner.hidden = true; app.notifier.stopFlash() }
   }
 

@@ -3,7 +3,8 @@ export type LinkId = string
 export type Token = string
 export type IsoTime = string // ISO-8601 UTC
 export type LinkStatus = 'preparing' | 'prepare_failed' | 'active' | 'expired' | 'revoked' | 'cleaned'
-export interface LinkLimits { daily_turns: number; disk_mb: number; file_mb: number; exchange_mb: number }
+/** daily_turns 为 null 或缺省表示不限每日回合数；其余三项必填正整数。 */
+export interface LinkLimits { daily_turns: number | null; disk_mb: number; file_mb: number; exchange_mb: number }
 export type Mode = 'auto' | 'takeover_pending' | 'manual'
 export type RunnerKind = 'dwc' | 'claude' | 'fake'
 /** 管理台徽章，由 deriveDisplayStatus 推导；暂停与待答求助都显示为 help。 */

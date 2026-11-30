@@ -537,7 +537,8 @@ describe('管理台冒烟', () => {
     t.q('[data-act=open-new]').click()
     await flush()
     assert.equal(t.all('[data-limit]').length, 4)
-    assert.equal(t.q('[data-limit=daily_turns]').getAttribute('placeholder'), '默认 50')
+    assert.equal(t.q('[data-limit=daily_turns]').getAttribute('placeholder'), '默认 50', '配置里设了上限时占位显示它')
+    assert.equal(t.q('[data-limit=disk_mb]').getAttribute('placeholder'), '默认 2048')
     t.q('#new-who').value = '丙'
     t.q('select[data-param=project]').value = 'Ace'; t.q('select[data-param=project]').dispatch('change')
     await flush()
@@ -551,6 +552,34 @@ describe('管理台冒烟', () => {
     t.q('[data-act=create-link]').click()
     await flush()
     assert.deepEqual(t.w.calls.find((c) => c.method === 'POST' && c.path === '/links')!.body.limits, { daily_turns: 5, file_mb: 10 })
+  })
+
+  it('新建链接：每日回合数默认不限——占位「不填即不限」，留空提交不带该项（走默认 null 即不限），填数字照常设上限', async () => {
+    const w = makeWorld(); w.me = { admin_name: '管理员', link_limits: { daily_turns: null, disk_mb: 2048, file_mb: 50, exchange_mb: 500 } }
+    const t = await boot({ world: w })
+    const fill = async () => {
+      t.q('[data-act=open-new]').click()
+      await flush()
+      t.q('#new-who').value = '丁'
+      t.q('select[data-param=project]').value = 'Ace'; t.q('select[data-param=project]').dispatch('change')
+      await flush()
+      t.q('select[data-param=branch]').value = 'main'; t.q('select[data-param=branch]').dispatch('change')
+    }
+    await fill()
+    assert.equal(t.q('[data-limit=daily_turns]').value, '', '默认留空')
+    assert.equal(t.q('[data-limit=daily_turns]').getAttribute('placeholder'), '不填即不限')
+    assert.equal(t.q('[data-limit=disk_mb]').getAttribute('placeholder'), '默认 2048')
+    t.q('[data-act=create-link]').click()
+    await flush()
+    const posts = () => t.w.calls.filter((c) => c.method === 'POST' && c.path === '/links')
+    assert.equal(posts()[0].body.limits, undefined, '留空不带任何上限，服务端按配置默认（null 即不限）')
+    t.q('[data-act=close-new]').click()
+    await flush()
+    await fill()
+    t.q('[data-limit=daily_turns]').value = '8'
+    t.q('[data-act=create-link]').click()
+    await flush()
+    assert.deepEqual(posts()[1].body.limits, { daily_turns: 8 })
   })
 
   it('新建链接：配置打开自测时出现选项并随请求提交', async () => {
@@ -772,6 +801,69 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     await flush()
     assert.equal(t.q('.ap-nav').visible, true)
     assert.match(t.q('.app-bar .app-title').textContent, /agent-portal 管理台/)
+  })
+
+  it('详情：状态徽章在标题栏标题之内、紧跟标题，退出键在最右；对话区是独立滚动容器、插话框在其下', async () => {
+    const t = await boot()
+    await t.go('#/links/lk_00000001')
+    const title = t.q('.app-bar .app-title')
+    assert.deepEqual(title.children.map((c) => c.getAttribute('data-act') || c.id), ['back', 'detail-title', 'ap-detail-badge'], '返回键、标题、状态依次排列')
+    assert.equal(t.q('#header-extra').children.length, 0, '徽章不再放在标题栏中部的额外区')
+    const bar = t.q('.app-bar')
+    assert.equal(bar.children[bar.children.length - 1].getAttribute('data-act'), 'logout', '退出键在最右')
+    const col = t.q('.ap-chatcol')
+    const chat = t.q('#ap-chat')
+    assert.ok(chat.parentNode === t.q('.ap-chatwrap') && t.q('.ap-chatwrap').parentNode === col, '消息列表在自己的容器里')
+    assert.ok(col.children[col.children.length - 1].classList.contains('ap-composer'), '插话输入框是对话列的最后一块、不在滚动区内')
+    assert.equal(t.all('.ap-chat .ap-composer').length, 0)
+    // 样式契约（真实排版需 Chrome 联调）：列高固定为视口减标题栏，滚动只在消息列表与右栏，窄屏不套两层
+    const css = readFileSync(join(WEB, 'style.css'), 'utf8')
+    const rule = (sel: string) => { const m = css.match(new RegExp('(?:^|\\n)' + sel.replace(/[.()]/g, '\\$&') + '\\{([^}]*)\\}')); assert.ok(m, '缺样式 ' + sel); return m[1] }
+    assert.match(rule('.ap-chat'), /overflow-y:auto/)
+    assert.match(rule('.ap-chat'), /min-height:0/)
+    assert.doesNotMatch(rule('.ap-chat'), /max-height/, '不再写死 520px')
+    assert.match(rule('.device:has(.ap-detailview)'), /height:100vh/)
+    assert.match(rule('.ap-detailview .ap-side'), /overflow-y:auto/)
+    assert.match(css, /@media \(max-width:900px\)\{[^]*?\.ap-detailview \.ap-chatcol\{height:calc\(100vh/)
+  })
+
+  it('详情：打开时滚到最新一条；新消息到达时停在底部附近就跟随，往上翻看旧消息就不打断并亮「有新消息」，点提示回到最新', async () => {
+    const orig = doc.createElement.bind(doc)
+    let height = 1000
+    doc.createElement = (tag: string) => {
+      const el = orig(tag)
+      Object.defineProperty(el, 'scrollHeight', { get: () => height, configurable: true })
+      Object.defineProperty(el, 'clientHeight', { get: () => 400, configurable: true })
+      return el
+    }
+    try {
+      const t = await boot()
+      await t.go('#/links/lk_00000001')
+      const chat = t.q('#ap-chat')
+      assert.equal(chat.scrollTop, 1000, '首次渲染后在最底')
+      assert.equal(t.q('#ap-newmsg').hidden, true)
+      // 停在底部附近：新消息自动跟随
+      chat.scrollTop = 990; chat.dispatch('scroll')
+      height = 1200
+      t.w.detail.messages.push(msg(5, 'client', '在吗'))
+      t.w.es!.emit({ type: 'message', link_id: 'lk_00000001' })
+      await flush()
+      assert.equal(t.all('.ap-chat .ap-msg').length, 5)
+      assert.equal(chat.scrollTop, 1200, '跟随到最新')
+      assert.equal(t.q('#ap-newmsg').hidden, true)
+      // 往上翻：不打断，只亮提示
+      chat.scrollTop = 100; chat.dispatch('scroll')
+      height = 1400
+      t.w.detail.messages.push(msg(6, 'agent', '收到'))
+      t.w.es!.emit({ type: 'message', link_id: 'lk_00000001' })
+      await flush()
+      assert.equal(t.all('.ap-chat .ap-msg').length, 6)
+      assert.equal(chat.scrollTop, 100, '不打断正在看的位置')
+      assert.equal(t.q('#ap-newmsg').hidden, false)
+      t.q('#ap-newmsg').click()
+      assert.equal(chat.scrollTop, 1400)
+      assert.equal(t.q('#ap-newmsg').hidden, true)
+    } finally { doc.createElement = orig }
   })
 
   it('一览：筛选芯片顺序与原型一致，已过期与已收回合为一枚；横幅按钮与计数的写法', async () => {

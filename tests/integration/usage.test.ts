@@ -54,6 +54,26 @@ test('每日回合数：第 daily_turns 个回合结束后暂停并创建一条�
   } finally { await s.tmp.cleanup() }
 })
 
+test('每日回合数为 null 或缺省：跑很多回合不暂停、不告警；填数字仍按上限拦', async () => {
+  for (const cap of [null, undefined]) {
+    const s = await setup({ daily_turns: cap as unknown as null, disk_mb: 99 })
+    try {
+      if (cap === undefined) await s.stores.links.update(s.link.id, (l) => { delete (l.limits as Partial<typeof l.limits>).daily_turns })
+      for (let i = 0; i < 200; i++) await s.guard.afterTurn(s.link)
+      assert.equal((await s.stores.links.get(s.link.id))!.paused, undefined)
+      assert.equal(s.asks.length, 0); assert.equal(s.events.length, 0)
+      assert.equal((await s.stores.usage.get(s.link.id)).turns, 200, '回合数照常计')
+    } finally { await s.tmp.cleanup() }
+  }
+  const s = await setup({ daily_turns: 5, disk_mb: 99 })
+  try {
+    for (let i = 0; i < 4; i++) await s.guard.afterTurn(s.link)
+    assert.equal((await s.stores.links.get(s.link.id))!.paused, undefined)
+    await s.guard.afterTurn(s.link)
+    assert.equal((await s.stores.links.get(s.link.id))!.paused?.reason, 'daily_turns')
+  } finally { await s.tmp.cleanup() }
+})
+
 test('跨日：回合计数清零，前一天的回合不计入今天', async () => {
   const s = await setup({ daily_turns: 2 })
   try {

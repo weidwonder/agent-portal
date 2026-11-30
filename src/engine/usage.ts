@@ -76,7 +76,8 @@ export function createUsageGuard(d: UsageDeps): UsageGuard {
       next.turns += 1
       await stores.usage.save(link.id, next)
       if (cur.paused) return
-      if (next.turns >= cur.limits.daily_turns) { await pause(cur, 'daily_turns'); return }
+      const cap = cur.limits.daily_turns // null 或缺省：不限
+      if (cap != null && next.turns >= cap) { await pause(cur, 'daily_turns'); return }
       const root = cur.workspace?.root
       if (!root) return
       let bytes: number

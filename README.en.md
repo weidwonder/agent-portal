@@ -82,7 +82,7 @@ See [config.example.json](config.example.json) for a complete `config.json`. The
 | `projects` | Projects you can create links for (name → git repository path) | `{"Example": {"path": "/path/to/git/repo"}}` |
 | `skills_dir` | Skills directory handed to the agent read-only | `/path/to/skills` |
 | `runner.dwc.seats` | dwc seats that may host agent sessions; with several seats, one is picked by remaining quota | `["seatA", "2nd"]` |
-| `link_limits` | Per-link caps on daily turns, disk, single file and exchanged files | `50` turns / `2048` MB / `50` MB / `500` MB |
+| `link_limits` | Per-link caps on daily turns, disk, single file and exchanged files | unlimited turns (`daily_turns` omitted or `null` means no cap) / `2048` MB / `50` MB / `500` MB |
 | `sensitive_patterns` | Sensitive file patterns purged from clones and excluded from merges | `.env*`, `*.pem`, `.ssh/`, … |
 
 The admin password is stored only as a scrypt hash in `admin.password_hash`. Change it day to day in the admin console under 设置 → 管理口令 (Settings → Admin password); the change takes effect immediately.

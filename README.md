@@ -82,7 +82,7 @@ npm start                                # 前台试跑；常驻部署见 deploy
 | `projects` | 可以建链接的项目（名字 → git 仓库路径） | `{"Example": {"path": "/path/to/git/repo"}}` |
 | `skills_dir` | 交给代理只读使用的技能目录 | `/path/to/skills` |
 | `runner.dwc.seats` | 可派发代理会话的 dwc 座位；多个座位时按额度挑选 | `["seatA", "2nd"]` |
-| `link_limits` | 每条链接的每日回合、磁盘、单文件、往来文件上限 | `50` 回合 / `2048` MB / `50` MB / `500` MB |
+| `link_limits` | 每条链接的每日回合、磁盘、单文件、往来文件上限 | 不限回合（`daily_turns` 不填或 `null` 即不限）/ `2048` MB / `50` MB / `500` MB |
 | `sensitive_patterns` | 克隆时清掉、合回时排除的敏感文件模式 | `.env*`、`*.pem`、`.ssh/` 等 |
 
 管理口令只以 scrypt 哈希存进 `admin.password_hash`，日常修改走管理台「设置 → 管理口令」，立即生效。

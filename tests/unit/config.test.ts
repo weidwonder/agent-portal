@@ -37,7 +37,7 @@ test('最小配置：补齐默认值，路径展开为绝对路径', async () =>
     assert.deepEqual(c.inbound.cidrs, ['192.168.0.0/16', '10.20.0.0/24'])
     assert.equal(c.runner.default, 'dwc')
     assert.deepEqual(c.runner.dwc.command, ['dwc', 'sub'])
-    assert.deepEqual(c.link_limits, { daily_turns: 50, disk_mb: 2048, file_mb: 50, exchange_mb: 500 })
+    assert.deepEqual(c.link_limits, { daily_turns: null, disk_mb: 2048, file_mb: 50, exchange_mb: 500 })
     assert.equal(c.limits.max_active_turns, null)
     assert.equal(c.limits.ask_cli_wait_seconds, 100)
     assert.equal(c.retention.workspace_days, 7)
@@ -159,6 +159,24 @@ test('重载时需重启的字段变化被忽略并列出', async () => {
     assert.deepEqual(r.config.preview_ports, first.config.preview_ports)
     assert.equal(r.config.link_limits.daily_turns, 9)
     assert.deepEqual(r.ignored.sort(), ['data_dir', 'preview_ports'])
+  } finally { await s.tmp.cleanup() }
+})
+
+test('link_limits.daily_turns：null 与缺省都是不限，正整数设上限，0 与非数字被拒', async () => {
+  const s = await setup()
+  try {
+    for (const [v, ok] of [[null, true], [7, true], [0, false], [-1, false], ['x', false], [1.5, false]] as const) {
+      await writeFile(s.path, JSON.stringify({ ...s.base, link_limits: { daily_turns: v } }))
+      const r = loadConfig(s.path)
+      if (ok) { assert.ok('config' in r, JSON.stringify(r)); assert.equal(r.config.link_limits.daily_turns, v) } else {
+        assert.ok('error' in r); assert.match(r.error.join('\n'), /link_limits\.daily_turns/)
+      }
+    }
+    await writeFile(s.path, JSON.stringify({ ...s.base, link_limits: { disk_mb: 100 } }))
+    const dflt = loadConfig(s.path)
+    assert.ok('config' in dflt); assert.equal(dflt.config.link_limits.daily_turns, null, '缺省即不限')
+    await writeFile(s.path, JSON.stringify({ ...s.base, link_limits: { disk_mb: null } }))
+    assert.ok('error' in loadConfig(s.path), '其余三项仍必须是正整数')
   } finally { await s.tmp.cleanup() }
 })
 

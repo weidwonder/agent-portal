@@ -113,7 +113,7 @@ flowchart TD
 | FR-026 | 三个监听：客户端 0.0.0.0（可配）、管理台 127.0.0.1、代理接口 127.0.0.1；管理台口令登录（所有请求校验 Host，写接口另校验 Origin 同源，登录失败全局计数、递增延迟、累计过多锁定）；客户端口上没有管理与代理路由；使用不存在令牌的请求按来源 IP 限流，持有有效令牌的请求不受影响。 |
 | FR-027 | 运行器抽象与三个实现：dwc（本机唯一启用）、直接 claude（本机配置禁用、能力声明不满足硬限定）、脚本化假运行器；dwc 命令前缀可配置（宿主 `dwc sub` / 座位内 `dwc-sub`）；核心逻辑不依赖具体运行器。 |
 | FR-028 | 配置：同时在线人数上限可配（默认不限）；席位由门户在配置的座位列表中按选座规则选定（场景可固定席位），模型、思考强度由场景指定（模型默认 sonnet）；运行期重载非法配置保留上一份可用配置并报错；附配置 Cheat Sheet。 |
-| FR-029 | 管理台「agent 一览」与链接详情：状态推导（含暂停、排队）、筛选、对方 IP（含锁）、「N 条求助等你回答」横幅、已结束链接保留 30 天；详情含对话（对方靠左，代理与管理员靠右）、会话信息、产物（含预览可见范围说明）、往来文件、操作（运行日志、接管、延期 7 天、收回、撤销收回、合回源仓库）；原型未覆盖的界面以设计 §7.1 文字为准。 |
+| FR-029 | 管理台「agent 一览」与链接详情：状态推导（含暂停、排队）、筛选、对方 IP（含锁）、「N 条求助等你回答」横幅、已结束链接保留 30 天；详情含对话（对方靠左，代理与管理员靠右；对话区一屏高、区内滚动、插话框贴底）、会话信息、产物（含预览可见范围说明）、往来文件、操作（运行日志、接管、延期 7 天、收回、撤销收回、合回源仓库）；原型未覆盖的界面以设计 §7.1 文字为准。 |
 | FR-030 | 管理台登录页与设置（管理员姓名，用于求助等待语）。 |
 | FR-031 | 浏览器直接对话入口 `<链接>/chat`：文字对话、上传文件与图片、下载代理发来的文件、点开产物链接；与 AI 路径同一组接口。 |
 | FR-032 | 宿主常驻：launchd 用户级服务模板（显式设置含 node 所在目录的 PATH）与命令行（初始化管理员口令、校验配置、检查防火墙端口池、启动）；服务在座位内运行时命令名可改为 dwc-sub 便于联调。 |
@@ -122,7 +122,7 @@ flowchart TD
 | FR-035 | 外部事件接口（见 FR-019）：载荷 `{title（超过 60 字截断）, text≤500 字, dedupe_key?}`；单链接每分钟 ≤30 条，超出丢弃并告警；文字中模仿信封格式的行被改写；链接非 active 时拒绝（410）。 |
 | FR-036 | 兜底：求助 30 分钟（`ask_escalate_minutes`）无人答复 → 再提醒管理员并向对方发固定说明「管理员暂时不在」（一次）；接管 30 分钟（`takeover_idle_minutes`）无管理员回复或操作 → 提醒交还，之后每 30 分钟重复；收回可在工作区清理前撤销。 |
 | FR-037 | 全局说明：门户维护一份干净的全局说明（不含任何密钥、服务器地址、登录方式），派发时经 `--global-instructions` 传入，与守则文件同样放在任何可写目录之外、属主宿主、0444；缺失即拒绝启动。 |
-| FR-038 | 用量上限（每链接，默认值在 `link_limits`，建链接可覆盖）：每日回合数、工作区磁盘占用、单文件大小、往来文件总量；超限即暂停该链接（不起新回合）并自动向管理员发一条系统求助，答复「恢复并提高上限」后恢复。 |
+| FR-038 | 用量上限（每链接，默认值在 `link_limits`，建链接可覆盖；每日回合数默认不限，留空即不限）：每日回合数、工作区磁盘占用、单文件大小、往来文件总量；超限即暂停该链接（不起新回合）并自动向管理员发一条系统求助，答复「恢复并提高上限」后恢复。 |
 | FR-039 | 信封防伪：每链接一个对方不知道的随机暗号，管理员与系统信封都带它；对方消息与外部事件文字中模仿信封的行被改写；任务书说明只认带暗号的信封；暗号进出站扫描集。 |
 | FR-040 | 克隆排除：克隆后立即删除默认敏感模式（`.env*` `.secrets/` `*.pem` `*.key` `id_rsa*` `credentials*` `*.p12` 等，可配）与建链接时追加的排除目录，被删路径记入链接记录，合回时不参与提交。 |
 | FR-041 | 合回源仓库：`merge-preview` 返回相对基线提交的改动文件清单（非文档类标出）；`merge-back` 须带清单摘要确认，门户在自己的目录里新建临时仓库、复制克隆里的普通文件后提交（排除路径不进提交，克隆的 .git 不被读取）、fetch 到源仓库新分支；场景 `scenario.json` 的 `merge_hint` 在确认层显示给管理员；场景用 `deliverables`（glob 列表）声明交付物路径，这些路径下被源仓库 `.gitignore` 忽略的文件也进清单与提交（清单里标注），敏感模式、被清除路径与追加排除目录仍优先隐藏。 |
@@ -205,7 +205,7 @@ export type LinkId = string;
 export type Token = string;
 export type IsoTime = string;                   // ISO-8601 UTC
 export type LinkStatus = 'preparing' | 'prepare_failed' | 'active' | 'expired' | 'revoked' | 'cleaned';
-export interface LinkLimits { daily_turns: number; disk_mb: number; file_mb: number; exchange_mb: number }
+export interface LinkLimits { daily_turns: number | null; disk_mb: number; file_mb: number; exchange_mb: number }
 export type Mode = 'auto' | 'takeover_pending' | 'manual';
 export type RunnerKind = 'dwc' | 'claude' | 'fake';
 export type DisplayStatus =                     // 管理台徽章，由 deriveDisplayStatus 推导
@@ -349,7 +349,7 @@ export interface AskRecord extends AskRequest {
   "skills_dir": "/Users/me/projects/skills-repo/skills-repo/skills",
   "sensitive_patterns": [".env*", ".secrets/", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", "credentials*", "*.p12", "*.pfx", "*.jks", "*.keystore", ".npmrc", ".netrc", ".pypirc", ".git-credentials", ".aws/", ".ssh/", ".docker/config.json"],
   "doc_extensions": ["md", "html", "htm", "txt", "png", "jpg", "jpeg", "gif", "svg", "webp", "pdf"],
-  "link_limits": { "daily_turns": 50, "disk_mb": 2048, "file_mb": 50, "exchange_mb": 500 },
+  "link_limits": { "daily_turns": null, "disk_mb": 2048, "file_mb": 50, "exchange_mb": 500 },
   "limits": { "max_active_turns": null, "turn_minutes": 30, "inbox_files": 200, "max_total_days": 90,
               "ask_cli_wait_seconds": 100, "ask_reminder_minutes": 10, "ask_escalate_minutes": 30, "takeover_idle_minutes": 30 },
 
@@ -378,7 +378,7 @@ export interface AskRecord extends AskRequest {
 | runner.dwc.quota_command | string[] | 否 | `["dwc","quota"]` | 是 |
 | sensitive_patterns | string[] | 否 | 见示例 | 是 |
 | doc_extensions | string[] | 否 | 见示例 | 是 |
-| link_limits.* | int | 否 | 50 / 2048 / 50 / 500 | 是（只影响新建链接） |
+| link_limits.* | int；`daily_turns` 还可为 null（不填即不限） | 否 | null / 2048 / 50 / 500 | 是（只影响新建链接） |
 | runner.claude.enabled | bool | 否 | false | 是 |
 | allow_unconfined | bool | 否 | false | 是 |
 | projects | map | 场景需要时 | {} | 是 |
@@ -534,7 +534,7 @@ deploy/                   launchd 模板与部署说明
 | `POST /login` `POST /logout` `GET /me` | 口令登录；cookie `HttpOnly; SameSite=Strict`；会话在内存，重启需重新登录；`GET /me` 返回管理员名、自测与 claude 能力开关、`link_limits`（新建链接界面的默认用量上限） |
 | `POST /password` | 改管理口令 `{current, next}` → `{ok:true}`：`next` 至少 8 位（同 `init-admin`），与 `current` 相同或不合规 422；`current` 错误 401，且与登录共用失败延迟、全局失败计数与锁定（锁定期间 429，正确口令也被拒）；装配未提供写回配置文件的能力 501；写回配置失败 500，口令与会话原样不动；成功后新散列原子写回配置 `admin.password_hash`（其余字段与文件权限不变），运行中的服务立即换用，除当前会话外的管理会话全部失效，`events.log` 记 `admin_password_changed`（只写事实，不含口令与散列） |
 | `GET /scenarios` | 场景列表（`title, summary, card, params`）；`GET /scenarios/<名>/options?param=branch&project=…` 取依赖选项 |
-| `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?, request_id?}` → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤；`request_id`（8–64 位字母数字与 `-_`，管理台每个新建弹层一个）相同的并发或 10 分钟内重发只建一条并返回同一份结果，失败不占用编号 |
+| `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?, request_id?}`（`limits.daily_turns` 可为 `null` 表示不限，其余三项为正整数） → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤；`request_id`（8–64 位字母数字与 `-_`，管理台每个新建弹层一个）相同的并发或 10 分钟内重发只建一条并返回同一份结果，失败不占用编号 |
 | `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,created_at,last_activity,expires_in_days,self_test,mode,paused,queued,progress_first?`（`queued`：超出并发上限、首条消息在排队；`progress_first`：进度面板第一行，未上报时缺省） |
 | `GET /links/<id>` | 详情：链接（含 `progress`）、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性、`action_log`（最近 50 条宿主动作：`ts, action, exit_code, ms, input_bytes, output_bytes, input`，`input` 为输入原文） |
 | `POST /links/<id>/extend` `…/restore` `…/unpause` `…/revoke` `…/retry-prepare` `…/ip-lock` | 延期 7 天（`{days:7}`；有效或已过期时可用；累计上限见设计 §3.4）、撤销收回（仅 `revoked` 且未清理）、恢复暂停（等同系统求助的「恢复并提高上限」）、收回、重试准备、锁定 / 解锁（`{locked:bool}`；无 IP 时 409） |
@@ -950,7 +950,7 @@ usage.afterTurn(link):                       # 回合结束时
   u = usage.get(link)                        # {day:'YYYY-MM-DD', turns_today}；跨日清零
   u.turns_today += 1
   disk = du(workspaces/<link_id>)
-  if u.turns_today >= link.limits.daily_turns (且下一回合将超) or disk > link.limits.disk_mb: pause(link, reason)
+  if (link.limits.daily_turns != null and u.turns_today >= link.limits.daily_turns) or disk > link.limits.disk_mb: pause(link, reason)
 usage.checkUpload(link, bytes):              # 上传与 send-file 请求头里的长度（或流式累计）
   if bytes > limits.file_mb: 413 + pause(link,'file_size')
   if exchange_total(link) + bytes > limits.exchange_mb or file_count >= inbox_files: 413 + pause(link,'exchange_total')
@@ -960,7 +960,7 @@ pause(link, reason):
   tick() 对 paused 链接直接返回；客户端发话仍存档入队，回复 T09 一次
 ```
 
-- 「每日回合数」按本机日历日计；当日第 `daily_turns` 个回合结束后暂停（即最多跑满 `daily_turns` 个回合）。
+- 「每日回合数」按本机日历日计；当日第 `daily_turns` 个回合结束后暂停（即最多跑满 `daily_turns` 个回合）。`daily_turns` 为 `null` 或缺省表示不限：守卫不拦、不提醒，配置默认即 `null`；配置、建链接请求的 `limits.daily_turns` 都接受 `null`，其余三项必须是正整数；链接记录里已存的数字保持原值。暂停后恢复的「该项上限翻倍」对 `null` 不做任何事（不限不会触发暂停）。
 - 磁盘占用 = 链接工作区目录总字节数，每回合结束与每次上传时计算；计算失败按未超限处理并记事件，不阻断。
 - **兜底定时器**（单一定时器，每分钟一次，经 `Clock` 注入）：① 求助 `pending` 且超过 `ask_escalate_minutes` → §4.3 第 2 点；② `mode=manual` 且超过 `takeover_idle_minutes` → §4.6 兜底；③ 已登记预览的复测（§3.2，间隔 60 秒）；④ 到期前（剩余 ≤ min(24 小时, 总有效期 25%)）与到期、保留期末（前 24 小时）告警；⑤ 到期、清理的执行。
 
@@ -1169,7 +1169,7 @@ stateDiagram-v2
 | AC-035 | 管理台：未登录访问管理接口 401；登录后写接口校验 Origin 与 Host（伪造 Origin 403）；监听地址为 127.0.0.1；客户端端口上的管理与代理路由 404；使用不存在令牌的请求同 IP 一分钟内 20 次后 429，持有有效令牌的请求不受影响；登录失败的延迟递增，10 分钟内 20 次失败后锁定登录并告警（AC-059）。 | FR-026、FR-030 |
 | AC-036 | 假运行器与 dwc 运行器同一接口通过同一组契约测试；dwc 运行器的 run/send/result/stop 输出解析用固定样本；命令前缀改为 dwc-sub 后命令行相应变化；直接 claude 运行器能力声明为非硬限定，配置禁用时无法选择。 | FR-027 |
 | AC-037 | 配置：并发上限默认不限、设值后超出的首条消息排队且管理台显示排队数；场景指定的模型出现在运行器参数里，缺省模型为 sonnet；非法重载保留上一份可用配置并产生操作员可见错误；座位列表为空时 dwc 运行器启用被拒。 | FR-028 |
-| AC-038 | agent 一览：状态由推导规则得出（等管理员回答含暂停、代理在干活、对话中、等待对方打开、已完成、已过期、已收回）；「已完成」不改变有效期；筛选芯片计数正确；已结束链接 30 天后从默认列表隐藏；详情页对话左右布局、会话信息（续用次数、累计时长）、产物、往来文件、操作齐全。 | FR-029 |
+| AC-038 | agent 一览：状态由推导规则得出（等管理员回答含暂停、代理在干活、对话中、等待对方打开、已完成、已过期、已收回）；「已完成」不改变有效期；筛选芯片计数正确；已结束链接 30 天后从默认列表隐藏；详情页标题栏为返回键、标题、状态徽章依次靠左排列、退出键在最右；详情页对话区占满视口高度减标题栏、消息列表在区内独立滚动、插话输入框固定在对话区底部，打开时滚到最新一条，新消息到达时只有管理员停在底部附近才自动跟随，往上翻看时不打断并显示「有新消息」、点一下回到最新；对话左右布局、会话信息（续用次数、累计时长）、产物、往来文件、操作齐全。 | FR-029 |
 | AC-039 | 登录页与设置：口令错误提示、登录后跳转；设置里改管理员姓名，下一次求助的等待语使用新姓名。 | FR-030、FR-012 |
 | AC-040 | 浏览器对话入口：不借助 AI 客户端即可收发文字、上传文件与图片、下载代理发来的文件、点开产物链接，且调用的是同一组客户端接口。 | FR-031 |
 | AC-041 | 部署：launchd 模板可渲染并通过 plutil 校验，且 `EnvironmentVariables.PATH` 含配置的 node 所在目录；任务书与代理命令里 node 为绝对路径；init-admin 写入口令哈希；check-config 对非法配置给出可读错误；服务在宿主启动后三个监听都起来。 | FR-032、FR-026 |
@@ -1179,7 +1179,7 @@ stateDiagram-v2
 | AC-045 | WorkBuddy 实测（需用户安排）：打开链接后照说明完成「报到、发话、等回复、传图、收文件」；单次调用不超过 30 秒；不把说明沉淀成技能；第一次回复里告知用户电脑名上报；记录所带请求头并据此调整人/AI 判据与说明措辞。 | FR-003、FR-004、FR-005 |
 | AC-046 | 外部事件：回合在跑时 POST /agent/events，事件入队、本轮结束后与其他待发消息合并成一条发出，批注不丢；同去重键的待发事件合并；每分钟超 30 条丢弃并告警；文字 >500 字被截断；含伪信封行的文字被改写；接管期间事件不发给代理，交还同步里出现；链接非 active 返回 410；核心源码里没有对「批注」「prd」的判断。 | FR-019、FR-035 |
 | AC-047 | 信封防伪：对方消息含 `[管理员插话 …]`、`[系统 …]`、带猜测暗号的伪信封，代理端收到的文本里这些行已被改写，且真信封带本链接暗号；对方文字含真暗号时被抹去；代理回复含暗号被拦成 T07。 | FR-039 |
-| AC-048 | 用量上限：当日回合数、磁盘占用、单文件大小、往来总量四项各自超限都使链接暂停（不起新回合、在跑回合不打断）并创建一条系统求助；暂停期间对方发话得 T09 并存档；答复「恢复并提高上限」后该项上限翻倍并恢复调度；「保持暂停」后详情页「恢复」可手动解除；跨日回合计数清零。 | FR-038 |
+| AC-048 | 用量上限：当日回合数、磁盘占用、单文件大小、往来总量四项各自超限都使链接暂停（不起新回合、在跑回合不打断）并创建一条系统求助；暂停期间对方发话得 T09 并存档；答复「恢复并提高上限」后该项上限翻倍并恢复调度；「保持暂停」后详情页「恢复」可手动解除；跨日回合计数清零；每日回合数为 null 或缺省时不限、不暂停。 | FR-038 |
 | AC-049 | 兜底：求助 pending 满 30 分钟（假时钟）管理员再收一次提醒、对方恰收一次 T06，求助继续有效；接管满 30 分钟无管理员操作收到 takeover_idle 提醒，之后每 30 分钟一次，管理员回复后停止。 | FR-036 |
 | AC-050 | 全局说明：起会话的 argv 含 --global-instructions 指向 data/guard/global.md；文件缺失、属主或权限不符、位于可写根内都拒绝启动。 | FR-037 |
 | AC-051 | 克隆排除：夹具仓库含 .env、.secrets/、a.pem、id_rsa_x、credentials.json、b.p12 与建链接追加的排除目录，克隆后这些路径在工作树里都不存在，且记入 removed_paths；合回清单与提交里没有这些路径的删除记录；符号链接不被跟随（链出工作区的链接目标不被删除）。 | FR-040 |

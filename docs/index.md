@@ -4,6 +4,7 @@
 - [设计（定稿）](spec/2026-11-28-agent-portal-设计.md) — 角色、进程、基础规范、守则与限定、管理员侧、外部依赖
 - [核心 eng-spec](spec/2026-11-28-agent-portal-core-eng-spec.md) — 需求编号、数据模型、接口契约、回合调度算法、配置、安全不变量
 - [测试方案](spec/2026-11-28-agent-portal-core-test-spec.md) — 分层、假运行器契约、验收项对应
+- [Lean 变更：每日回合默认不限、详情页布局](spec/2026-11-29-admin-detail-and-turn-limit-lean-change-spec.md) — daily_turns 允许 null；详情页徽章位置与对话区一屏高滚动
 - [高保真原型（定稿）](prototype/agent-portal-原型.html) — 管理台、求助收件箱、链接说明页；含批注 u6–u33
 - [coding plan](plan/2026-11-28-agent-portal-coding-plan.md) — 可并行的实现切片、接口、依赖与验收命令
 - [取舍记录](decisions/2026-11-28-agent-portal-取舍记录.md) — 全自动决定的取舍与否决方案；需求评审（双轴）43 条处置与已接受的残余风险
