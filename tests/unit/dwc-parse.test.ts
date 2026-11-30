@@ -74,6 +74,7 @@ test('parseAck：成功与失败、unknown_name', () => {
 test('parseResult：done 带出 ended_at（Unix 秒）；缺省或非数字时不带该字段', () => {
   const raw = '{"ok":true,"status":"done","round":8,"ended_at":1796014566,"result":"预览链接","turns":1}'
   assert.deepEqual(parseResult(raw), { state: 'idle', round: 8, reply: '预览链接', ended_at: 1796014566 })
-  assert.equal('ended_at' in parseResult(fixture('result-done.json')), false)
+  assert.equal(parseResult(fixture('result-done.json')).ended_at, 1795833473, '真实夹具自带 ended_at')
+  assert.equal('ended_at' in parseResult('{"ok":true,"status":"done","round":1,"result":"a"}'), false)
   assert.equal('ended_at' in parseResult('{"ok":true,"status":"done","round":1,"ended_at":"x","result":"a"}'), false)
 })
