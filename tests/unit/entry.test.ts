@@ -56,22 +56,22 @@ test('renderEntry：html 转义地址里的引号与尖括号', () => {
   assert.ok(!html.includes('a"b'))
 })
 
-test('renderEntry html：右栏是 AI 读到的 Markdown 原文（转义），与 format=md 的输出一致，没有未展开的占位', () => {
-  const tpl = { ...texts, humanPage: '<pre>{{md_text}}</pre>' }
+test('renderEntry html：人看的页不含 AI 读的说明原文，没有未展开的占位', () => {
   const link = sampleLink({ token: 'TOK123' })
   const cfg2 = { public_base: 'https://p.example.com' } as PortalConfig
-  const md = renderEntry(link, 'md', tpl, cfg2)
-  const html = renderEntry(link, 'html', tpl, cfg2)
-  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\x22/g, '&quot;')
-  assert.equal(html, '<pre>' + esc(md) + '</pre>')
+  const real = { ...texts, humanPage: readFileSync(join(import.meta.dirname, '../../core-text/client-human.html.tpl'), 'utf8') }
+  const md = renderEntry(link, 'md', real, cfg2)
+  const html = renderEntry(link, 'html', real, cfg2)
+  const firstMdLine = md.split('\n').find((l) => l.trim().length > 8)!
+  assert.ok(!html.includes(firstMdLine.trim()), '说明原文只给 AI，不出现在人看的页里')
+  assert.ok(html.includes('https://p.example.com/l/TOK123?format=md'), '底部保留给 AI 的退路地址')
   assert.ok(!html.includes('{{'))
   assert.ok(!html.includes(link.agent_key))
 })
 
-test('真实的人提示页模板：左右两栏（人要做的 / AI 读到的），右栏装 Markdown，沿用原型主题，没有另一套蓝色', () => {
+test('真实的人提示页模板：单栏只放给人的提示，沿用原型主题，没有另一套蓝色', () => {
   const tpl = readFileSync(join(import.meta.dirname, '../../core-text/client-human.html.tpl'), 'utf8')
-  assert.match(tpl, /class="two"/)
-  assert.match(tpl, /<pre class="doc">\{\{md_text\}\}<\/pre>/)
+  assert.doesNotMatch(tpl, /md_text|class="two"|<pre/)
   assert.match(tpl, /class="bar"><span class="mono">\{\{url\}\}/)
   for (const k of ['--background: #f5f6f8', '--primary: #222', '--border: #e1e4e8']) assert.ok(tpl.includes(k), k)
   assert.doesNotMatch(tpl, /#2563eb|#1d4ed8/)
