@@ -160,8 +160,11 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
 
   async function startIdle(link: LinkRecord, t: TurnState): Promise<StepResult> {
     if (link.mode !== 'auto' || link.paused) return 'stop'
-    const items = await pendingItems(link.id)
-    if (items.length === 0) { queued.delete(link.id); return 'stop' }
+    const allPending = await pendingItems(link.id)
+    if (allPending.length === 0) { queued.delete(link.id); return 'stop' }
+    // 改写要求与补发要求独占一个回合，其余待发条目留在队列等下一回合。
+    const solo = allPending.find((q) => q.solo)
+    const items = solo ? [solo] : allPending
     const wait = retryAt.get(link.id)
     if (wait !== undefined && now().getTime() < wait) return 'stop'
     if (!(await acquireSlot(link.id))) {
@@ -256,9 +259,17 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
   async function requestRewrite(link: LinkRecord, hits: string[]): Promise<void> {
     const tag = link.envelope_tag
     const text = '[系统·' + tag + ' · 改写要求] ' + neutralizeEnvelope(A.rewriteRequest(hits), tag)
-    await stores.queue.add(link.id, { id: d.ids.generic('q'), ts: iso(), kind: 'external_event', text, file_ids: [], deliver_reply: true, status: 'pending' })
+    await stores.queue.add(link.id, { id: d.ids.generic('q'), ts: iso(), kind: 'external_event', text, file_ids: [], deliver_reply: true, status: 'pending', solo: 'rewrite' })
     await stores.links.update(link.id, (l) => { l.rewrite_pending = true })
     await d.alert('outbound_forbidden', link.id, A.outboundForbidden(link.label, hits, false))
+  }
+
+  /** T14 发出后追加一次补发要求（每次 T14 最多一条），让代理换说法重发；队列里已有待发的补发要求时不重复追加。 */
+  async function requestResend(link: LinkRecord, hits: string[]): Promise<void> {
+    if ((await pendingItems(link.id)).some((q) => q.solo === 'resend')) return
+    const tag = link.envelope_tag
+    const text = '[系统·' + tag + ' · 补发要求] ' + neutralizeEnvelope(A.resendRequest(hits), tag)
+    await stores.queue.add(link.id, { id: d.ids.generic('q'), ts: iso(), kind: 'external_event', text, file_ids: [], deliver_reply: true, status: 'pending', solo: 'resend' })
   }
 
   /** 回合完成：去重、脱敏、交付或只存档、条目置 done、计数；接管等待则转 manual。 */
@@ -275,17 +286,23 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
         // 场景违禁词在机密与路径脱敏之后查；机密命中（已换成 T07）不再查。命中：第一次追加改写要求并不发，改写后仍命中发 T14。
         const hits = text === T.T07 ? [] : d.forbiddenHits(link, text)
         if (hits.length > 0) await recordForbidden(stores, link, '回复', hits, text)
-        const rewrite = hits.length > 0 && !link.rewrite_pending
+        // 补发回合（T14 之后门户追加的补发要求）：仍命中就不再给对方发第二条 T14，回复不交付，告警请管理员人工处理。
+        const resendRound = (await stores.queue.read(link.id)).some((q) => t.item_ids.includes(q.id) && q.solo === 'resend')
+        const rewrite = hits.length > 0 && !resendRound && !link.rewrite_pending
+        const dropped = hits.length > 0 && resendRound
+        let sentT14 = false
         if (rewrite) await requestRewrite(link, hits)
         else {
-          if (hits.length > 0) {
+          if (dropped) await d.alert('outbound_forbidden', link.id, A.resendForbidden(link.label, hits))
+          else if (hits.length > 0) {
             await d.alert('outbound_forbidden', link.id, A.outboundForbidden(link.label, hits, true))
             text = T.T14
+            sentT14 = true
           }
           if (link.rewrite_pending) await stores.links.update(link.id, (l) => { delete l.rewrite_pending })
         }
         const fileIds: string[] = []
-        if (!rewrite) {
+        if (!rewrite && !dropped) {
           if (Buffer.byteLength(text) > MAX_REPLY_BYTES) {
             const fileId = d.ids.fileId(); const name = 'reply-' + s.round + '.md'
             const w = await stores.files.writeBodyStream(link.id, fileId, name, Readable.from([Buffer.from(text)]), Buffer.byteLength(text))
@@ -300,6 +317,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
             await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
             d.emit({ type: 'message', link_id: link.id })
           }
+          if (sentT14) await requestResend(link, hits)
         }
       } else {
         await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text: reply, file_ids: [], client_visible: false, takeover: false, turn: s.round })

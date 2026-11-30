@@ -252,11 +252,11 @@ test('出站违禁词：改写后仍命中发固定话术并告警；strict_patt
   const s = await setup()
   try {
     const l = await s.link()
-    s.e.fake.reply('这是「【占位符】」的结果').reply('还是「【另一个】」').reply('第三轮正常')
+    s.e.fake.reply('这是「【占位符】」的结果').reply('还是「【另一个】」').reply('补发：换个说法重新说一遍').reply('第三轮正常')
     await http(s.e.client, 'POST', '/l/' + l.token + '/say', { body: '开始' })
-    await drive(s.e, async () => (await clientMessages(s.e, l.token)).some((m) => m.text === T.T14), { what: '固定话术' })
+    await drive(s.e, async () => (await clientMessages(s.e, l.token)).some((m) => m.text === '补发：换个说法重新说一遍'), { what: '固定话术与补发' })
     const agent = (await clientMessages(s.e, l.token)).filter((m) => m.role === 'agent').map((m) => m.text)
-    assert.deepEqual(agent, [T.T14], '两次命中都没有原文外发，第二次发固定话术')
+    assert.deepEqual(agent, [T.T14, '补发：换个说法重新说一遍'], '两次命中都没有原文外发，第二次发固定话术，随后补发的回复正常交付')
     const log = await readFile(join(s.e.cfg.data_dir, 'events.log'), 'utf8')
     assert.equal(log.split('\n').filter((x) => x.includes(' | outbound_forbidden | ')).length, 2, '拦截一次、固定话术一次')
     // 之后恢复正常

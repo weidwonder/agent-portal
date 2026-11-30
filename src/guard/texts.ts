@@ -47,6 +47,12 @@ export const A = {
   /** 改写要求（系统信封正文）：只给代理看。 */
   rewriteRequest: (hits: string[]): string =>
     '你上一条回复含有不能发给对方的内容（' + hits.slice(0, 5).join('、') + '），没有发出。请在这一轮重新回复同样的意思，去掉这些内容，不要提这次改写。',
+  /** 补发要求（系统信封正文）：T14 已发出后请代理换说法重发，只给代理看。 */
+  resendRequest: (hits: string[]): string =>
+    '你上一条回复仍含有不能发给对方的内容（' + hits.slice(0, 5).join('、') + '），没有送达，对方只看到了「稍等」之类的等待语，正在等你。请换一种不含这些词的说法，把要说的话重新发一次，不要提这次改写。',
+  /** 补发的回复仍命中：不再给对方发话，请管理员人工处理。 */
+  resendForbidden: (label: string, hits: string[]): string =>
+    '链接「' + label + '」的补发回复仍命中场景违禁词（' + hits.slice(0, 5).join('、') + '），没有再发给对方；对方只看到过等待语，请管理员人工处理这条对话',
   /** 管理员复制给对方 AI 的话（只在建链接响应里给管理员看，对方侧的同句在入口提示页模板里）。 */
   clientWords: (url: string): string => '请打开此链接，按照其中的指导帮助我完成任务：' + url,
   quotaUnreadable: (seat: string): string => '读不到 dwc 额度输出，按座位列表顺序选了 ' + seat,

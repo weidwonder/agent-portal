@@ -21,6 +21,8 @@ export interface QueueItem {
   id: string; ts: IsoTime; kind: QueueKind; text: string; file_ids: string[]
   msg_seq?: number; deliver_reply: boolean
   dedupe_key?: string // external_event：同键的待发事件合并为一条
+  /** 门户给代理的单独回合要求：带此标记的条目独占一个回合，其余待发条目留在队列等下一回合。 */
+  solo?: 'rewrite' | 'resend'
   status: 'pending' | 'sent' | 'done' | 'folded'; batch_id?: string
 }
 export interface TurnState {
