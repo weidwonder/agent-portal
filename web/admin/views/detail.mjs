@@ -23,7 +23,7 @@ export async function renderDetail(app, id) {
   const banner = h('div', { class: 'ap-banner', id: 'ap-banner', hidden: true })
   const pausedBar = h('div', { class: 'ap-banner', id: 'ap-paused', hidden: true })
   const progress = h('div', { class: 'ap-card ap-progress', id: 'ap-progress', hidden: true })
-  const say = h('textarea', { class: 'ap-in ap-ta2', id: 'ap-say', placeholder: '以管理员身份插话，对方和代理都会看到' })
+  const say = h('textarea', { class: 'ap-in ap-ta2', id: 'ap-say', placeholder: '以管理员身份插话，对方和代理都会看到。对方用 AI 助手时，要等他下次说话才会收到；急的话请他说一声「有新消息吗」，或改用浏览器对话' })
   const sayBtn = btn('发送', { icon: 'arrow-right', cls: 'ap-primary', act: 'admin-say', onclick: async () => {
     const text = say.value.trim()
     if (!text) return
