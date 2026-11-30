@@ -234,12 +234,14 @@ export async function openNewLink(app, onCreated) {
 
   function showDone(res) {
     const skipped = (res.link && res.link.removed_paths) || []
+    const transfer = res.link && res.link.workspace && res.link.workspace.transfer
     const words = h('textarea', { class: 'ap-in ap-ta', id: 'new-words', readOnly: true }, res.words || '')
     words.value = res.words || ''
     replace(m.body,
       h('div', { class: 'ap-okline', id: 'new-done' }, icon('check-circle'), ' 链接已创建，工作区已准备好' + (doneWhere() ? '（' + doneWhere() + '）' : '')),
       skipped.length ? h('div', { class: 'ap-note', id: 'new-skipped' }, h('div', {}, '准备工作区时跳过了 ' + skipped.length + ' 项（敏感文件、.git、node_modules、符号链接、超大文件与你追加排除的目录）：'),
         h('div', { class: 'ap-mono ap-xs', style: 'white-space:pre-wrap;word-break:break-all' }, skipped.slice(0, 20).join('\n') + (skipped.length > 20 ? '\n……另有 ' + (skipped.length - 20) + ' 项' : ''))) : null,
+      transfer && transfer.git_unignored ? h('div', { class: 'ap-note', id: 'new-transfer-hint' }, '往来文件会存到「' + transfer.root + '/.tmp/transfer/」下；该目录是 git 仓库，但 .gitignore 没有忽略 .tmp/，请自己加上，门户不会替你改。') : null,
       h('label', { class: 'ap-lab' }, '链接'), h('div', { class: 'ap-linkbox ap-mono', id: 'new-url' }, res.url),
       res.words ? [h('label', { class: 'ap-lab' }, '复制发给对方的话'), words,
         h('div', { class: 'ap-muted ap-xs' }, '这个链接是给对方的 AI 读的；对方自己用浏览器打开，只会看到一段提示和上面那句话。')]

@@ -15,7 +15,7 @@ function previewBase(publicBase: string, port: number): string {
 
 /** templateVars 产出的固定变量名（不含 params.<key>）；场景加载时据此校验托管服务命令。 */
 export const TEMPLATE_VAR_NAMES = [
-  'link_id', 'workspace', 'repo', 'inbox', 'preview_dir', 'preview_port', 'allow_cidrs', 'node_path',
+  'link_id', 'workspace', 'repo', 'inbox', 'transfer_in', 'preview_dir', 'preview_port', 'allow_cidrs', 'node_path',
   'preview_url', 'agent_cli', 'scenario_dir', 'skills_dir', 'ask_wait', 'envelope_tag',
   'scenario_data',
 ] as const
@@ -29,6 +29,8 @@ export function templateVars(core: Core, link: LinkRecord, m: ScenarioManifest):
     workspace: root,
     repo: link.workspace?.repo ?? root,
     inbox: link.workspace?.inbox ?? join(root, 'inbox'),
+    /** 对方上传的附件所在目录：有 transfer 目录取「收到」，否则同 inbox。 */
+    transfer_in: link.workspace?.transfer?.in ?? link.workspace?.inbox ?? join(root, 'inbox'),
     preview_dir: link.workspace?.preview ?? join(root, 'preview'),
     preview_port: String(link.preview_port),
     allow_cidrs: [...cfg.inbound.cidrs, ...(link.self_test ? LOOPBACK_CIDRS : [])].join(' '),

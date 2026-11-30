@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs'
+import { resolve } from 'node:path'
 import { json, type Handler, type Route, type RouteRequest, type RouteResponse, type RouteTable } from '../router.js'
 import { serveStatic, contentTypeFor } from '../static.js'
 import { sseResponse } from './sse.js'
@@ -232,5 +233,14 @@ export function buildAdminRoutes(f: AdminFacade, auth: LoginGuard, deps: AdminDe
       return { status: 200, headers: { 'content-type': contentTypeFor(hit.path), 'x-content-type-options': 'nosniff' }, body: createReadStream(hit.path) }
     },
   }
-  return [wrap(login, false), ...guarded.map((x) => wrap(x, true)), wrap(statics, false)]
+  // 与对话页共用的渲染模块与样式在 web/shared（deps.webRoot 是 web/admin）。
+  const shared: Route = {
+    method: 'GET', pattern: '/shared/*path',
+    handler: async (req) => {
+      const hit = req.params.path ? serveStatic(resolve(deps.webRoot, '..', 'shared'), req.params.path) : null
+      if (!hit) return json(404, { error: 'not_found' })
+      return { status: 200, headers: { 'content-type': contentTypeFor(hit.path), 'x-content-type-options': 'nosniff' }, body: createReadStream(hit.path) }
+    },
+  }
+  return [wrap(login, false), ...guarded.map((x) => wrap(x, true)), wrap(statics, false), wrap(shared, false)]
 }

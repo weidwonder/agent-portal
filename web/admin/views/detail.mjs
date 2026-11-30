@@ -1,3 +1,4 @@
+import { renderMarkdown } from '../../shared/markdown.mjs'
 import { ApiError } from '../api.mjs'
 import { purgeLinkFlow } from './purge.mjs'
 import { append, badge, btn, confirmDialog, copyLinkBtn, fmtBytes, fmtDayTime, fmtDuration, fmtTime, h, icon, lockIcons, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
@@ -47,7 +48,7 @@ export async function renderDetail(app, id) {
     return h('div', { class: 'ap-msg ' + cls, 'data-role': m.role, 'data-seq': String(m.seq) },
       h('div', { class: 'ap-mhead' }, h('b', {}, who), h('span', { class: 'ap-muted' }, fmtTime(m.ts)),
         m.takeover ? h('span', { class: 'ap-dir ap-in2' }, '接管期间') : null, m.kind === 'hold' ? h('span', { class: 'ap-dir ap-in2' }, '等待语') : null),
-      h('div', { class: 'ap-mbody' }, m.text, m.file_ids.map(thumb)))
+      h('div', { class: 'ap-mbody' }, renderMarkdown(m.text, document), m.file_ids.map(thumb)))
   }
 
   /** 对话里的文件引用：图片显示缩略图，其余是文件图标；能用本机软件打开的点一下就打开（原型的 .ap-thumb）。 */
@@ -187,7 +188,7 @@ export async function renderDetail(app, id) {
           btn('全部删除', { cls: 'ap-sm ap-danger', act: 'delete-all-files', disabled: live.every((f) => f.deleted_at) || live.length === 0, onclick: async () => {
             if (await confirmDialog({ title: '删除全部往来文件', text: '这条链接上双向传过的文件本体会全部删除，记录保留。删除后无法恢复。', confirmText: '全部删除', danger: true })) await act(() => app.api.deleteAllFiles(id), '已删除')()
           } }))),
-      h('div', { class: 'ap-muted ap-xs ap-gap' }, '双向传过的文件都在这里存档'),
+      h('div', { class: 'ap-muted ap-xs ap-gap', id: 'files-dir' }, '双向传过的文件都在这里存档；实际位置：' + d.files_dir),
       live.length === 0 ? h('div', { class: 'ap-noprod' }, '还没有往来文件')
         : h('div', { class: 'ap-files' }, h('div', { class: 'ap-fl' }, live.map((f) => h('div', { class: 'ap-item ap-fitem', 'data-file': f.id }, icon('file'),
           h('div', {}, fileBtn(f),

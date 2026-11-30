@@ -10,6 +10,8 @@ import { createWindowLimiter } from '../util/ratelimit.js'
 import { EngineError, HttpError, TooLargeError, ValidationError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import { safeJoin, sanitizeFileName } from '../util/safepath.js'
+import { storeBody, type BodyWritten } from '../store/transfer.js'
+import { TransferError } from '../workspace/transfer.js'
 import type { Core } from './context.js'
 import { endLink } from './lifecycle.js'
 
@@ -115,9 +117,10 @@ export function createAgentFacade(core: Core): AgentFacade {
       // 文件名随文件发给对方，同样过出站扫描；命中（机密或路径被改写）就拒收，不改名发送。
       if ((await core.scanText(cur, clean)) !== clean) { body.resume(); throw new ValidationError(['文件名含不可外发的内容']) }
       const id = core.ids.fileId()
-      let w: { path: string; bytes: number; sha256: string }
-      try { w = await stores.files.writeBodyStream(cur.id, id, clean, body, max) } catch (e) {
+      let w: BodyWritten
+      try { w = await storeBody(stores.files, cur, 'agent_to_client', id, clean, body, max) } catch (e) {
         if (e instanceof TooLargeError) await core.usage.checkUpload(cur, max + 1)
+        if (e instanceof TransferError) await stores.events.append(cur.id, { kind: 'transfer_error', text: e.message.slice(0, 300) })
         throw e
       }
       if ((await core.usage.checkUpload(cur, w.bytes)) !== 'ok') { await rm(w.path, { force: true }); throw new TooLargeError(max) }
@@ -125,7 +128,7 @@ export function createAgentFacade(core: Core): AgentFacade {
       try { await rejectForbidden(cur, '文件说明', safeNote) } catch (e) { await rm(w.path, { force: true }); throw e }
       await withLink(cur.id, async () => {
         await active(cur)
-        await stores.files.add(cur.id, { id, name: clean, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client', ...(safeNote ? { note: safeNote } : {}) })
+        await stores.files.add(cur.id, { id, name: clean, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client', ...(w.transfer ? { path: w.path } : {}), ...(safeNote ? { note: safeNote } : {}) })
         await stores.messages.append(cur.id, { role: 'agent', kind: 'file', text: safeNote, file_ids: [id], client_visible: true, takeover: false })
       })
       core.emit({ type: 'message', link_id: cur.id })

@@ -44,7 +44,7 @@ test('AC-058 入口页请求（聊天工具的预览机器人）不占用对方 
 test('AC-006 上传与错误码：重复提示、可执行扩展名拒收、超限 413 并暂停、BOM、令牌错 401', async () => {
   const e = await makeEnv()
   try {
-    const l = await newLink(e, { limits: { file_mb: 1 } })
+    const l = await newLink(e, { scenario: 'plain', params: {}, exclude_paths: [], limits: { file_mb: 1 } })
     const up = (name: string, body: string | Uint8Array) => http(e.client, 'PUT', l.base + '/upload?name=' + encodeURIComponent(name), { body })
     const a = await up('需求 图片.txt', 'same content')
     assert.equal(a.status, 200, a.text); assert.equal(a.json.name, '需求 图片.txt'); assert.equal(a.json.dup_of, undefined)
@@ -203,6 +203,11 @@ test('AC-040 对话页：/chat 与同目录静态资源经令牌解析提供，�
     assert.match((await http(e.client, 'GET', l.base + '/chat/chat.mjs')).headers.get('content-type') ?? '', /javascript/)
     assert.equal((await http(e.client, 'GET', l.base + '/chat/..%2F..%2Fpackage.json')).status, 404)
     assert.equal((await http(e.client, 'GET', l.base + '/chat/nope.js')).status, 404)
+    const shared = await http(e.client, 'GET', l.base + '/shared/markdown.mjs')
+    assert.equal(shared.status, 200); assert.match(shared.headers.get('content-type') ?? '', /javascript/); assert.match(shared.text, /renderMarkdown/)
+    assert.equal((await http(e.client, 'GET', l.base + '/shared/markdown.css')).status, 200)
+    for (const p of ['/shared', '/shared/', '/shared/nope.mjs', '/shared/..%2Fchat%2Fchat.mjs', '/chat/shared/markdown.mjs']) assert.equal((await http(e.client, 'GET', l.base + p)).status, 404, p)
+    assert.equal((await http(e.client, 'GET', '/l/WRONGTOKENWRONG/shared/markdown.mjs')).status, 401)
     assert.equal((await http(e.client, 'GET', '/l/WRONGTOKENWRONG/chat/chat.mjs')).status, 401)
     const disk = JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8'))
     assert.ok(disk.client.last_seen, '对话页资源请求按业务请求计数')

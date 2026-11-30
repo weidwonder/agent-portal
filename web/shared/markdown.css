@@ -1,0 +1,17 @@
+/* 消息里的 Markdown（web/shared/markdown.mjs 生成的 .md）；管理台与对话页共用，颜色取各自页面的变量。 */
+.md{white-space:normal;word-break:break-word;overflow-wrap:anywhere}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md p,.md ul,.md ol,.md blockquote,.md pre,.md .md-scroll,.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:0 0 8px}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{font-size:1em;font-weight:600;line-height:1.4}
+.md h1{font-size:1.2em}.md h2{font-size:1.12em}.md h3{font-size:1.05em}
+.md ul,.md ol{padding-left:1.5em}.md li>ul,.md li>ol{margin:2px 0 0}
+.md blockquote{padding:2px 10px;border-left:3px solid var(--border);color:var(--muted-foreground)}
+.md hr{border:0;border-top:1px solid var(--border);margin:10px 0}
+.md code{padding:1px 4px;border-radius:4px;background:var(--muted);font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.md pre{overflow-x:auto;padding:8px 10px;border-radius:6px;background:var(--muted);white-space:pre;word-break:normal;overflow-wrap:normal}
+.md pre code{padding:0;background:none}
+.md .md-scroll{overflow-x:auto}
+.md table{border-collapse:collapse;font-size:12.5px}
+.md th,.md td{border:1px solid var(--border);padding:3px 8px;text-align:left;vertical-align:top;white-space:nowrap}
+.md th{background:var(--muted);font-weight:600}
+.md a{color:inherit;text-decoration:underline;text-underline-offset:2px}

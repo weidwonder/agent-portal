@@ -34,7 +34,9 @@ export interface LinkRecord {
   preview_port: number
   workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string
     /** 源目录的真实路径（prepare 时解析）与来源类型：git 仓库克隆，普通目录复制。旧记录没有这两项，按 git 处理。 */
-    source?: string; source_kind?: 'git' | 'copy' }
+    source?: string; source_kind?: 'git' | 'copy'
+    /** 往来文件目录（往来文件存在 <root>/.tmp/transfer/ 下而不是门户 data/）；旧记录与没有解析出目录的场景没有此项。git_unignored：root 是 git 仓库且没忽略 .tmp/transfer。 */
+    transfer?: { root: string; dir: string; in: string; out: string; git_unignored?: boolean } }
   agent: {
     session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number
     last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean

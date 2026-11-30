@@ -11,7 +11,7 @@ import { handleWait, withUrls } from './wait.js'
 export interface ClientRouteOptions {
   /** 长轮询单次上限，默认 25 秒。 */
   waitMs?: number
-  /** 浏览器对话页提供者：/chat 是页面（req.params.file 缺省），/chat/<文件> 是同目录静态资源；未装配时都是 404。 */
+  /** 浏览器对话页提供者：/chat 是页面（req.params.file 缺省），/chat/<文件> 是同目录静态资源，/shared/<文件> 是与管理台共用的 web/shared 资源；未装配时都是 404。 */
   chatPage?: (link: LinkRecord, req: RouteRequest) => RouteResponse | Promise<RouteResponse>
 }
 
@@ -106,7 +106,7 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
 
   const chat = (pattern: string): Route => route('GET', pattern, false, async (link, req) => (opts.chatPage ? opts.chatPage(link, req) : NOT_FOUND))
 
-  const table = [entryRoute, hello, say, wait, upload('PUT'), upload('POST'), messages, files, chat('/chat'), chat('/chat/*file')]
+  const table = [entryRoute, hello, say, wait, upload('PUT'), upload('POST'), messages, files, chat('/chat'), chat('/chat/*file'), chat('/shared/*file')]
   // 请求体异常统一在路由层映射：超限 413，其余交给 serve 的 500。
   return table.map((r) => ({
     ...r,

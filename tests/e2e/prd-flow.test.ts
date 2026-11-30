@@ -175,7 +175,7 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     assert.equal(mb.status, 200, mb.text); assert.equal(mb.json.branch, 'portal/' + id)
     assert.equal((await git(e.project, 'show', mb.json.branch + ':docs/prd.md')), 'PRD v1\n')
     assert.equal((await git(e.project, 'rev-parse', 'HEAD')).trim(), headBefore)
-    assert.equal((await git(e.project, 'status', '--porcelain')).trim(), '')
+    assert.equal((await git(e.project, 'status', '--porcelain')).trim(), '?? .tmp/', '源仓库只多出未跟踪的往来文件目录 .tmp/（门户不改 .gitignore），没有别的改动')
 
     // ── 7 收回后的状态、撤销、延期、到期、清理
     const gone = await http(e.client, 'GET', '/l/' + token + '/messages')
@@ -197,7 +197,7 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     assert.deepEqual(Object.keys(JSON.parse(await readFile(join(e.cfg.data_dir, 'ports.json'), 'utf8'))), [])
     const final = (await e.api('GET', '/links/' + id)).json
     assert.ok(final.messages.length >= 10); assert.equal(final.files.length, 1)
-    assert.ok(await exists(join(e.cfg.data_dir, 'links', id, 'files')))
+    assert.ok(await exists(final.files[0].path), '往来文件在项目目录的 .tmp/transfer 里，清理工作区不删')
     assert.equal((await http(e.client, 'GET', '/l/' + token + fileMsg.files[0].url)).status, 410)
 
     // ── 8 全程没有令牌与代理密钥落进日志、事件与任务书

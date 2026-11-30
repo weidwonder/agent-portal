@@ -114,6 +114,12 @@ export async function makeEnv(o: EnvOptions = {}): Promise<Env> {
   // 场景目录只含 prd：本机 scenarios/ 下可能还有不入仓库的私有场景，测试不依赖它们。
   const scenariosDir = join(tmp.dir, 'scenarios')
   if (!o.portal?.scenariosDir) await cp(join(import.meta.dirname, '..', '..', 'scenarios', 'prd'), join(scenariosDir, 'prd'), { recursive: true })
+  // plain：没有 dir 与 project 参数的 empty-dir 场景，往来文件留在门户 data/（transfer 的回落路径与旧链接布局）。
+  if (!o.portal?.scenariosDir) {
+    const plain = join(scenariosDir, 'plain'); await mkdir(plain, { recursive: true })
+    await writeFile(join(plain, 'scenario.json'), JSON.stringify({ name: 'plain', title: '无目录场景', summary: '往来文件回落到门户 data', card: { description: 'd', artifacts: [], notes: [] }, params: [], workspace: { kind: 'empty-dir' } }))
+    await writeFile(join(plain, 'instruction.md'), '# 任务\n'); await writeFile(join(plain, 'client.md'), '# 对方\n')
+  }
   // prd 的 roots 指向开发机上的真实目录；测试里换成项目仓库所在的临时目录，其余声明不动。
   const mf = join(o.portal?.scenariosDir ?? scenariosDir, 'prd', 'scenario.json')
   const man = await readFile(mf, 'utf8').then((t) => JSON.parse(t) as { params: { key: string; type: string; roots?: string[] }[] }, () => undefined)

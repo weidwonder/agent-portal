@@ -5,6 +5,7 @@ import { ValidationError } from '../util/errors.js'
 import { TEMPLATE_VAR_NAMES } from '../core/vars.js'
 import { deliverablePatternProblem } from '../workspace/deliverables.js'
 import { compileForbidden, setForbiddenRules } from '../engine/forbidden.js'
+import { TRANSFER_PARAM_REF } from '../workspace/transfer.js'
 
 const REQUIRED_FILES = ['scenario.json', 'instruction.md', 'client.md']
 const PARAM_TYPES = ['project', 'branch', 'string', 'select', 'dir']
@@ -90,6 +91,19 @@ function checkManifest(dirName: string, raw: unknown): string[] {
   if (raw.host_actions !== undefined) checkHostActions(raw.host_actions, keys, errs)
   const adn = raw.admin_display_name
   if (adn !== undefined && (!isStr(adn) || Array.from(adn).length > 8 || /[\[\]［］【】\r\n\u0085\u2028\u2029]/.test(adn))) errs.push('admin_display_name must be 1-8 characters without brackets or line breaks')
+  const td = raw.transfer_dir
+  if (td !== undefined) {
+    if (!isStr(td)) errs.push('transfer_dir must be a non-empty string')
+    else {
+      for (const m of td.matchAll(TRANSFER_PARAM_REF)) {
+        const p = (params ?? []).find((x) => isRecord(x) && x.key === m[1])
+        if (!isRecord(p) || (p.type !== 'dir' && p.type !== 'project')) errs.push('transfer_dir: {param:' + m[1] + '} must name a declared dir or project param')
+      }
+      const rest = td.replace(TRANSFER_PARAM_REF, '').match(/\{[^}]*\}/)
+      if (rest) errs.push('transfer_dir: only {param:<key>} is allowed, got ' + rest[0])
+      if (!td.replace(TRANSFER_PARAM_REF, '/x').match(/^(~(\/|$)|\/)/)) errs.push('transfer_dir must be an absolute path or start with ~')
+    }
+  }
   const ro = isRecord(raw.access) && Array.isArray(raw.access.ro) ? raw.access.ro : []
   for (const p of ro) if (typeof p === 'string' && p.includes('{scenario_data}')) errs.push('access.ro must not contain {scenario_data}')
   return errs

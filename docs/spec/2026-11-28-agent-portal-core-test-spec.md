@@ -75,9 +75,10 @@ authority_refs:
 | `tests/unit/forbidden.test.ts`、`tests/unit/scenario-manifest-extras.test.ts`、`tests/unit/ratelimit.test.ts`、`tests/unit/compose.test.ts`（附件路径） | 违禁词三类规则的编译与匹配（归一、「」豁免词表与普通正则不豁免严格正则、区分大小写）、`host_actions`、`outbound_forbidden`、`admin_display_name`、`access.ro` 的加载期校验、动作清单文字、滑动窗口限频、附件相对路径 | AC-065 AC-068 |
 | `tests/unit/project-dirs.test.ts`、`tests/unit/scenario-manifest-extras.test.ts`（`dir` 声明）、`tests/integration/project-dir-workspace.test.ts` | 目录浏览边界与目录参数校验（根外、符号链接逃逸、点目录、敏感目录、截断与过滤、git 声明、分支依赖）、复制来源的工作区与合回（范围、冲突、不穿符号链接）、`/scenarios/:name/dirs` 的鉴权与错误码 | AC-070 AC-071 AC-073 AC-074 |
 | `tests/e2e/admin-smoke.test.ts`（新建链接目录选择器、复制来源合回弹层） | 面板结构与 git 声明、分支显隐、跳过条目、合回标注 | AC-072 AC-074 |
+| `tests/unit/transfer.test.ts`、`tests/integration/transfer-dir.test.ts`（另 `portal-client`、`security-client`、`portal-lifecycle` 中的旧 inbox 布局用例改用 `plain` 场景） | 往来文件目录三种解析、落「收到」「发出」与同名追加序号、同内容只存一份、拒绝落在 data/scenarios 内与符号链接逃逸、507 不回落、代理只读范围、清理不删归档、旧链接照旧、git 未忽略提示、复制工作区跳过 `.tmp/transfer`、清单加载期校验 | AC-075 |
 | `tests/integration/purge-links.test.ts` | 彻底删除的状态门禁与 404；删除后链接目录、工作区、端口登记消失、令牌 410（散列落盘、不含原文）、一览与详情不再出现、`events.log` 留痕、场景数据与项目目录不动；已过期、已清理与准备失败可删；仍有会话先停后删、停不下来 409 不删；批量的四种状态校验、`ids` 钉范围、部分失败进失败清单；删工作区后失败转 `cleaned`（不可恢复、可再删）、令牌清单损坏按空处理、已删令牌不计限流、并发删除的散列都落盘（含冷启动首次加载清单时并发）、非法编号 404 | AC-076 AC-077 |
 | `tests/e2e/admin-smoke.test.ts`（彻底删除） | 详情页按钮只在四种可删状态出现、确认层内容、取消不调接口、确认调 DELETE 并回一览；一览入口显隐、弹层默认不勾选、名单（含已清理）按状态勾选与条数、只提交名单内编号、失败留在弹层 | AC-078 |
-| `tests/helpers/portalEnv.ts` | 默认把 prd 复制进临时场景目录；`git ls-files scenarios` 只含 prd 由合并前人工核对 | AC-069 |
+| `tests/helpers/portalEnv.ts` | 默认把 prd 复制进临时场景目录，另写入没有目录参数的 `plain` 场景（往来文件回落 `data/` 的夹具）；`git ls-files scenarios` 只含 prd 由合并前人工核对 | AC-069 |
 | `tests/integration/portal-admin.test.ts`（自测链接） | 端口池未装时自测链接仍可建，普通链接仍 409 | AC-030 AC-054 |
 | `tests/integration/portal-admin.test.ts`（对方地址）、`tests/e2e/admin-smoke.test.ts`（复制链接） | 一览行与详情的 `url` 等于建链接返回的地址，对方消息接口不含 `url`；复制按钮的显隐、写剪贴板、不跳转、手动复制文本框 | AC-038 |
 
@@ -114,7 +115,7 @@ authority_refs:
 
 ### 5.7 前端（AC-017 AC-018 AC-019 AC-038 AC-040）
 
-问答组件逻辑（题目状态机）抽成无 DOM 依赖的纯函数模块，单元测试覆盖：单选点中自动前进、多选与自由题手动前进、最后一题答完才可发送、「其他」与「补充说明」与选项同填、答案结构。页面冒烟目前用最小 DOM 替身（`tests/e2e/fakeDom.ts`）验证结构、事件接线与显隐，详情页含状态徽章在标题栏标题之内、消息列表是独立滚动容器、首次渲染与新消息到达时的滚动跟随（在底部附近才跟随）、一览每行与详情标题栏的「复制链接」按钮（结束态不出现、点击写剪贴板且不冒泡不跳转、剪贴板不可用时的可选中文本框）；列表表头与数据行列宽逐列相同、详情页对话左右布局、红色计数样式需要真实 Chrome 对照原型，尚未执行，登记在覆盖度台账。通知与提示音通过注入替身断言调用次数与参数。
+问答组件逻辑（题目状态机）抽成无 DOM 依赖的纯函数模块，单元测试覆盖：单选点中自动前进、多选与自由题手动前进、最后一题答完才可发送、「其他」与「补充说明」与选项同填、答案结构。页面冒烟目前用最小 DOM 替身（`tests/e2e/fakeDom.ts`）验证结构、事件接线与显隐，详情页含状态徽章在标题栏标题之内、消息列表是独立滚动容器、首次渲染与新消息到达时的滚动跟随（在底部附近才跟随）、对话页与详情页气泡里的 Markdown 渲染结构（标题、列表、表格、代码块、链接、安全属性）与 XSS 用例（`<script>`、`onerror`、`javascript:` 链接、代码块与表格里的 HTML；渲染模块的单元测试在 `tests/unit/markdown.test.ts`，对话页与管理台冒烟断言气泡里出现渲染后的元素，`/shared` 静态路由在两个监听上的路径防护有集成测试）、一览每行与详情标题栏的「复制链接」按钮（结束态不出现、点击写剪贴板且不冒泡不跳转、剪贴板不可用时的可选中文本框）；列表表头与数据行列宽逐列相同、详情页对话左右布局、气泡里表格与代码块的横向滚动与长网址断行、红色计数样式需要真实 Chrome 对照原型，尚未执行，登记在覆盖度台账。通知与提示音通过注入替身断言调用次数与参数。
 
 ### 5.8 端到端（AC-043）
 

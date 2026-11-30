@@ -75,7 +75,7 @@ function makeWorld(): World {
         { id: 'art_1', kind: 'preview', title: '原型预览', note: '3 页', registered_at: '', url: 'http://192.168.50.20:7311/', port: 7311, reachable: true }],
       files: [{ id: 'f_1', name: '流程图.png', bytes: 2048, sha256: 'x', ts: '2026-11-26T02:05:00.000Z', direction: 'client_to_agent' },
         { id: 'f_2', name: 'PRD.docx', bytes: 4096, sha256: 'y', ts: '2026-11-26T02:06:00.000Z', direction: 'agent_to_client' }],
-      asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: true, purge: false },
+      files_dir: '/stub/data/links/a/files', asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: true, purge: false },
       queued: false, url: 'http://192.168.50.20:7300/l/TOKdetail',
     },
     pending: [], history: [ask('old_1', { status: 'answered', answers: [{ index: 0, selected: ['保留'] }], answered_at: '2026-11-25T08:00:00.000Z' })],
@@ -354,6 +354,28 @@ describe('管理台冒烟', () => {
     assert.match(doc.title, /【新求助】/)
     assert.equal(t.q('#notify-hint').visible, true)
     assert.match(t.q('#notify-hint').textContent, /浏览器挡住/)
+  })
+
+  it('详情：三种角色的消息气泡都按 Markdown 渲染，HTML 与危险链接不产生可执行内容', async () => {
+    const t = await boot()
+    t.w.detail.messages = [
+      msg(1, 'client', '## 需求\n1. 红冲\n2. **重开**\n\n见 https://e.example/a。'),
+      msg(2, 'agent', '| 项 | 值 |\n|---|---|\n| a | 1 |\n\n```\n<b>x</b>\n```'),
+      msg(3, 'admin', '> 引用\n\n[坏](javascript:alert(1)) <script>alert(1)</script> <img src=x onerror=alert(1)>', { file_ids: ['f_1'] }),
+    ]
+    await t.go('#/links/lk_00000001')
+    const bubbles = t.all('.ap-chat .ap-msg')
+    assert.equal(bubbles.length, 3)
+    assert.ok(bubbles[0].querySelector('.ap-mbody .md h2') && bubbles[0].querySelectorAll('.md ol li').length === 2 && bubbles[0].querySelector('.md li strong'))
+    const a = bubbles[0].querySelector('.md a')!
+    assert.equal(a.getAttribute('href'), 'https://e.example/a'); assert.equal(a.getAttribute('target'), '_blank'); assert.equal(a.getAttribute('rel'), 'noopener noreferrer')
+    assert.ok(bubbles[1].querySelector('.md .md-scroll table th') && bubbles[1].querySelector('.md pre code'))
+    assert.equal(bubbles[1].querySelector('.md pre code')!.textContent, '<b>x</b>')
+    assert.ok(bubbles[2].querySelector('.md blockquote'))
+    for (const tag of ['script', 'img', 'iframe']) assert.equal(bubbles[2].querySelectorAll('.md ' + tag).length, 0, tag)
+    assert.equal(bubbles[2].querySelectorAll('.md a').length, 0, 'javascript: 链接只显示为文字')
+    assert.match(bubbles[2].querySelector('.md')!.textContent, /\[坏\]\(javascript:alert\(1\)\) <script>alert\(1\)<\/script>/)
+    assert.ok(bubbles[2].querySelector('.ap-thumb'), '文件附件不受影响')
   })
 
   it('详情（AC-038）：对话按角色分左右类名，侧栏四块齐全，产物带可见范围说明', async () => {

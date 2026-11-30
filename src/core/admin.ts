@@ -213,7 +213,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
         .map((e) => ({ ts: e.ts, ...(e.data as Omit<ActionLogEntry, 'ts'>) }))
       const detail: LinkDetail = {
         action_log: actionLog,
-        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, url: r.url, artifacts, files, asks, actions,
+        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, url: r.url, artifacts, files, files_dir: l.workspace?.transfer?.dir ?? stores.paths.filesDir(id), asks, actions,
         session: {
           ...(l.agent.session_name ? { name: l.agent.session_name } : {}), ...(l.agent.started_at ? { started_at: l.agent.started_at } : {}),
           turns: l.agent.turns, resumes: l.agent.resumes, running_ms: l.agent.running_ms, runner_failed: l.agent.runner_failed,
@@ -332,6 +332,10 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
   async function removeFile(id: string, fileId: string): Promise<void> {
     const rec = (await stores.files.get(id, fileId))!
     await stores.files.remove(id, fileId)
+    if (rec.path) {
+      const shared = (await stores.files.list(id)).some((f) => f.id !== rec.id && !f.deleted_at && f.path === rec.path)
+      if (!shared) await rm(rec.path, { force: true })
+    }
     if (rec.workspace_path) {
       const shared = (await stores.files.list(id)).some((f) => f.id !== rec.id && !f.deleted_at && f.workspace_path === rec.workspace_path)
       if (!shared) await rm(rec.workspace_path, { force: true })

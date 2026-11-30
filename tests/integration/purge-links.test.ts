@@ -1,12 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { T } from '../../src/guard/texts.js'
 import { createLinksStore } from '../../src/store/links.js'
 import { dataPaths } from '../../src/store/paths.js'
 import type { LinkRecord } from '../../src/types/link.js'
 import { drive, http, makeEnv, newLink, type Env, type NewLink } from '../helpers/portalEnv.js'
+
+const upload = (e: Env, l: NewLink, name: string, body: string) => http(e.client, 'PUT', l.base + '/upload?name=' + encodeURIComponent(name), { body })
+const sendFile = (e: Env, l: NewLink, name: string, body: string) =>
+  http(e.agentBase, 'PUT', '/agent/files?name=' + encodeURIComponent(name), { headers: { authorization: 'Bearer ' + l.key }, body })
 
 // 彻底删除（FR-058 / AC-076）：状态门禁、数据与令牌、在跑会话先停后删、批量部分失败、留痕。
 
@@ -208,5 +212,29 @@ test('AC-076 删除中途失败：链接转 cleaned，不能再恢复或延期�
     assert.ok(!(await exists(linkDir(e, c.id))))
     const c2 = await newLink(e); await setStatus(e, c2.id, 'cleaned')
     assert.equal((await e.api('DELETE', '/links/' + c2.id)).status, 200)
+  } finally { await e.close() }
+})
+
+test('AC-076 往来文件在 transfer 目录里是归档，彻底删除不碰（含去重共用的本体）；回落存在 data/ 里的往来文件照删', async () => {
+  const e = await makeEnv()
+  try {
+    // 有 transfer 目录：本体在项目目录 .tmp/transfer/ 下
+    const l = await newLink(e)
+    const t = JSON.parse(await readFile(join(linkDir(e, l.id), 'link.json'), 'utf8')).workspace.transfer as { dir: string; in: string; out: string }
+    const a = await upload(e, l, 'a.txt', 'same'); const b = await upload(e, l, 'b.txt', 'same') // 同内容：b 共用 a 的本体
+    assert.equal(b.json.dup_of, a.json.id)
+    assert.equal((await sendFile(e, l, 'out.md', '# out')).status, 200)
+    await setStatus(e, l.id, 'revoked')
+    assert.equal((await e.api('DELETE', '/links/' + l.id)).status, 200)
+    assert.ok(!(await exists(linkDir(e, l.id))), '记录目录删了')
+    assert.equal(await readFile(join(t.in, 'a.txt'), 'utf8'), 'same', '收到：本体仍在')
+    assert.equal(await readFile(join(t.out, 'out.md'), 'utf8'), '# out', '发出：本体仍在')
+    // 没有目录参数的场景：本体在 data/links/<id>/files，跟着链接一起删
+    const p = await newLink(e, { scenario: 'plain', params: {}, exclude_paths: [] })
+    assert.equal((await upload(e, p, 'x.txt', 'data copy')).status, 200)
+    assert.equal((await readdir(join(linkDir(e, p.id), 'files'))).length, 1, '本体在 data/ 里')
+    await setStatus(e, p.id, 'expired')
+    assert.equal((await e.api('DELETE', '/links/' + p.id)).status, 200)
+    assert.ok(!(await exists(linkDir(e, p.id))))
   } finally { await e.close() }
 })

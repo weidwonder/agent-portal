@@ -117,7 +117,7 @@ export function stubAdminFacade(w: StubWorld = createStubWorld()): AdminFacade {
       const link = find(id)
       return {
         link, messages: w.messages.get(id) ?? [], session: { turns: 0, resumes: 0, running_ms: 0, runner_failed: false },
-        artifacts: [], files: [], asks: w.asks, display_status: 'wait', queued: false, url: 'http://stub.example/l/' + link.token,
+        artifacts: [], files: [], files_dir: '/stub/data/links/' + id + '/files', asks: w.asks, display_status: 'wait', queued: false, url: 'http://stub.example/l/' + link.token,
         actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: false, purge: false },
       }
     },

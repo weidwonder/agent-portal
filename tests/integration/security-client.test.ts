@@ -9,7 +9,7 @@ import { makeEnv as makeS3, sampleRequest, settle } from '../helpers/s3Env.js'
 test('F2 上传：代理在 inbox 预置同名符号链接，宿主文件不被改写，文件换名落盘', async () => {
   const e = await makeEnv()
   try {
-    const l = await newLink(e)
+    const l = await newLink(e, { scenario: 'plain', params: {}, exclude_paths: [] })
     const victim = join(e.tmp.dir, 'victim.txt'); await writeFile(victim, 'ORIGINAL')
     await symlink(victim, join(l.root, 'inbox', '0001-x.txt'))
     const r = await http(e.client, 'PUT', l.base + '/upload?name=x.txt', { body: 'CLIENT-CONTROLLED' })
@@ -22,7 +22,7 @@ test('F2 上传：代理在 inbox 预置同名符号链接，宿主文件不被�
 test('F2 上传：inbox 被换成指向工作区外的链接，上传失败且外部目录没有文件', async () => {
   const e = await makeEnv()
   try {
-    const l = await newLink(e)
+    const l = await newLink(e, { scenario: 'plain', params: {}, exclude_paths: [] })
     const outside = join(e.tmp.dir, 'outside'); await mkdir(outside)
     await rm(join(l.root, 'inbox'), { recursive: true }); await symlink(outside, join(l.root, 'inbox'))
     const r = await http(e.client, 'PUT', l.base + '/upload?name=y.txt', { body: 'CLIENT' })
