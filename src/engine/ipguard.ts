@@ -13,7 +13,7 @@ const IPS_SEEN_MAX = 20
 export type ResolveResult = { link: LinkRecord } | { error: 401 | 403 | 410 | 429 | 503 }
 
 export interface IpGuardDeps {
-  links: Pick<LinksStore, 'findByToken' | 'update'>
+  links: Pick<LinksStore, 'findByToken' | 'update' | 'isPurged'>
   clock: Clock
   /** 管理员告警：落 events.log 与推送由调用方负责。 */
   alert: (code: 'ip_mismatch' | 'new_ip', link: LinkRecord, text: string) => void | Promise<void>
@@ -64,7 +64,10 @@ export function createIpGuard(deps: IpGuardDeps) {
   async function resolveClient(token: Token, rawIp: string, entry: boolean): Promise<ResolveResult> {
     const ip = normalizeIp(rawIp)
     const link = await deps.links.findByToken(token)
-    if (!link) return { error: recordFailure(ip) > FAIL_LIMIT ? 429 : 401 }
+    if (!link) {
+      if (await deps.links.isPurged(token)) return { error: 410 } // 与已收回同文；不计入失败限流
+      return { error: recordFailure(ip) > FAIL_LIMIT ? 429 : 401 }
+    }
     if (link.status === 'expired' || link.status === 'revoked' || link.status === 'cleaned') return { error: 410 }
     if (link.status === 'preparing' || link.status === 'prepare_failed') return { error: 503 }
     if (Date.parse(link.expires_at) <= nowMs()) { await deps.expire?.(link); return { error: 410 } }

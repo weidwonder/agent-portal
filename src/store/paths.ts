@@ -6,6 +6,8 @@ export interface DataPaths {
   root: string
   settings: string
   eventsLog: string
+  /** 已彻底删除的链接令牌的 sha256 清单（令牌本身不留）。 */
+  purgedTokens: string
   linksDir: string
   link(id: LinkId): string
   linkFile(id: LinkId, name: string): string
@@ -25,6 +27,7 @@ export function dataPaths(root: string): DataPaths {
     root,
     settings: join(root, 'settings.json'),
     eventsLog: join(root, 'events.log'),
+    purgedTokens: join(root, 'purged-tokens.json'),
     linksDir,
     link: (id) => join(linksDir, checkedId(id)),
     linkFile: (id, name) => join(linksDir, checkedId(id), name),

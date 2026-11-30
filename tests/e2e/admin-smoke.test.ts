@@ -33,6 +33,8 @@ interface World {
   authed: boolean; me: Record<string, unknown>; rows: LinkRow[]; detail: LinkDetail; pending: AskView[]; history: AskView[]
   scenarios: ScenarioCard[]; calls: Call[]; es: FakeES | null; createError?: { status: number; body: unknown }; createGate?: Promise<void>; createResult?: { removed_paths: string[] }; silentStream?: boolean; systemResult?: string; mergeConflictOnce: boolean; copyMerge?: boolean
   passwordGate?: Promise<void>; passwordError?: { status: number; body: unknown }
+  /** 批量彻底删除时这些链接编号删除失败（失败清单里带原因）。 */
+  purgeFail?: string[]
 }
 class FakeES {
   static last: FakeES | null = null
@@ -62,7 +64,7 @@ function makeWorld(): World {
   const link = sampleLink({ label: '产品经理甲', client: { ip: '192.168.50.31', host_name: '甲的电脑', ips_seen: [] }, params: { project: 'Ace', branch: 'feat/x' } })
   const row = (id: string, label: string, st: LinkRow['display_status'], over: Partial<LinkRow> = {}): LinkRow => ({
     id, label, client: { ip: '10.0.0.' + id.length }, ip_lock: { locked: false }, scenario: 'prd', params: { project: 'Ace', branch: 'feat/' + id },
-    display_status: st, created_at: new Date().toISOString(), expires_in_days: 7, self_test: false, mode: 'auto', queued: false, url: 'http://192.168.50.20:7300/l/TOK' + id, last_activity: new Date().toISOString(), ...over,
+    display_status: st, status: st === 'expired' || st === 'revoked' || st === 'prepare_failed' ? st : 'active', created_at: new Date().toISOString(), expires_in_days: 7, self_test: false, mode: 'auto', queued: false, url: 'http://192.168.50.20:7300/l/TOK' + id, last_activity: new Date().toISOString(), ...over,
   })
   return {
     authed: false, me: { admin_name: '管理员' }, calls: [], es: null, mergeConflictOnce: false,
@@ -73,7 +75,7 @@ function makeWorld(): World {
         { id: 'art_1', kind: 'preview', title: '原型预览', note: '3 页', registered_at: '', url: 'http://192.168.50.20:7311/', port: 7311, reachable: true }],
       files: [{ id: 'f_1', name: '流程图.png', bytes: 2048, sha256: 'x', ts: '2026-11-26T02:05:00.000Z', direction: 'client_to_agent' },
         { id: 'f_2', name: 'PRD.docx', bytes: 4096, sha256: 'y', ts: '2026-11-26T02:06:00.000Z', direction: 'agent_to_client' }],
-      files_dir: '/stub/data/links/a/files', asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: true },
+      files_dir: '/stub/data/links/a/files', asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: true, purge: false },
       queued: false, url: 'http://192.168.50.20:7300/l/TOKdetail',
     },
     pending: [], history: [ask('old_1', { status: 'answered', answers: [{ index: 0, selected: ['保留'] }], answered_at: '2026-11-25T08:00:00.000Z' })],
@@ -98,6 +100,13 @@ function backend(w: World) {
     if (path === '/me') return json(200, w.me)
     if (path === '/logout') { w.authed = false; return json(200, {}) }
     if (path === '/links' && init.method === 'GET') return json(200, w.rows)
+    if (path === '/links?status=all' && init.method === 'GET') return json(200, w.rows)
+    if (path === '/links/purge') {
+      const hit = w.rows.filter((r) => body.statuses.includes(r.status) && (!body.ids || body.ids.includes(r.id)))
+      const failed = hit.filter((r) => w.purgeFail?.includes(r.id)).map((r) => ({ id: r.id, label: r.label, reason: '代理会话没能停下，未删除任何内容；请稍后再试' }))
+      return json(200, { deleted: hit.filter((r) => !failed.some((f) => f.id === r.id)).map((r) => ({ id: r.id, label: r.label })), failed })
+    }
+    if (path === '/links/lk_00000001' && init.method === 'DELETE') return json(200, { ok: true })
     if (path === '/links' && init.method === 'POST' && w.createGate) await w.createGate
     if (path === '/links' && init.method === 'POST') return w.createError ? json(w.createError.status, w.createError.body) : json(200, { link: sampleLink(w.createResult ?? {}), url: 'http://192.168.50.20:7300/l/TTTT', words: '请打开此链接：http://192.168.50.20:7300/l/TTTT' })
     if (path === '/scenarios') return json(200, w.scenarios)
@@ -471,6 +480,77 @@ describe('管理台冒烟', () => {
       t.q('.ap-modal [data-act=close-copy]').click()
       assert.equal(doc.body.querySelector('.ap-modal'), null)
     } finally { if (orig) Object.defineProperty(globalThis, 'navigator', orig); else delete (globalThis as any).navigator }
+  })
+
+  it('彻底删除（AC-078）：详情页按钮只在已收回、已过期、准备失败出现；确认层写明删什么、不可恢复；取消不调接口，确认调 DELETE 并回一览', async () => {
+    const t = await boot()
+    await t.go('#/links/lk_00000001')
+    assert.equal(doc.body.querySelector('[data-act=purge]'), null, '进行中的链接没有彻底删除')
+    for (const st of ['expired', 'revoked', 'prepare_failed'] as const) {
+      t.w.detail.link.status = st; t.w.detail.display_status = st; t.w.detail.actions.purge = true
+      await t.go('#/links'); await t.go('#/links/lk_00000001')
+      assert.ok(t.q('[data-act=purge]').className.includes('ap-danger'), st + '：危险样式')
+    }
+    t.q('[data-act=purge]').click()
+    const dlg = t.q('.ap-modal').textContent
+    assert.match(dlg, /彻底删除链接/); assert.match(dlg, new RegExp(t.w.detail.link.label))
+    assert.match(dlg, /对话记录与往来文件/); assert.match(dlg, /工作区/); assert.match(dlg, /不会删除：原项目目录/); assert.match(dlg, /删除后无法恢复/)
+    assert.ok(t.q('.ap-modal [data-act=confirm]').className.includes('ap-danger'))
+    const before = t.w.calls.length
+    t.q('.ap-modal .ap-dfoot .ap-btn').click() // 取消
+    await flush()
+    assert.equal(doc.body.querySelector('.ap-modal'), null)
+    assert.ok(!t.w.calls.slice(before).some((c) => c.method === 'DELETE'), '取消不调接口')
+    t.q('[data-act=purge]').click()
+    t.q('.ap-modal [data-act=confirm]').click()
+    await flush()
+    assert.ok(t.w.calls.some((c) => c.method === 'DELETE' && c.path === '/links/lk_00000001'))
+    assert.equal(t.b.log.hash, '#/links', '删除后回一览')
+  })
+
+  it('彻底删除（AC-078）：一览「清除已结束的链接…」——列名单、按状态勾选，确认只带名单内的编号；可勾「已清理」；单条失败留在弹窗里列出原因', async () => {
+    const w = makeWorld()
+    const base = w.rows[3] // dddd：已过期
+    w.rows[3] = { ...base, status: 'expired' }
+    w.rows.push({ ...base, id: 'r1', label: '已收回的甲', display_status: 'revoked', status: 'revoked' },
+      { ...base, id: 'p1', label: '准备失败的乙', display_status: 'prepare_failed', status: 'prepare_failed' },
+      { ...base, id: 'c1', label: '已清理的丙', display_status: 'expired', status: 'cleaned' })
+    const t = await boot({ world: w })
+    assert.equal(t.q('[data-act=open-purge]').visible, true)
+    t.q('[data-act=open-purge]').click()
+    await flush()
+    assert.equal(t.all('#purge-statuses input').length, 4)
+    assert.deepEqual(t.all('#purge-list li'), [], '默认一个都不勾，名单为空')
+    assert.equal(t.q('[data-act=confirm-purge-ended]').disabled, true)
+    for (const s of ['expired', 'revoked', 'prepare_failed', 'cleaned']) { const b = t.q('#purge-statuses input[data-status=' + s + ']'); b.checked = true; b.click() }
+    assert.deepEqual(t.all('#purge-list li').map((x) => x.textContent), ['产品经理丁 · 已过期', '已收回的甲 · 已收回', '准备失败的乙 · 准备失败', '已清理的丙 · 已清理'])
+    assert.match(t.q('.ap-modal').textContent, /删除后无法恢复/); assert.match(t.q('.ap-modal').textContent, /不会删除：原项目目录/)
+    assert.equal(t.q('[data-act=confirm-purge-ended]').textContent, '彻底删除 4 条')
+    const cb = t.q('#purge-statuses input[data-status=prepare_failed]'); cb.checked = false; cb.click()
+    assert.deepEqual(t.all('#purge-list li').map((x) => x.getAttribute('data-link')), ['dddd', 'r1', 'c1'])
+    assert.equal(t.q('[data-act=confirm-purge-ended]').textContent, '彻底删除 3 条')
+    const rowsBefore = t.w.calls.filter((c) => c.path === '/links' && c.method === 'GET').length
+    t.q('[data-act=confirm-purge-ended]').click()
+    await flush()
+    const call = t.w.calls.find((c) => c.path === '/links/purge')!
+    assert.deepEqual(call.body, { statuses: ['expired', 'revoked', 'cleaned'], ids: ['dddd', 'r1', 'c1'] })
+    assert.equal(doc.body.querySelector('.ap-modal'), null, '全部成功就关弹窗')
+    assert.ok(t.w.calls.filter((c) => c.path === '/links' && c.method === 'GET').length > rowsBefore, '刷新一览')
+    // 失败：留在弹窗里列出原因
+    t.w.purgeFail = ['p1']
+    t.q('[data-act=open-purge]').click(); await flush()
+    { const b = t.q('#purge-statuses input[data-status=prepare_failed]'); b.checked = true; b.click() }
+    t.q('[data-act=confirm-purge-ended]').click(); await flush()
+    assert.match(t.q('#purge-failed').textContent, /准备失败的乙：代理会话没能停下/)
+    assert.ok(t.q('.ap-modal'))
+  })
+
+  it('彻底删除（AC-078）：一览没有已结束或准备失败的链接时不显示入口，切到「已过期 / 已收回」视图总有入口', async () => {
+    const w = makeWorld(); w.rows.pop()
+    const t = await boot({ world: w })
+    assert.equal(t.q('[data-act=open-purge]').visible, false)
+    t.q('.ap-chip[data-filter=end]').click()
+    assert.equal(t.q('[data-act=open-purge]').visible, true)
   })
 
   it('详情：标题栏有复制链接按钮，结束态没有', async () => {

@@ -1,6 +1,6 @@
 import type { AskAnswer, AskCancelReason, AskRecord, AskRequest } from './ask.js'
 import type { PortalEvent } from './events.js'
-import type { DisplayStatus, IsoTime, LinkId, LinkLimits, LinkRecord, Mode, RunnerKind, Token } from './link.js'
+import type { DisplayStatus, IsoTime, LinkId, LinkLimits, LinkRecord, LinkStatus, Mode, RunnerKind, Token } from './link.js'
 import type { ArtifactRecord, FileRecord, MessageRecord } from './message.js'
 import type { ScenarioManifest, ScenarioParam } from './scenario.js'
 import type { Settings } from './config.js'
@@ -71,6 +71,8 @@ export interface LinkRow {
   ip_lock: LinkRecord['ip_lock']
   scenario: string; params: Record<string, string>
   display_status: DisplayStatus
+  /** 链接本身的状态（显示状态里的已过期、已收回也含已清理的链接）；管理台据此判断能否彻底删除。 */
+  status: LinkStatus
   created_at: IsoTime
   last_activity?: IsoTime
   expires_in_days: number
@@ -88,6 +90,13 @@ export interface ActionLogEntry { ts: string; action: string; exit_code: number 
 export interface LinkActions {
   extend: boolean; restore: boolean; revoke: boolean; retry_prepare: boolean; unpause: boolean
   takeover: boolean; cancel_takeover: boolean; release: boolean; ip_lock: boolean; merge_back: boolean
+  /** 可以彻底删除：已收回、已过期或准备失败。 */
+  purge: boolean
+}
+/** 批量彻底删除的结果。 */
+export interface PurgeResult {
+  deleted: { id: LinkId; label: string }[]
+  failed: { id: LinkId; label: string; reason: string }[]
 }
 export interface LinkDetail {
   link: LinkRecord
@@ -134,6 +143,10 @@ export interface AdminFacade {
   extend(id: LinkId, days: number): Promise<void>
   revoke(id: LinkId): Promise<void>
   retryPrepare(id: LinkId): Promise<void>
+  /** 彻底删除一条已收回、已过期或准备失败的链接及其全部数据（不可恢复）；其余状态 409，不存在 404。 */
+  purge(id: LinkId): Promise<void>
+  /** 按状态批量彻底删除（statuses 只接受 revoked / expired / prepare_failed，否则 422）；ids 给出时只删名单内的；单条失败进 failed。 */
+  purgeEnded(statuses: string[], ids?: string[]): Promise<PurgeResult>
   setIpLock(id: LinkId, locked: boolean): Promise<void>
   adminSay(id: LinkId, text: string): Promise<void>
   takeover(id: LinkId, opts: { cancelAsk: boolean }): Promise<void>

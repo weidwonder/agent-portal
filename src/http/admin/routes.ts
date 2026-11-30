@@ -9,7 +9,7 @@ import { BadRequest, readJson } from './body.js'
 import { SESSION_TTL_MS, passwordProblem, type LoginGuard } from './login.js'
 import type { AdminFacade, CreateLinkRequest } from '../../types/api.js'
 import type { AskAnswer } from '../../types/ask.js'
-import type { LinkId } from '../../types/link.js'
+import { isPurgeable, PURGEABLE_STATUSES, type LinkId } from '../../types/link.js'
 import type { Clock } from '../../util/clock.js'
 import { TooLargeError, ValidationError } from '../../util/errors.js'
 
@@ -164,6 +164,14 @@ export function buildAdminRoutes(f: AdminFacade, auth: LoginGuard, deps: AdminDe
       else await f.answerAsk(link.paused.ask_id, [{ index: 0, selected: ['恢复并提高上限'] }])
       return json(200, { ok: true })
     }),
+    r('POST', '/links/purge', async (req) => {
+      const body = await readJson(req)
+      const { statuses, ids } = body
+      if (!Array.isArray(statuses) || statuses.length === 0 || !statuses.every((s) => typeof s === 'string' && isPurgeable(s))) throw new ValidationError(['statuses 只能是 ' + PURGEABLE_STATUSES.join('、') + ' 中的一种或几种'])
+      if (ids !== undefined && (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string'))) throw new ValidationError(['ids 必须是字符串数组'])
+      return json(200, await f.purgeEnded(statuses as string[], ids as string[] | undefined))
+    }),
+    r('DELETE', '/links/:id', async (req) => { await f.purge(req.params.id); return json(200, { ok: true }) }),
     r('POST', '/links/:id/revoke', async (req) => { await f.revoke(req.params.id); return json(200, { ok: true }) }),
     r('POST', '/links/:id/retry-prepare', async (req) => { await f.retryPrepare(req.params.id); return json(200, { ok: true }) }),
     r('POST', '/links/:id/ip-lock', async (req) => {

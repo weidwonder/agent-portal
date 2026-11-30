@@ -86,7 +86,8 @@ export async function ensureTransferDirs(t: Pick<TransferInfo, 'root' | 'dir' | 
     // 逐级先核对再创建：已存在的一级必须是真实目录（不是符号链接），符号链接的目标里不会被建出任何东西。
     for (const d of [join(t.root, '.tmp'), base, t.dir, t.in, t.out]) {
       const st = await lstat(d).catch(() => null)
-      if (st === null) await mkdir(d, { mode: d === join(t.root, '.tmp') ? 0o755 : 0o700 })
+      // 并行准备同一项目的两个链接会同时建 .tmp、.tmp/transfer：EEXIST 当已存在，下面的 realpath 核对照旧防符号链接
+      if (st === null) await mkdir(d, { mode: d === join(t.root, '.tmp') ? 0o755 : 0o700 }).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'EEXIST') throw e })
       else if (!st.isDirectory()) throw new TransferError('transfer_dir_forbidden', 'transfer path is not a real directory: ' + d)
       if ((await realpath(d)) !== d) throw new TransferError('transfer_dir_forbidden', 'transfer path escapes the transfer root: ' + d)
     }

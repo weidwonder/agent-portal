@@ -3,6 +3,10 @@ export type LinkId = string
 export type Token = string
 export type IsoTime = string // ISO-8601 UTC
 export type LinkStatus = 'preparing' | 'prepare_failed' | 'active' | 'expired' | 'revoked' | 'cleaned'
+/** 可以彻底删除的状态：已结束（含工作区已按保留期清理的 cleaned）或准备失败的链接；进行中（active、preparing）不在内。 */
+export const PURGEABLE_STATUSES = ['revoked', 'expired', 'prepare_failed', 'cleaned'] as const
+export type PurgeableStatus = (typeof PURGEABLE_STATUSES)[number]
+export const isPurgeable = (s: string): s is PurgeableStatus => (PURGEABLE_STATUSES as readonly string[]).includes(s)
 /** daily_turns 为 null 或缺省表示不限每日回合数；其余三项必填正整数。 */
 export interface LinkLimits { daily_turns: number | null; disk_mb: number; file_mb: number; exchange_mb: number }
 export type Mode = 'auto' | 'takeover_pending' | 'manual'
