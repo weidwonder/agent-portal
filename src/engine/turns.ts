@@ -6,7 +6,7 @@ import { recordForbidden } from './forbidden.js'
 import type { Stores } from '../store/index.js'
 import { storeBody } from '../store/transfer.js'
 import type { TurnEngine } from '../types/engine.js'
-import { idleTurn } from '../store/turn.js'
+import { idleAfter, idleTurn } from '../store/turn.js'
 import { composeBatch, composeTask, neutralizeEnvelope } from '../tasks/compose.js'
 import type { PortalEvent } from '../types/events.js'
 import type { LinkId, LinkRecord } from '../types/link.js'
@@ -53,7 +53,20 @@ const MAX_REPLY_BYTES = 64 * 1024
 const REPLY_HEAD_CHARS = 2000
 const GATE = '__turn-gate__'
 
-type StepResult = 'again' | 'stop'
+type StepResult = 'again' | 'stop' | 'finished'
+
+/**
+ * 运行器的回合号按会话各自从 1 数起：换会话（丢弃后重起、门户外清掉 session_name 后重起）后新会话又从 1 数。
+ * 已交付号 delivered_round 与存档里回复的 turn 都只在记下它的会话内有意义，比较前 MUST 先核对会话名；
+ * 整条链接共用一个号会把新会话的回复当成已交付吞掉（2026-12-09 lk_2ea8cd2e）。
+ */
+export function deliveredRound(link: LinkRecord, t: TurnState): number {
+  const cur = link.agent.session_name
+  if (t.delivered_session !== undefined) return t.delivered_session === cur ? t.delivered_round : 0
+  // 旧 turn.json 没有 delivered_session：最近一次完成回合晚于当前会话起会话，已交付号才属于当前会话。
+  const { started_at: started, last_turn_at: last } = link.agent
+  return started && last && Date.parse(last) > Date.parse(started) ? t.delivered_round : 0
+}
 
 export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; isQueued(id: LinkId): boolean; dispose(): void; whenIdle(): Promise<void> } {
   const { stores } = d
@@ -215,10 +228,12 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       }
       retryAt.delete(link.id)
       await markItems(link.id, items.map((i) => i.id), ['pending'], { status: 'sent', batch_id: batch.batch_id })
+      // 已交付进度换算到发话的会话上；起算号不低于已交付号：取结果出错时 round 为 0，会把会话报告的上一轮旧结果当成本批的回复。
+      const delivered = deliveredRound(link, t)
       await setTurn(link.id, {
         phase: 'sending', batch_id: batch.batch_id, item_ids: items.map((i) => i.id), deliver_reply: batch.deliver_reply,
-        round_before: roundBefore, sent_at: iso(), verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString(),
-        resend_done: false, delivered_round: t.delivered_round,
+        round_before: Math.max(roundBefore, delivered), sent_at: iso(), verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString(),
+        resend_done: false, delivered_round: delivered, delivered_session: link.agent.session_name!,
       })
       return 'again'
     } finally { starting.delete(link.id) }
@@ -254,7 +269,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
    */
   async function handleRunnerFailure(link: LinkRecord, t: TurnState, detail?: string, o: { ended?: boolean } = {}): Promise<void> {
     await markItems(link.id, t.item_ids, ['sent'], { status: 'pending' }, ['batch_id'])
-    await setTurn(link.id, { ...idleTurn(), delivered_round: t.delivered_round })
+    await setTurn(link.id, idleAfter(t))
     const cur = o.ended ? await stores.links.get(link.id) : null // 重读：代理接口在回合中途可能刚写下 acted_at
     if (cur && cur.agent.turns === 0 && !cur.agent.acted_at && cur.agent.session_name) {
       await stores.events.append(link.id, {
@@ -272,7 +287,11 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
   async function stepRunning(link: LinkRecord, t: TurnState): Promise<StepResult> {
     const s = await safePoll(link)
     if (staleResult(t, s)) { await handleRunnerFailure(link, t, STALE_DETAIL); return 'stop' }
-    if (s.state === 'idle' && s.round > t.round_before) { await finish(link, t, s); return 'stop' }
+    if (s.state === 'idle' && s.round > t.round_before) {
+      const delivered = deliveredRound(link, t)
+      if (s.round <= delivered) { await roundAlreadyDelivered(link, t, s, delivered); return 'stop' }
+      await finish(link, t, s); return 'finished'
+    }
     if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail, { ended: !s.pollError }); return 'stop' }
     const key = link.id + ':' + t.batch_id
     const limitMin = d.turnMinutes?.(link) ?? d.config.limits.turn_minutes
@@ -281,6 +300,18 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       await d.alert('turn_timeout', link.id, '回合已超过 ' + limitMin + ' 分钟仍未结束')
     }
     return 'stop'
+  }
+
+  /**
+   * 会话报告结束的回合号不超过本会话已交付号：这是已交付过的旧结果，不是本批的回复。
+   * 升级前写下的回合状态起算号可能低于已交付号（取结果出错时为 0）才会走到这里；起算号抬到已交付号、条目保持 sent 继续等本批的回复，
+   * 记事件并告警：会话一直不跑新回合时，回合超时告警或管理员重试接手。条目不能置 done——那会吞掉对方这一批消息。
+   */
+  async function roundAlreadyDelivered(link: LinkRecord, t: TurnState, s: TurnSnapshot, delivered: number): Promise<void> {
+    const text = '会话 ' + (link.agent.session_name ?? '') + ' 报告第 ' + s.round + ' 回合已结束，本会话已交付到第 ' + delivered + ' 回合：这是旧结果，批次 ' + (t.batch_id ?? '') + ' 继续等新回合的回复'
+    await stores.events.append(link.id, { kind: 'round_already_delivered', text, data: { round: s.round, delivered_round: delivered, ...(t.batch_id ? { batch_id: t.batch_id } : {}) } })
+    await d.alert('round_already_delivered', link.id, text)
+    await setTurn(link.id, { ...t, round_before: delivered })
   }
 
   /** 违禁词命中：回复不交付，同一会话追加一次改写要求（系统信封、带本会话暗号），并告警。 */
@@ -300,13 +331,9 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     await stores.queue.add(link.id, { id: d.ids.generic('q'), ts: iso(), kind: 'external_event', text, file_ids: [], deliver_reply: true, status: 'pending', solo: 'resend' })
   }
 
-  /** 回合完成：去重、脱敏、交付或只存档、条目置 done、计数；接管等待则转 manual。 */
+  /** 回合完成（回合号已确认大于本会话已交付号）：脱敏、交付或只存档、条目置 done、计数；接管等待则转 manual。 */
   async function finish(link: LinkRecord, t: TurnState, s: TurnSnapshot): Promise<void> {
-    if (s.round <= t.delivered_round) {
-      await markItems(link.id, t.item_ids, ['sent'], { status: 'done' })
-      await setTurn(link.id, { ...idleTurn(), delivered_round: t.delivered_round })
-      return
-    }
+    const session = link.agent.session_name!
     const reply = s.reply ?? ''
     if (reply.trim()) {
       if (t.deliver_reply) {
@@ -339,23 +366,23 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
             const all = [...text]
             text = all.slice(0, REPLY_HEAD_CHARS).join('') + '\n\n' + renderT13({ chars: all.length, file: name })
           }
-          // 写入回复与记下 delivered_round 之间崩溃时重进：该回合的回复已在存档里，不再追加第二份。
-          const already = (await stores.messages.readAll(link.id)).some((m) => m.role === 'agent' && m.kind === 'chat' && m.turn === s.round)
+          // 写入回复与记下 delivered_round 之间崩溃时重进：本会话该回合的回复已在存档里，不再追加第二份。别的会话（含没记会话名的旧记录）的同号回复不算。
+          const already = (await stores.messages.readAll(link.id)).some((m) => m.role === 'agent' && m.kind === 'chat' && m.turn === s.round && m.session === session)
           if (!already) {
-            await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round })
+            await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round, session })
             d.emit({ type: 'message', link_id: link.id })
           }
           if (sentT14) await requestResend(link, hits)
         }
       } else {
-        await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text: reply, file_ids: [], client_visible: false, takeover: false, turn: s.round })
+        await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text: reply, file_ids: [], client_visible: false, takeover: false, turn: s.round, session })
       }
     } else if (t.deliver_reply && link.rewrite_pending) {
       // 改写回合没有给出回复：待改写标记不留到之后无关的命中上。
       await stores.links.update(link.id, (l) => { delete l.rewrite_pending })
     }
     await markItems(link.id, t.item_ids, ['sent'], { status: 'done' })
-    await setTurn(link.id, { ...idleTurn(), delivered_round: s.round })
+    await setTurn(link.id, { ...idleTurn(), delivered_round: s.round, delivered_session: session })
     const elapsed = t.sent_at ? Math.max(0, now().getTime() - Date.parse(t.sent_at)) : 0
     await stores.links.update(link.id, (l) => {
       l.agent.turns += 1; l.agent.running_ms += elapsed; l.agent.last_turn_at = iso(); l.agent.start_failures = 0
@@ -382,10 +409,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       let r: StepResult
       if (t.phase === 'idle') r = await startIdle(link, t)
       else if (t.phase === 'sending') r = await stepSending(link, t)
-      else {
-        r = await stepRunning(link, t)
-        if ((await stores.turn.get(id)).phase === 'idle' && (await stores.turn.get(id)).delivered_round > t.delivered_round) return true
-      }
+      else r = await stepRunning(link, t)
+      if (r === 'finished') return true
       if (r === 'stop') return false
     }
     return false

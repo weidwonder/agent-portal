@@ -1,5 +1,5 @@
 import type { Stores } from '../store/index.js'
-import { idleTurn } from '../store/turn.js'
+import { idleAfter } from '../store/turn.js'
 import type { AlertCode, PortalEvent } from '../types/events.js'
 import type { LinkId } from '../types/link.js'
 import { withLink } from '../util/mutex.js'
@@ -43,7 +43,7 @@ export async function retryRunner(d: { stores: Stores; engine: Ticker }, id: Lin
       if (it.status === 'sent' && (stuck.has(it.id) || turn.phase === 'idle')) { it.status = 'pending'; delete it.batch_id; changed = true }
     }
     if (changed) await d.stores.queue.save(id, items)
-    await d.stores.turn.save(id, { ...idleTurn(), delivered_round: turn.delivered_round })
+    await d.stores.turn.save(id, idleAfter(turn))
     await d.stores.links.update(id, (l) => { l.agent.runner_failed = false; l.agent.start_failures = 0 })
     await d.stores.events.append(id, { kind: 'runner_retry', text: '管理员重试起会话' })
   })
