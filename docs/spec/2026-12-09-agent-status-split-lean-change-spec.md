@@ -4,12 +4,12 @@ superseded_by: ''
 archived: ''
 last_confirmed: '2026-12-09'
 authority_refs:
-  - '管理台对话状态与代理状态这组变更的取舍与理由（需求与验收的家在 core-eng-spec FR-029、§4.11、AC-038 与本变更 PRD）'
+  - '管理台对话状态与代理状态这组变更的取舍与理由（需求与验收的家在设计 §7.1「两项状态」与 core-eng-spec FR-029、§4.11、AC-038）'
 ---
 
 # Lean Change Spec（一页）— 管理台对话状态与代理状态分开显示
 
-- **Issue / 链接**：N/A（拍板人 weidwonder 经派发任务书给出）；需求与验收的权威文本是 `docs/spec/2026-12-09-agent-status-split-PRD.md`，界面是同名原型
+- **Issue / 链接**：N/A（拍板人 weidwonder 经派发任务书给出）；业务口径现行在设计 §7.1「两项状态」（过稿的 `docs/spec/2026-12-09-agent-status-split-PRD.md` 已归并、归档），界面是同名原型
 - **Owner**：solo
 - **写作进度**：Done（实现完成，验证已跑）
 - **Triage 复核**：AI/LLM 行为？否　鉴权/安全/设备？否　跨服务/迁移/不可逆？否　指标/规则/对外承诺？否
@@ -21,7 +21,7 @@ authority_refs:
 期望：一览与详情分两项显示对话状态与代理状态，按两类分开筛选，代理状态带重试进度与失败原因，状态变化推送重绘。
 
 - FR-001 — 管理接口一览行与详情删除 `display_status`（连同只为单挂标而设的一览行 `mode`、`paused` 与详情 `queued`），新增 `chat_status`、`agent_status`、`agent_info`，取值与推导按 core-eng-spec §4.11。
-- FR-002 — 回合调度提供 `agentLive(id) = {starting, queued, retry_at?}`（不限并发时同样记下 `starting`）与 `retryLimit`；`setTurn` 每次写入、失败转入重试、占到名额进入起会话、管理员重试都发 `link_updated`。
+- FR-002 — 回合调度提供 `agentLive(id) = {starting, queued, retry_at?}`（不限并发时同样记下 `starting`）与 `retryLimit`；`setTurn` 每次写入、失败转入重试、占到名额进入起会话、管理员重试都发 `link_updated`；写入顺序让任一时刻读到的状态与附带信息一致（先记重试时间与重试记录再加计数，先写告警再置没起来，回合完成先清零计数再写空闲）。
 - FR-003 — 一览「对话」「代理」两列、两组筛选（取交集，计数按另一组当前选择）、筛空可清除；重试中徽章后跟「第 n/m 次 · 时间」，重试中与没起来悬停显示失败原因；接管、排队、暂停不再单挂标。
 - FR-004 — 详情标题栏两枚带名称的徽章，「代理与会话」卡对话状态与代理状态两行（代理状态带附带说明），没起来时对话列顶部横幅带原因与「重试起会话」；详情在求助新增、答复、取消时重新取数。
 - FR-005 — `GET /links?status=all` 只表示连同已隐藏的已结束链接一起返回，不再按状态筛选。
@@ -32,7 +32,7 @@ authority_refs:
 ## 具体改动点
 - `src/engine/status.ts` — `deriveDisplayStatus` 拆为 `deriveChatStatus` 与 `deriveAgentStatus`；`AgentLive` 类型
 - `src/types/link.ts`、`src/types/api.ts` — `ChatStatus`、`AgentStatus`、`AgentInfo`；`LinkRow`、`LinkDetail` 字段
-- `src/engine/turns.ts` — `agentLive`、`retryLimit`；`setTurn`、`onFailure`、占到名额后推送
+- `src/engine/turns.ts` — `agentLive`、`retryLimit`；`setTurn`、`onFailure`、占到名额后推送；`onFailure`、`setRunnerFailed`、核验失败与 `finish` 的写入顺序
 - `src/core/admin.ts` — `row` 推导两项、`agentInfo`、`lastFailure`；`listLinks(scope)`
 - `web/admin/views/util.mjs` — `CHAT`、`AGENT`、`chatBadge`、`agentBadge`、`agentNote`、`retryShort`、`failureText`；删 `STATUS`、`badge`、`modeTag`、`queueTag`
 - `web/admin/views/list.mjs`、`detail.mjs`、`style.css` — 界面
@@ -49,7 +49,8 @@ authority_refs:
 
 ## 过稿记录
 - 2026-12-09｜已定稿（业务内容即 PRD 与原型）｜拍板人 weidwonder｜PRD 与原型过稿、6 个拍板问题按推荐执行；本页的技术部分未另行过目。
-- 2026-12-09｜代码评审门通过｜对象面 P，轴 {A 规范, B 忠实, C 残留, D 文档}，基线 f4b714d｜首轮 P0 0、P1 5（推送断言恒绿、重试时间断言漂移、文档 3 处）已修，P2 已修；复跑 P0 0、P1 0，P2 9 处已修；存疑 1 条未改：回合完成走「已交付轮次」分支时不清零重试次数，可能显示「重试中」而不是「排队中」，待 fix/seat-repick 合入后复看。
+- 2026-12-09｜拍板人 weidwonder 确认：复核中当场定的三处细节（最后活动含代理与系统消息、重启后计数保留并显示即将重试、原因未记录）同意；本页技术部分不必单独过目；待接管中断另开任务；PRD 归并进设计 §7.1。
+- 2026-12-09｜代码评审门通过｜对象面 P，轴 {A 规范, B 忠实, C 残留, D 文档}，基线 f4b714d｜首轮 P0 0、P1 5（推送断言恒绿、重试时间断言漂移、文档 3 处）已修，P2 已修；复跑 P0 0、P1 0，P2 9 处已修；存疑 1 条未改：回合完成走「已交付轮次」分支时不清零重试次数，可能显示「重试中」而不是「排队中」，待 fix/seat-repick 合入后复看（已复看，见下一行）。
 
 ## 替换清单（本次淘汰了什么）
 

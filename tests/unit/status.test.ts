@@ -55,14 +55,15 @@ test('代理状态：准备中、准备失败为未启动；已过期、已收�
   for (const s of ['expired', 'revoked', 'cleaned'] as const) assert.equal(agent(sampleLink({ status: s, ...failures(1, { runner_failed: true }) }), { turn: running }), 'stopped')
 })
 
-test('代理状态：顺序即优先级——没起来 > 已暂停 > 等管理员回答 > 已接管 > 待接管 > 重试中 > 排队中 > 启动中 > 干活中', () => {
+test('代理状态：顺序即优先级——没起来 > 已暂停 > 等管理员回答 > 已接管 > 待接管 > 排队中 > 重试中 > 启动中 > 干活中', () => {
   const paused = { paused: { reason: 'daily_turns' as const, at: ago(1), ask_id: 'a' } }
   assert.equal(agent(sampleLink({ ...failures(3, { runner_failed: true }), ...paused, mode: 'manual' }), { asks: [pendingAsk], turn: running }), 'failed')
   assert.equal(agent(sampleLink({ ...paused }), { asks: [pendingAsk], turn: running }), 'paused', '暂停的系统求助不再显示成等管理员回答')
   assert.equal(agent(sampleLink({ mode: 'takeover_pending' }), { asks: [pendingAsk], turn: running }), 'help')
   assert.equal(agent(sampleLink({ mode: 'manual' }), { turn: running, pending: true }), 'manual')
   assert.equal(agent(sampleLink({ mode: 'takeover_pending', ...failures(1) }), { turn: running, pending: true, live: { retry_at: now.getTime() + 5000 } }), 'takeover_pending', '待接管优先于干活中与重试中')
-  assert.equal(agent(sampleLink({ ...failures(1) }), { pending: true, live: { queued: true, retry_at: now.getTime() + 5000 } }), 'retry')
+  assert.equal(agent(sampleLink({ ...failures(1) }), { pending: true, live: { queued: true } }), 'queued', '重试时间已到、等名额：排队中，不是重试中（即将重试）')
+  assert.equal(agent(sampleLink({ ...failures(1) }), { pending: true, live: { queued: true, retry_at: now.getTime() - 1 } }), 'queued')
   assert.equal(agent(sampleLink(), { pending: true, live: { queued: true } }), 'queued')
   assert.equal(agent(sampleLink(), { turn: sending, pending: true }), 'starting')
   assert.equal(agent(sampleLink(), { turn: running, pending: true }), 'working', '在跑时队列里的新消息不让它变回启动中')

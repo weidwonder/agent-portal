@@ -227,7 +227,7 @@ export type RunnerKind = 'dwc' | 'claude' | 'fake';
 export type ChatStatus =                        // 管理台对话状态，由 deriveChatStatus 推导（§4.11）
   | 'preparing' | 'prepare_failed' | 'expired' | 'revoked' | 'wait' | 'talk' | 'done';
 export type AgentStatus =                       // 管理台代理状态，由 deriveAgentStatus 推导（§4.11），顺序即优先级
-  | 'failed' | 'paused' | 'help' | 'manual' | 'takeover_pending' | 'retry' | 'queued' | 'starting' | 'working' | 'idle' | 'not_started' | 'stopped';
+  | 'failed' | 'paused' | 'help' | 'manual' | 'takeover_pending' | 'queued' | 'retry' | 'starting' | 'working' | 'idle' | 'not_started' | 'stopped';
 
 export interface LinkRecord {
   id: LinkId; token: Token; agent_key: string;
@@ -1004,7 +1004,7 @@ resolvePreview(key, ip):
 
 ### 4.11 状态推导（`engine/status.ts`）
 
-管理台分两项显示：对话状态（对方那一侧走到哪了）与代理状态（代理此刻在做什么）。业务口径与验收见 `docs/spec/2026-12-09-agent-status-split-PRD.md`，界面见同名原型。
+管理台分两项显示：对话状态（对方那一侧走到哪了）与代理状态（代理此刻在做什么）。业务口径见设计 §7.1「两项状态」，界面见 `docs/spec/2026-12-09-agent-status-split-prototype.html`。
 
 ```text
 deriveChatStatus(link, now):                        # 顺序即优先级；不看代理此刻的状态
@@ -1023,9 +1023,9 @@ deriveAgentStatus(link, asks, turn, pending, live, now):   # 顺序即优先级
   any ask pending                           -> help
   mode == manual                            -> manual
   mode == takeover_pending                  -> takeover_pending
+  live.queued and turn idle and not live.starting -> queued      # 只有下次重试时间已到才会进排队
   turn idle and not live.starting and pending and agent.start_failures > 0
     and (live.retry_at 缺省 or now < live.retry_at) -> retry   # 重试次数 > 0 本身不算
-  live.queued and turn idle and not live.starting -> queued
   live.starting or turn sending or (turn idle and pending) -> starting
   turn running                              -> working
   agent.session_name ? idle : not_started
@@ -1035,6 +1035,7 @@ pending = 队列里有 pending 条目；live = turns.agentLive(id) = {starting, 
 - `live` 只在门户运行期间可知：`starting` 是已占到名额、正在选座与起会话；`retry_at` 是下一次自动重试的时刻，门户重启后丢失（此时 `retry` 显示「即将重试」，重启恢复随即重试）。
 - `agent_info` 只给当前取值用得上的项：`retry {attempt = start_failures, total = 重试次数上限, next_at?}` 与 `error`（重试中取该链接事件日志里最近一条自动重试记录 `runner_retry` 的失败说明，不含管理员重试那条）；`failed` 的 `error` 取最近一条 `alert:runner_failed` 或 `alert:send_unverified`；`turn_sent_at`（working）、`last_turn_at`（idle）、`pending_asks`（help）、`paused_reason`（paused）、`takeover_since`（manual、takeover_pending）、`takeover_interrupted`（takeover_pending 且回合已回到空闲）。
 - 推送：回合状态每次写入（`setTurn`）、失败转入重试、占到名额进入起会话（不限并发时同样记下 `starting`）、管理员重试都发 `link_updated`；详情页另在求助新增、答复、取消时重新取数。
+- 写入顺序保证任一时刻读到的两项状态与附带信息一致：转入重试先记 `retry_at` 与 `runner_retry` 再加 `start_failures`；转为没起来先写告警（`alert:runner_failed`、`alert:send_unverified`）再置 `runner_failed`；回合完成先清零 `start_failures` 再写空闲回合。
 
 ### 4.12 用量上限与兜底定时器（`engine/usage.ts`、`engine/escalation.ts`）
 

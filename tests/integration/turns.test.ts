@@ -581,6 +581,22 @@ test('管理台读得到的运行期信息：重试等待中给出下次重试�
   assert.equal(updates(), 5, '再次进入起会话、发出、开始干活各一次')
 }))
 
+test('回合完成写空闲之前已清零重试次数：写空闲的推送里，有待发消息的链接不会被看成重试中', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.failStart(1)
+  w.runner.reply('好的', { afterMs: 3000 })
+  const atIdle: number[] = []
+  const save = w.stores.turn.save.bind(w.stores.turn)
+  w.stores.turn.save = async (lid, t) => { if (lid === id && t.phase === 'idle') atIdle.push((await w.link(id)).agent.start_failures); return save(lid, t) }
+  await say(w, id, '你好')
+  await w.drive(id, 5)
+  assert.equal((await w.stores.turn.get(id)).phase, 'running')
+  assert.equal((await w.link(id)).agent.start_failures, 1, '起会话成功不清零')
+  await w.enqueue(id, '再问一句')
+  await w.drive(id, 3)
+  assert.ok(atIdle.length > 0 && atIdle.every((n) => n === 0), '写空闲时的重试次数：' + atIdle.join(','))
+}))
+
 test('并发不限时也记下「正在起会话」：起会话命令执行期间 agentLive.starting 为真，结束后复位', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   const seen: boolean[] = []

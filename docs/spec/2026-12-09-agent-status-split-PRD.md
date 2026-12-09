@@ -1,11 +1,13 @@
 ---
-lifecycle: active
+lifecycle: merged
 superseded_by: ''
-archived: ''
+archived: '2026-12-09'
 last_confirmed: '2026-12-09'
 authority_refs:
   - '管理台「对话状态」与「代理状态」两项的业务口径与在一览 / 详情 / 筛选中的界面位置（推导与验收的家在 core-eng-spec §4.11、AC-038）'
 ---
+
+> **已归档（2026-12-09）｜lifecycle: merged**：本文口径已归并至 `docs/spec/2026-11-28-agent-portal-设计.md` §7.1「两项状态」（推导细则在核心 eng-spec §4.11）。与现行文档冲突时**以现行为准**，MUST NOT 据本文实施。
 
 # 管理台：对话状态与代理状态分开显示 PRD
 

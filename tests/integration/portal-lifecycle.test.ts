@@ -410,14 +410,13 @@ test('两项状态：起会话失败时管理台显示重试中（第几次、�
     e.fake.failStart(4)
     await say(e, l, '你好')
     const row = async (): Promise<any> => (await e.api('GET', '/links')).json.find((r: { id: string }) => r.id === l.id)
-    await drive(e, async () => (await row()).agent_status === 'retry', { stepMs: 100, what: '重试中' })
+    // 不推进假时钟：首次起会话不等时钟，下次重试时间与失败事件的时刻就同出一个时刻
+    await drive(e, async () => (await row()).agent_status === 'retry', { stepMs: 0, what: '重试中' })
     let r = await row()
     assert.equal(r.chat_status, 'talk', '对方已来访，对话状态不随代理起落')
     assert.equal(r.agent_info.retry.attempt, 1); assert.equal(r.agent_info.retry.total, 3)
     const failedAt = (await e.portal.core.stores.events.read(l.id)).find((x) => x.kind === 'runner_retry')!.ts
-    // 记事件在算下次时间之后，测试驱动可能在两者之间推进假时钟一步（100 毫秒）
-    const gap = Date.parse(r.agent_info.retry.next_at) - Date.parse(failedAt)
-    assert.ok(gap <= 5000 && gap >= 4800, '下次重试 = 失败时刻 + 5 秒：' + gap)
+    assert.equal(Date.parse(r.agent_info.retry.next_at) - Date.parse(failedAt), 5000, '下次重试 = 失败时刻 + 5 秒')
     assert.equal(r.agent_info.error.text, 'fake runner: start failed')
     assert.equal(r.display_status, undefined, '旧的合并状态已删除')
     await drive(e, async () => (await row()).agent_status === 'failed', { what: '没起来' })

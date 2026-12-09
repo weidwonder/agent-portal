@@ -15,7 +15,7 @@ export type RunnerKind = 'dwc' | 'claude' | 'fake'
 export type ChatStatus = 'preparing' | 'prepare_failed' | 'expired' | 'revoked' | 'wait' | 'talk' | 'done'
 /** 管理台的代理状态（代理此刻在做什么），由 engine/status.ts#deriveAgentStatus 推导；顺序即优先级。 */
 export type AgentStatus =
-  | 'failed' | 'paused' | 'help' | 'manual' | 'takeover_pending' | 'retry' | 'queued' | 'starting' | 'working' | 'idle' | 'not_started' | 'stopped'
+  | 'failed' | 'paused' | 'help' | 'manual' | 'takeover_pending' | 'queued' | 'retry' | 'starting' | 'working' | 'idle' | 'not_started' | 'stopped'
 export type UsageLimit = 'daily_turns' | 'disk' | 'file_size' | 'exchange_total'
 
 export interface LinkRecord {

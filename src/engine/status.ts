@@ -53,9 +53,10 @@ export function deriveAgentStatus(i: AgentStatusInput): AgentStatus {
   if (i.asks.some((a) => a.status === 'pending')) return 'help'
   if (link.mode === 'manual') return 'manual'
   if (link.mode === 'takeover_pending') return 'takeover_pending'
+  // 排队在重试之前：只有下次重试时间已到、占不到名额时才进排队集合，这时等的是名额。
+  if (live.queued && turn.phase === 'idle' && !live.starting) return 'queued'
   // 重试次数大于 0 本身不算重试中：只有这一轮还没发出、也不在起会话、且下次重试时间未到或已不可知时才算。
   if (turn.phase === 'idle' && !live.starting && i.pending && link.agent.start_failures > 0 && (live.retry_at === undefined || i.now.getTime() < live.retry_at)) return 'retry'
-  if (live.queued && turn.phase === 'idle' && !live.starting) return 'queued'
   if (live.starting || turn.phase === 'sending' || (turn.phase === 'idle' && i.pending)) return 'starting'
   if (turn.phase === 'running') return 'working'
   return link.agent.session_name ? 'idle' : 'not_started'

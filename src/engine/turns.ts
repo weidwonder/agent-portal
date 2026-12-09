@@ -119,8 +119,9 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
 
   async function setRunnerFailed(link: LinkRecord, code: 'runner_failed', text: string, notifyClient: boolean): Promise<void> {
     retryAt.delete(link.id)
-    await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
+    // 先记告警再标没起来：管理台读到没起来时失败原因（alert 事件）已在
     await d.alert(code, link.id, text)
+    await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
     if (notifyClient) await sendVisible(link, T.T12)
     d.emit({ type: 'link_updated', link_id: link.id })
   }
@@ -133,14 +134,16 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       return
     }
     const n = link.agent.start_failures + 1
-    await stores.links.update(link.id, (l) => { l.agent.start_failures = n })
     if (n > RETRY_DELAYS_MS.length) {
+      await stores.links.update(link.id, (l) => { l.agent.start_failures = n })
       await setRunnerFailed(link, 'runner_failed', '起会话重试 ' + RETRY_DELAYS_MS.length + ' 次仍失败：' + msg, true)
       return
     }
     const delay = RETRY_DELAYS_MS[n - 1]
+    // 先记下次时间与重试记录再加计数：管理台读到重试中时，次数、下次时间与失败原因已齐
     retryAt.set(link.id, now().getTime() + delay)
     await stores.events.append(link.id, { kind: 'runner_retry', text: '第 ' + n + ' 次失败，' + delay / 1000 + ' 秒后重试：' + msg })
+    await stores.links.update(link.id, (l) => { l.agent.start_failures = n })
     schedule(link.id, delay)
     d.emit({ type: 'link_updated', link_id: link.id })
   }
@@ -244,8 +247,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       await setTurn(link.id, { ...t, resend_done: true, verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString() })
       return 'stop'
     }
+    await d.alert('send_unverified', link.id, '批次 ' + t.batch_id + ' 发送后两次核验都没有看到会话在跑') // 先记告警再标没起来，理由同 setRunnerFailed
     await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
-    await d.alert('send_unverified', link.id, '批次 ' + t.batch_id + ' 发送后两次核验都没有看到会话在跑')
     await setTurn(link.id, { ...t, phase: 'idle', blocked: 'runner_failed' }) // 条目保持 sent；setTurn 已推送
     return 'stop'
   }
@@ -361,6 +364,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       await stores.links.update(link.id, (l) => { delete l.rewrite_pending })
     }
     await markItems(link.id, t.item_ids, ['sent'], { status: 'done' })
+    // 先清零重试次数再写空闲：写空闲即推送，这时还带着本轮的重试次数，管理台会把有待发消息的链接错看成「重试中」
+    if (link.agent.start_failures > 0) await stores.links.update(link.id, (l) => { l.agent.start_failures = 0 })
     await setTurn(link.id, { ...idleTurn(), delivered_round: s.round })
     const elapsed = t.sent_at ? Math.max(0, now().getTime() - Date.parse(t.sent_at)) : 0
     await stores.links.update(link.id, (l) => {
