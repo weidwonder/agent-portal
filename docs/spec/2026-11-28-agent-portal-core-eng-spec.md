@@ -16,6 +16,7 @@ authority_refs:
   - '预览端口池与入站放行的配置、安装与自检'
   - '对方可见固定文字表'
   - '用量上限、兜底定时器与暂停语义'
+  - '管理台对话状态与代理状态的推导与附带信息（§4.11）'
 ---
 
 # agent-portal_技术 Spec — 核心与首个场景
@@ -580,7 +581,7 @@ deploy/                   launchd 模板与部署说明
 | `GET /scenarios` | 场景列表（`title, summary, card, params`）；`GET /scenarios/<名>/options?param=branch&project=…` 取依赖选项 |
 | `GET /scenarios/<名>/dirs?param=&path=&q=` | 目录选择器取数（FR-055），只读：`param` 须是该场景的 `dir` 参数（否则 404）；不带 `path` 列各根目录；带 `path`（绝对路径）列其子目录 → `{path, git, crumbs[{name,path}]（从根到当前，到根为止）, entries[{name, path, git}], truncated}`，`git` 标记在 `git: none` 时恒为 false；`path` 不在可浏览范围内、不存在、不是目录 403 |
 | `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?, request_id?}`（`limits.daily_turns` 可为 `null` 表示不限，其余三项为正整数） → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤（`preview_proxy` 开启时见 FR-061）；`request_id`（8–64 位字母数字与 `-_`，管理台每个新建弹层一个）相同的并发或 10 分钟内重发只建一条并返回同一份结果，失败不占用编号 |
-| `GET /links[?status=all]` | 一览行（缺省隐藏结束超过 `ended_list_days` 的链接，`status=all` 连同它们一起返回，供「清除已结束的链接…」；不按状态筛选，两组筛选在页面上做）：`id,label,client{ip,host_name},ip_lock,scenario,params,chat_status,agent_status,agent_info,status（链接自身状态；对话状态里的已过期、已收回也含已清理的链接）,created_at,last_activity,expires_in_days,self_test,mode,paused,queued,progress_first?,url`（`url`：发给对方的链接地址，同建链接返回的 `url`，只在管理端返回、对方接口不含；`queued`：超出并发上限、首条消息在排队；`progress_first`：进度面板第一行，未上报时缺省；`agent_info`：代理状态的附带信息，见 §4.11） |
+| `GET /links[?status=all]` | 一览行（缺省隐藏结束超过 `ended_list_days` 的链接，`status=all` 连同它们一起返回，供「清除已结束的链接…」；不按状态筛选，两组筛选在页面上做）：`id,label,client{ip,host_name},ip_lock,scenario,params,chat_status,agent_status,agent_info,status（链接自身状态；对话状态里的已过期、已收回也含已清理的链接）,created_at,last_activity,expires_in_days,self_test,queued,progress_first?,url`（`url`：发给对方的链接地址，同建链接返回的 `url`，只在管理端返回、对方接口不含；`queued`：超出并发上限、首条消息在排队；`progress_first`：进度面板第一行，未上报时缺省；`agent_info`：代理状态的附带信息，见 §4.11） |
 | `GET /links/<id>` | 详情：链接（含 `progress`）、`chat_status`、`agent_status`、`agent_info`（同一览行）、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性（含 `purge`：状态为 `revoked`、`expired`、`cleaned`、`prepare_failed`）、`url`（同一览行）、`files_dir`（往来文件实际所在目录）、`action_log`（最近 50 条宿主动作：`ts, action, exit_code, ms, input_bytes, output_bytes, input`，`input` 为输入原文）、`preview_via_portal`（`preview_proxy` 开启时为 true，此时产物里预览的 `url` 按当前配置现算；关闭时没有此字段，FR-061） |
 | `POST /links/<id>/extend` `…/restore` `…/unpause` `…/revoke` `…/retry-prepare` `…/ip-lock` | 延期 7 天（`{days:7}`；有效或已过期时可用；累计上限见设计 §3.4）、撤销收回（仅 `revoked` 且未清理）、恢复暂停（等同系统求助的「恢复并提高上限」）、收回、重试准备、锁定 / 解锁（`{locked:bool}`；无 IP 时 409） |
 | `DELETE /links/<id>` | 彻底删除（FR-058，§4.17）：仅 `revoked`、`expired`、`cleaned`、`prepare_failed`；其余状态 409，不存在 404，会话没能停下 409（什么都不删）→ `{ok:true}` |
@@ -655,7 +656,8 @@ export interface AgentFacade {
 export interface AdminFacade {
   scenarios(): Promise<ScenarioCard[]>; scenarioOptions(name: string, param: string, ctx: Record<string, string>): Promise<string[]>;
   createLink(req: CreateLinkRequest): Promise<{ link: LinkRecord; url: string; words: string }>;   // 校验失败抛 ValidationError(errors[])
-  listLinks(filter?: string): Promise<LinkRow[]>; linkDetail(id: LinkId): Promise<LinkDetail>;
+  listLinks(scope?: 'all'): Promise<LinkRow[]>;   // 'all' 连同已隐藏的已结束链接，不按状态筛选
+  linkDetail(id: LinkId): Promise<LinkDetail>;
   extend(id: LinkId, days: number): Promise<void>; revoke(id: LinkId): Promise<void>; retryPrepare(id: LinkId): Promise<void>;
   setIpLock(id: LinkId, locked: boolean): Promise<void>;
   adminSay(id: LinkId, text: string): Promise<void>;
@@ -1031,7 +1033,7 @@ pending = 队列里有 pending 条目；live = turns.agentLive(id) = {starting, 
 
 - `live` 只在门户运行期间可知：`starting` 是已占到名额、正在选座与起会话；`retry_at` 是下一次自动重试的时刻，门户重启后丢失（此时 `retry` 显示「即将重试」，重启恢复随即重试）。
 - `agent_info` 只给当前取值用得上的项：`retry {attempt = start_failures, total = 重试次数上限, next_at?}` 与 `error`（重试中取该链接事件日志里最近一条自动重试记录 `runner_retry` 的失败说明，不含管理员重试那条）；`failed` 的 `error` 取最近一条 `alert:runner_failed` 或 `alert:send_unverified`；`turn_sent_at`（working）、`last_turn_at`（idle）、`pending_asks`（help）、`paused_reason`（paused）、`takeover_since`（manual、takeover_pending）、`takeover_interrupted`（takeover_pending 且回合已回到空闲）。
-- 推送：回合状态每次写入（`setTurn`）、失败转入重试、占到名额进入起会话都发 `link_updated`；详情页另在求助新增、答复、取消时重新取数。
+- 推送：回合状态每次写入（`setTurn`）、失败转入重试、占到名额进入起会话（不限并发时同样记下 `starting`）、管理员重试都发 `link_updated`；详情页另在求助新增、答复、取消时重新取数。
 
 ### 4.12 用量上限与兜底定时器（`engine/usage.ts`、`engine/escalation.ts`）
 

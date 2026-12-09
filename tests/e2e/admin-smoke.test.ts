@@ -64,7 +64,7 @@ function makeWorld(): World {
   const link = sampleLink({ label: '产品经理甲', client: { ip: '192.168.50.31', host_name: '甲的电脑', ips_seen: [] }, params: { project: 'Ace', branch: 'feat/x' } })
   const row = (id: string, label: string, st: LinkRow['chat_status'], ag: LinkRow['agent_status'], over: Partial<LinkRow> = {}): LinkRow => ({
     id, label, client: { ip: '10.0.0.' + id.length }, ip_lock: { locked: false }, scenario: 'prd', params: { project: 'Ace', branch: 'feat/' + id },
-    chat_status: st, agent_status: ag, agent_info: {}, status: st === 'expired' || st === 'revoked' || st === 'prepare_failed' ? st : 'active', created_at: new Date().toISOString(), expires_in_days: 7, self_test: false, mode: 'auto', queued: false, url: 'http://192.168.50.20:7300/l/TOK' + id, last_activity: new Date().toISOString(), ...over,
+    chat_status: st, agent_status: ag, agent_info: {}, status: st === 'expired' || st === 'revoked' || st === 'prepare_failed' ? st : 'active', created_at: new Date().toISOString(), expires_in_days: 7, self_test: false, queued: false, url: 'http://192.168.50.20:7300/l/TOK' + id, last_activity: new Date().toISOString(), ...over,
   })
   return {
     authed: false, me: { admin_name: '管理员' }, calls: [], es: null, mergeConflictOnce: false,
@@ -76,7 +76,7 @@ function makeWorld(): World {
       files: [{ id: 'f_1', name: '流程图.png', bytes: 2048, sha256: 'x', ts: '2026-11-26T02:05:00.000Z', direction: 'client_to_agent' },
         { id: 'f_2', name: 'PRD.docx', bytes: 4096, sha256: 'y', ts: '2026-11-26T02:06:00.000Z', direction: 'agent_to_client' }],
       files_dir: '/stub/data/links/a/files', asks: [], actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: true, purge: false },
-      queued: false, url: 'http://192.168.50.20:7300/l/TOKdetail',
+      url: 'http://192.168.50.20:7300/l/TOKdetail',
     },
     pending: [], history: [ask('old_1', { status: 'answered', answers: [{ index: 0, selected: ['保留'] }], answered_at: '2026-11-25T08:00:00.000Z' })],
     scenarios: [
@@ -568,8 +568,8 @@ describe('管理台冒烟', () => {
   it('一览：IP 悬停电脑名，锁图标可点且先确认；接管与排队是代理状态的取值、不再单挂标，顶部有排队数（FR-029 FR-008 AC-037）', async () => {
     const w = makeWorld()
     w.rows[0].client = { ip: '10.0.0.5', host_name: '甲的电脑' }
-    w.rows[1].mode = 'manual'; w.rows[1].agent_status = 'manual'
-    w.rows[2].mode = 'takeover_pending'; w.rows[2].agent_status = 'takeover_pending'; w.rows[2].queued = true
+    w.rows[1].agent_status = 'manual'
+    w.rows[2].agent_status = 'takeover_pending'; w.rows[2].queued = true
     w.rows.push({ ...w.rows[0], id: 'q', label: '产品经理排', agent_status: 'queued', queued: true })
     const t = await boot({ world: w })
     const first = t.all('#ap-rows tr')[0]

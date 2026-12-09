@@ -254,10 +254,11 @@ test('AC-037 并发上限：超出的首条消息排队收 T08，名额空出后
     await say(e, b, '乙后说')
     await drive(e, async () => (await replies(e, b)).includes(T.T08), { what: '乙收到排队语' })
     assert.equal(e.fake.received.length, 1)
-    const rows = (await e.api('GET', '/links')).json as { id: string; queued: boolean }[]
+    const rows = (await e.api('GET', '/links')).json as { id: string; queued: boolean; agent_status: string }[]
     assert.equal(rows.find((r) => r.id === b.id)!.queued, true, '管理台一览标出排队中')
     assert.equal(rows.find((r) => r.id === a.id)!.queued, false)
-    assert.equal((await e.api('GET', '/links/' + b.id)).json.queued, true)
+    assert.equal((await e.api('GET', '/links/' + b.id)).json.agent_status, 'queued', '详情的代理状态为排队中')
+    assert.equal(rows.find((r) => r.id === b.id)!.agent_status, 'queued')
     await drive(e, async () => (await replies(e, b)).includes('乙的回复'), { stepMs: 5_000, what: '名额空出' })
     assert.equal((await replies(e, a)).includes('甲的回复'), true)
     assert.equal(((await e.api('GET', '/links')).json as { queued: boolean }[]).every((r) => !r.queued), true, '名额空出后不再排队')
@@ -406,19 +407,16 @@ test('两项状态：起会话失败时管理台显示重试中（第几次、�
   const e = await makeEnv()
   try {
     const l = await newLink(e)
-    const events: PortalEvent[] = []
-    e.portal.core.subscribe((x) => events.push(x))
     e.fake.failStart(4)
-    const t0 = e.clock.now().getTime()
     await say(e, l, '你好')
     const row = async (): Promise<any> => (await e.api('GET', '/links')).json.find((r: { id: string }) => r.id === l.id)
     await drive(e, async () => (await row()).agent_status === 'retry', { stepMs: 100, what: '重试中' })
     let r = await row()
     assert.equal(r.chat_status, 'talk', '对方已来访，对话状态不随代理起落')
     assert.equal(r.agent_info.retry.attempt, 1); assert.equal(r.agent_info.retry.total, 3)
-    assert.ok(Math.abs(Date.parse(r.agent_info.retry.next_at) - (t0 + 5000)) <= 1000, r.agent_info.retry.next_at)
+    const failedAt = (await e.portal.core.stores.events.read(l.id)).find((x) => x.kind === 'runner_retry')!.ts
+    assert.equal(Date.parse(r.agent_info.retry.next_at) - Date.parse(failedAt), 5000, '下次重试 = 失败时刻 + 5 秒')
     assert.equal(r.agent_info.error.text, 'fake runner: start failed')
-    assert.ok(events.some((x) => x.type === 'link_updated' && x.link_id === l.id), '失败转入重试有推送')
     assert.equal(r.display_status, undefined, '旧的合并状态已删除')
     await drive(e, async () => (await row()).agent_status === 'failed', { what: '没起来' })
     r = await row()

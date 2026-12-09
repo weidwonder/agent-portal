@@ -4,8 +4,7 @@ superseded_by: ''
 archived: ''
 last_confirmed: '2026-12-09'
 authority_refs:
-  - '管理接口一览行与详情的 chat_status、agent_status、agent_info（取代 display_status）'
-  - '回合调度对管理台给出的运行期信息 agentLive、retryLimit 与 link_updated 推送时机'
+  - '管理台对话状态与代理状态这组变更的取舍与理由（需求与验收的家在 core-eng-spec FR-029、§4.11、AC-038 与本变更 PRD）'
 ---
 
 # Lean Change Spec（一页）— 管理台对话状态与代理状态分开显示
@@ -21,8 +20,8 @@ authority_refs:
 现状：管理台只有一个由链接、求助、回合合成的徽章，代理重试与没起来没有取值，重试中显示「代理在干活」后跳回「等待对方打开」；接管、排队、暂停另挂标。
 期望：一览与详情分两项显示对话状态与代理状态，按两类分开筛选，代理状态带重试进度与失败原因，状态变化推送重绘。
 
-- FR-001 — 管理接口一览行与详情删除 `display_status`，新增 `chat_status`、`agent_status`、`agent_info`，取值与推导按 core-eng-spec §4.11。
-- FR-002 — 回合调度提供 `agentLive(id) = {starting, queued, retry_at?}` 与 `retryLimit`；`setTurn` 每次写入、失败转入重试、占到名额进入起会话都发 `link_updated`。
+- FR-001 — 管理接口一览行与详情删除 `display_status`（连同只为单挂标而设的一览行 `mode`、`paused` 与详情 `queued`），新增 `chat_status`、`agent_status`、`agent_info`，取值与推导按 core-eng-spec §4.11。
+- FR-002 — 回合调度提供 `agentLive(id) = {starting, queued, retry_at?}`（不限并发时同样记下 `starting`）与 `retryLimit`；`setTurn` 每次写入、失败转入重试、占到名额进入起会话、管理员重试都发 `link_updated`。
 - FR-003 — 一览「对话」「代理」两列、两组筛选（取交集，计数按另一组当前选择）、筛空可清除；重试中徽章后跟「第 n/m 次 · 时间」，重试中与没起来悬停显示失败原因；接管、排队、暂停不再单挂标。
 - FR-004 — 详情标题栏两枚带名称的徽章，「代理与会话」卡对话状态与代理状态两行（代理状态带附带说明），没起来时对话列顶部横幅带原因与「重试起会话」；详情在求助新增、答复、取消时重新取数。
 - FR-005 — `GET /links?status=all` 只表示连同已隐藏的已结束链接一起返回，不再按状态筛选。
@@ -45,7 +44,7 @@ authority_refs:
 - 本次补的卡片：`engineering-context/cards/agent-portal/管理台状态.md`（新域卡）与 registry 一行。
 
 ## 兼容取舍（用户拍板，定稿前必填）
-- 管理接口删除 `display_status`、`GET /links?status=<显示状态>` 不再筛选 —— 谁在依赖：仅本仓库管理台与测试 —— 用户决定：不兼容 —— 确认于 2026-12-09 —— 拍板人 weidwonder
+- 管理接口删除 `display_status`（及一览行 `mode`、`paused`，详情 `queued`）、`GET /links?status=<显示状态>` 不再筛选 —— 谁在依赖：仅本仓库管理台与测试 —— 用户决定：不兼容 —— 确认于 2026-12-09 —— 拍板人 weidwonder
 - 一览与详情不再在徽章旁单挂「已接管 / 待接管 / 排队中」标与「已暂停」徽章 —— 谁在依赖：管理员的阅读习惯 —— 用户决定：不兼容，并入代理状态 —— 确认于 2026-12-09 —— 拍板人 weidwonder
 
 ## 过稿记录
@@ -57,6 +56,7 @@ authority_refs:
 |---|---|---|---|---|
 | `deriveDisplayStatus`、`DisplayStatus`、`StatusOptions` | 函数 / 类型 | `deriveChatStatus`、`deriveAgentStatus`、`ChatStatus`、`AgentStatus`、`ChatStatusOptions` | 删除 | — |
 | `LinkRow.display_status`、`LinkDetail.display_status` | 接口字段 | `chat_status`、`agent_status`、`agent_info` | 删除 | — |
+| `LinkRow.mode`、`LinkRow.paused`、`LinkDetail.queued` | 接口字段（只为单挂的接管、暂停、排队标而设） | 代理状态；详情读 `link.mode`、`link.paused`；一览排队数仍读 `LinkRow.queued` | 删除 | — |
 | `listLinks` 按显示状态筛选 | 接口行为 | 页面上两组筛选 | 删除 | — |
 | 管理台 `STATUS`、`badge`、`modeTag`、`queueTag`、单组 `FILTERS`、「代理没有起来」小字 | 前端 | `CHAT`、`AGENT`、`chatBadge`、`agentBadge`、两组筛选、横幅 | 删除 | — |
 
@@ -73,7 +73,7 @@ authority_refs:
 - [x] `npm test`（unit + integration）全过：`tests/unit/status.test.ts`、`tests/integration/turns.test.ts`、`tests/integration/portal-lifecycle.test.ts` 的新增用例
 - [x] `npm run test:e2e` 全过：`tests/e2e/admin-smoke.test.ts` 的新增与改写用例
 - [x] `npx tsc --noEmit`
-- [x] **代码评审门**：见过稿记录下方的评审结论
+- [ ] **代码评审门**：见过稿记录下方的评审结论
 
 ## 回滚方式
 revert 本分支的合并提交；无数据迁移，链接记录与事件日志格式不变。

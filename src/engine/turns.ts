@@ -160,7 +160,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
   /** 并发闸门：在 max_active_turns 之内占一个名额。占到返回 true；占不到把链接记进排队集合。 */
   async function acquireSlot(id: LinkId): Promise<boolean> {
     const max = d.config.limits.max_active_turns
-    if (max === null) return true
+    if (max === null) { starting.add(id); return true } // 不限并发也记下「正在起会话」，管理台据此显示启动中
     return withLink(GATE, async () => {
       let busy = starting.size
       for (const l of await stores.links.list()) {
@@ -243,8 +243,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     }
     await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
     await d.alert('send_unverified', link.id, '批次 ' + t.batch_id + ' 发送后两次核验都没有看到会话在跑')
-    await setTurn(link.id, { ...t, phase: 'idle', blocked: 'runner_failed' }) // 条目保持 sent
-    d.emit({ type: 'link_updated', link_id: link.id })
+    await setTurn(link.id, { ...t, phase: 'idle', blocked: 'runner_failed' }) // 条目保持 sent；setTurn 已推送
     return 'stop'
   }
 

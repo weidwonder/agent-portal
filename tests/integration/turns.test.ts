@@ -507,19 +507,29 @@ test('旧结果在 sending 阶段就被识别：发话当次 tick 即退回 pend
   assert.equal((await visibleAgent(w, id)).length, 1)
 }))
 
-test('管理台读得到的运行期信息：重试等待中给出下次重试时间与共几次；失败转入重试、发出与开始干活都推送链接有变化', async () => withWorld(async (w) => {
+test('管理台读得到的运行期信息：重试等待中给出下次重试时间与共几次；失败转入重试、进入起会话、发出与开始干活都推送链接有变化', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   w.runner.failStart(1)
   w.runner.reply('好的', { afterMs: 3000 })
+  const updates = (): number => w.events.filter((e) => e.type === 'link_updated' && e.link_id === id).length
   const t0 = w.clock.now().getTime()
   await say(w, id, '你好')
   assert.deepEqual(w.engine.agentLive(id), { starting: false, queued: false, retry_at: t0 + 5000 })
   assert.equal(w.engine.retryLimit, 3)
-  const updates = (): number => w.events.filter((e) => e.type === 'link_updated' && e.link_id === id).length
-  assert.ok(updates() >= 1, '失败转入重试有推送')
-  const before = updates()
+  assert.equal(updates(), 2, '进入起会话一次、失败转入重试一次')
   await w.drive(id, 5)
   assert.equal((await w.stores.turn.get(id)).phase, 'running')
   assert.equal(w.engine.agentLive(id).retry_at, undefined, '起会话成功后不再有下次重试时间')
-  assert.ok(updates() >= before + 2, '进入起会话、发出与开始干活各有推送')
+  assert.equal(updates(), 5, '再次进入起会话、发出、开始干活各一次')
+}))
+
+test('并发不限时也记下「正在起会话」：起会话命令执行期间 agentLive.starting 为真，结束后复位', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  const seen: boolean[] = []
+  const orig = w.runner.start.bind(w.runner)
+  w.runner.start = async (spec) => { seen.push(w.engine.agentLive(id).starting); return orig(spec) }
+  w.runner.reply('好的', { afterMs: 3000 })
+  await say(w, id, '你好')
+  assert.deepEqual(seen, [true])
+  assert.equal(w.engine.agentLive(id).starting, false)
 }))

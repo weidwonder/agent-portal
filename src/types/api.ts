@@ -82,7 +82,7 @@ export interface LinkRow {
   created_at: IsoTime
   last_activity?: IsoTime
   expires_in_days: number
-  self_test: boolean; mode: Mode; paused?: LinkRecord['paused']
+  self_test: boolean
   /** 超出并发上限、首条消息在排队等名额。 */
   queued: boolean
   /** 场景进度面板第一行；未上报时缺省。 */
@@ -91,7 +91,7 @@ export interface LinkRow {
   url: string
 }
 /**
- * 代理状态的附带信息（PRD 2026-12-09 管理台两项状态 §信息项）；每项只在对应取值下出现。
+ * 代理状态的附带信息（eng-spec §4.11）；每项只在对应取值下出现。
  * retry：重试中，attempt 是即将进行的第几次自动重试（= 已失败次数），total 是共几次；next_at 缺省表示门户重启后已不可知（即将重试）。
  * error：重试中与没起来时最近一次失败的说明与时间（取自该链接事件日志）；取不到时缺省，管理台写「原因未记录」。
  */
@@ -140,7 +140,6 @@ export interface LinkDetail {
   chat_status: ChatStatus
   agent_status: AgentStatus
   agent_info: AgentInfo
-  queued: boolean
   /** 发给对方的链接地址；只在管理端返回。 */
   url: string
   /** 最近的宿主动作记录（新的在后，至多 50 条）。 */

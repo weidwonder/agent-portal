@@ -2,7 +2,7 @@ import { agentBadge, btn, chatBadge, confirmDialog, copyLinkBtn, fmtDayTime, h, 
 import { openNewLink } from './new.mjs'
 import { openPurgeEnded } from './purge.mjs'
 
-// 两组筛选（PRD 2026-12-09 管理台两项状态 §一览）：芯片键 → 它包含的状态取值；两组取交集。
+// 两组筛选（eng-spec FR-029、AC-038）：芯片键 → 它包含的状态取值；两组取交集。
 const CHAT_FILTERS = [['all', '全部', null], ['wait', '等待对方打开', ['wait']], ['talk', '对话中', ['talk']], ['done', '已完成', ['done']],
   ['prep', '准备中 / 准备失败', ['preparing', 'prepare_failed']], ['end', '已过期 / 已收回', ['expired', 'revoked']]]
 const AGENT_FILTERS = [['all', '全部', null], ['failed', '没起来', ['failed']], ['help', '等管理员回答', ['help']], ['paused', '已暂停', ['paused']],

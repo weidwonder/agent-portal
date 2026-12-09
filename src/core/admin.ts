@@ -110,7 +110,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, chat_status: chat, agent_status: agent, agent_info: info, status: l.status, created_at: l.created_at,
       ...(times.length ? { last_activity: times.sort().at(-1)! } : {}),
       expires_in_days: Math.max(0, Math.ceil((Date.parse(l.expires_at) - nowMs()) / DAY)),
-      self_test: l.self_test, mode: l.mode, ...(l.paused ? { paused: l.paused } : {}),
+      self_test: l.self_test,
       queued: core.turns.isQueued(l.id),
       url: linkBase(l, core.cfg()),
       ...(l.progress?.lines[0] !== undefined ? { progress_first: l.progress.lines[0] } : {}),
@@ -248,7 +248,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       const shown = cfg.preview_proxy && l.preview_key ? artifacts.map((a) => (a.kind === 'preview' ? { ...a, url: previewUrl(cfg, l, a.path_rel) } : a)) : artifacts
       const detail: LinkDetail = {
         action_log: actionLog,
-        link: forAdmin(l), messages, chat_status: r.chat_status, agent_status: r.agent_status, agent_info: r.agent_info, queued: r.queued, url: r.url, artifacts: shown, ...(cfg.preview_proxy ? { preview_via_portal: true as const } : {}), files, files_dir: l.workspace?.transfer?.dir ?? stores.paths.filesDir(id), asks, actions,
+        link: forAdmin(l), messages, chat_status: r.chat_status, agent_status: r.agent_status, agent_info: r.agent_info, url: r.url, artifacts: shown, ...(cfg.preview_proxy ? { preview_via_portal: true as const } : {}), files, files_dir: l.workspace?.transfer?.dir ?? stores.paths.filesDir(id), asks, actions,
         session: {
           ...(l.agent.session_name ? { name: l.agent.session_name } : {}), ...(l.agent.started_at ? { started_at: l.agent.started_at } : {}),
           turns: l.agent.turns, resumes: l.agent.resumes, running_ms: l.agent.running_ms, runner_failed: l.agent.runner_failed,
@@ -271,7 +271,11 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     /** 准备失败时重试准备；起会话失败（runner_failed）时重试起会话。 */
     async retryPrepare(id) {
       const l = await need(id)
-      if (l.status === 'active' && l.agent.runner_failed) { await retryRunner({ stores, engine: core.turns }, id); return }
+      if (l.status === 'active' && l.agent.runner_failed) {
+        await retryRunner({ stores, engine: core.turns }, id)
+        core.emit({ type: 'link_updated', link_id: id }) // 接管中、已暂停或没有待发消息时调度不起会话、不推送，代理状态仍已离开「没起来」
+        return
+      }
       if (l.status !== 'prepare_failed' && l.status !== 'preparing') throw new HttpError(409, '链接不在准备失败状态')
       const m = core.scenarios().get(l.scenario)
       if (!m) throw new HttpError(409, 'scenario not found')

@@ -10,7 +10,7 @@ export interface ChatStatusOptions {
 }
 
 /**
- * 对话状态（PRD 2026-12-09 管理台两项状态 §对话状态），顺序即优先级；不看代理此刻在做什么。
+ * 对话状态（eng-spec §4.11），顺序即优先级；不看代理此刻在做什么。
  * 「已完成」只是展示，不改变链接状态或有效期；对方再说话，最后活动更新，回到对话中。
  */
 export function deriveChatStatus(link: LinkRecord, now: Date, opts: ChatStatusOptions = {}): ChatStatus {
@@ -43,7 +43,7 @@ export interface AgentStatusInput {
   now: Date
 }
 
-/** 代理状态（同一 PRD §代理状态），顺序即优先级；对话准备中、准备失败恒为未启动，已结束恒为已停止。 */
+/** 代理状态（eng-spec §4.11），顺序即优先级；对话准备中、准备失败恒为未启动，已结束恒为已停止。 */
 export function deriveAgentStatus(i: AgentStatusInput): AgentStatus {
   const { link, turn, live } = i
   if (link.status === 'preparing' || link.status === 'prepare_failed') return 'not_started'

@@ -163,7 +163,7 @@ export function agentNote(status, info, { now = Date.now(), onInbox } = {}) {
     case 'help': return [(i.pending_asks || 1) + ' 条求助等你回答 · ', h('button', { class: 'ap-lnk', type: 'button', 'data-act': 'go-inbox', onclick: onInbox }, '去求助收件箱')]
     case 'manual': return (i.takeover_since ? fmtTime(i.takeover_since) + ' 起' : '') + '由你接管，代理暂停自动回复'
     case 'takeover_pending': return i.takeover_interrupted ? '代理这一轮中断了，接管还没生效；取消接管后代理会重新处理' : '代理这一轮还在干活，交付后生效'
-    case 'retry': return [(i.retry ? '第 ' + i.retry.attempt + '/' + i.retry.total + ' 次自动重试 · ' + (i.retry.next_at ? hms(i.retry.next_at) : '即将重试') : '即将重试'), h('br', {}), '最近一次失败：' + failureText(i)]
+    case 'retry': return [i.retry ? retryShort(i) : '即将重试', h('br', {}), '最近一次失败：' + failureText(i)]
     case 'queued': return '同时干活的代理已满，等名额'
     case 'starting': return '正在把消息交给代理'
     case 'working': return i.turn_sent_at ? '本轮 ' + fmtTime(i.turn_sent_at).slice(6) + ' 发出，已进行 ' + fmtDuration(Math.max(0, now - Date.parse(i.turn_sent_at))) : '代理在跑这一轮'

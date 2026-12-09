@@ -110,7 +110,7 @@ export function stubAdminFacade(w: StubWorld = createStubWorld()): AdminFacade {
   const row = (l: LinkRecord): LinkRow => ({
     id: l.id, label: l.label, client: { ip: l.client.ip, host_name: l.client.host_name }, ip_lock: l.ip_lock,
     scenario: l.scenario, params: l.params, chat_status: 'wait', agent_status: 'not_started', agent_info: {}, status: l.status, created_at: l.created_at, last_activity: l.client.last_seen,
-    expires_in_days: 7, self_test: l.self_test, mode: l.mode, paused: l.paused, queued: false, url: 'http://stub.example/l/' + l.token,
+    expires_in_days: 7, self_test: l.self_test, queued: false, url: 'http://stub.example/l/' + l.token,
   })
   return {
     async scenarios() { return [] },
@@ -122,7 +122,7 @@ export function stubAdminFacade(w: StubWorld = createStubWorld()): AdminFacade {
       const link = find(id)
       return {
         link, messages: w.messages.get(id) ?? [], session: { turns: 0, resumes: 0, running_ms: 0, runner_failed: false },
-        artifacts: [], files: [], files_dir: '/stub/data/links/' + id + '/files', asks: w.asks, chat_status: 'wait', agent_status: 'not_started', agent_info: {}, queued: false, url: 'http://stub.example/l/' + link.token,
+        artifacts: [], files: [], files_dir: '/stub/data/links/' + id + '/files', asks: w.asks, chat_status: 'wait', agent_status: 'not_started', agent_info: {}, url: 'http://stub.example/l/' + link.token,
         actions: { extend: true, restore: false, revoke: true, retry_prepare: false, unpause: false, takeover: true, cancel_takeover: false, release: false, ip_lock: true, merge_back: false, purge: false },
       }
     },
