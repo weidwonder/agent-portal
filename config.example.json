@@ -43,7 +43,8 @@
       ],
       "quota_command": [
         "dwc",
-        "quota"
+        "quota",
+        "--json"
       ],
       "seats": [
         "seatA",

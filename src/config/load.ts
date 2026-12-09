@@ -25,7 +25,7 @@ function defaults(): Json {
     admin: { display_name: '管理员', password_hash: '' },
     runner: {
       default: 'dwc',
-      dwc: { command: ['dwc', 'sub'], quota_command: ['dwc', 'quota'], seats: [] },
+      dwc: { command: ['dwc', 'sub'], quota_command: ['dwc', 'quota', '--json'], seats: [] },
       claude: { enabled: false, command: 'claude' },
     },
     allow_unconfined: false,
