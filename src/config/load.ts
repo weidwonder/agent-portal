@@ -21,6 +21,7 @@ function defaults(): Json {
     inbound: { cidrs: ['192.168.0.0/16', '10.20.0.0/24'], anchor_file: '/etc/pf.anchors/com.dwclaude' },
     trusted_proxies: [],
     preview_proxy: false,
+    preview_public_base: '',
     admin: { display_name: '管理员', password_hash: '' },
     runner: {
       default: 'dwc',

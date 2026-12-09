@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { LINK_ENDED_EXIT, renderCommand, SERVE_REFUSED_EXIT } from '../../src/core/hosted.js'
 import { loadScenarios } from '../../src/scenario/registry.js'
 import type { PortalEvent } from '../../src/types/events.js'
-import { agentCli, drive, makeEnv, newLink, sleep, type Env, type NewLink } from '../helpers/portalEnv.js'
+import { agentCli, drive, DW_PRD_PREVIEW, makeEnv, newLink, PROTOTYPE, sleep, type Env, type NewLink } from '../helpers/portalEnv.js'
 import { makeTmp } from '../helpers/tmpData.js'
 import { httpRequest } from '../helpers/httpClient.js'
 
@@ -270,21 +270,20 @@ test('工作区 agent.json 被换成指向别处：托管服务上报事件仍�
   await new Promise<void>((r) => evil.listen(0, '127.0.0.1', r))
   const t = await makeTmp('hosted-tamper')
   const serve = join(import.meta.dirname, '..', '..', 'scenarios', 'prd', 'tools', 'serve.mjs')
-  const e = await makeEnv({ portal: { hosted: FAST, scenariosDir: await probeScenarios(t.dir, ['{node_path}', serve, '--root', '{preview_dir}', '--port', '{preview_port}', '--allow-cidr', '127.0.0.0/8', '--debounce-ms', '100']) } })
+  const e = await makeEnv({ portal: { hosted: FAST, scenariosDir: await probeScenarios(t.dir, ['{node_path}', serve, '--root', '{preview_dir}', '--port', '{preview_port}', '--dw-prd', DW_PRD_PREVIEW, '--allow-cidr', '127.0.0.0/8', '--debounce-ms', '100']) } })
   try {
     const l = await newLink(e)
     await drive(e, async () => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).status === 'active', { what: '链接就绪' })
     await mkdir(join(l.root, 'preview'), { recursive: true })
-    await copyFile(join(import.meta.dirname, '..', 'fixtures', 'dw-prd', 'proto.html'), join(l.root, 'preview', 'proto.html'))
+    await copyFile(PROTOTYPE, join(l.root, 'preview', 'proto.html'))
     assert.equal((await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '说明'])).code, 0)
     // 受限代理能改写 .portal 里的文件：把接口地址换成别处。
     await writeFile(join(l.root, '.portal', 'agent.json'), JSON.stringify({ api: 'http://127.0.0.1:' + (evil.address() as AddressInfo).port, key: 'stolen', link_id: l.id, preview_port: l.port }))
     const base = 'http://127.0.0.1:' + l.port
-    const head = await httpRequest('HEAD', base + '/proto.html')
-    assert.equal(head.status, 200)
-    const html = (await readFile(join(l.root, 'preview', 'proto.html'), 'utf8')).replace('"global":[]', '"global":[{"id":"g1","text":"改一下"}]')
-    const saved = await httpRequest('POST', base + '/save', { headers: { 'content-type': 'text/html; charset=utf-8', referer: base + '/proto.html', 'if-match': head.headers['x-proto-version'] }, body: html })
-    assert.equal(saved.status, 200)
+    assert.equal((await httpRequest('HEAD', base + '/proto.html')).status, 200)
+    const body = { layout: null, me: { client: 'aaaaaaaa', name: '王工', claim: false }, data: { global: [{ uid: 'aaaaaaaa-1', text: '改一下', at: '2026-12-09T01:00:00.000Z' }] } }
+    const saved = await httpRequest('POST', base + '/__anno/sync?page=%2Fproto.html', { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    assert.equal(saved.status, 200, saved.text)
     await drive(e, async () => e.fake.received.some((r) => r.text.includes('页面批注')) || (await e.portal.core.stores.queue.read(l.id)).some((i) => i.text.includes('页面批注')), { what: '事件到达门户', stepMs: 50 })
     await sleep(300)
     assert.deepEqual(hits, [], '被换掉的地址收不到任何请求')

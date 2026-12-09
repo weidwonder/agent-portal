@@ -7,6 +7,7 @@ import { chatPageProvider } from './http/client/chat.js'
 import { buildClientRoutes } from './http/client/routes.js'
 import { serve, type Route, type RouteTable } from './http/router.js'
 import type { Portal } from './core/portal.js'
+import { previewHostRole } from './core/vars.js'
 import type { PortalConfig } from './types/config.js'
 
 export interface RunningServers {
@@ -36,7 +37,12 @@ const listen = (server: Server, host: string, port: number): Promise<number> => 
  */
 export async function startServers(portal: Portal, at: PortalConfig['listen']): Promise<RunningServers> {
   // preview_proxy 需重启才生效（config/load.ts 的 STATIC_FIELDS），路由表按启动时的值建一次。
-  const clientTable = buildClientRoutes(portal.client, { chatPage: chatPageProvider(portal.webRoot), previewProxy: portal.core.cfg().preview_proxy })
+  // 预览独立主机的 Host 防护按每次请求现读的配置判定，preview_public_base 重载即生效。
+  const clientTable = buildClientRoutes(portal.client, {
+    chatPage: chatPageProvider(portal.webRoot),
+    previewProxy: portal.core.cfg().preview_proxy,
+    previewHostRole: (host) => previewHostRole(portal.core.cfg(), host),
+  })
   const adminTable: RouteTable = [
     ...buildAdminRoutes(portal.admin, portal.login, portal.adminDeps()).map(withAdminHeaders),
     { method: 'GET', pattern: '/', handler: async () => ({ status: 302, headers: { location: '/admin/' } }) },

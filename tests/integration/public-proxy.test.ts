@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, request } from 'node:http'
+import vm from 'node:vm'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cp, rm } from 'node:fs/promises'
@@ -9,10 +10,9 @@ import { templateVars } from '../../src/core/vars.js'
 import { renderTemplate } from '../../src/scenario/render.js'
 import { T, withPublicPreview } from '../../src/guard/texts.js'
 import { makeTmp } from '../helpers/tmpData.js'
-import { agentCli, drive, http, makeEnv, newLink, type Env, type NewLink } from '../helpers/portalEnv.js'
+import { agentCli, drive, http, makeEnv, newLink, PROTOTYPE, type Env, type NewLink } from '../helpers/portalEnv.js'
 
 const FAST = { restartDelaysMs: [30], maxRestarts: 2, termTimeoutMs: 3000, readyTimeoutMs: 8000 }
-const PROTO = join(import.meta.dirname, '..', 'fixtures', 'dw-prd', 'proto.html')
 const disk = async (e: Env, id: string) => JSON.parse(await readFile(join(e.cfg.data_dir, 'links', id, 'link.json'), 'utf8'))
 const ready = (e: Env, l: NewLink) => drive(e, async () => (await disk(e, l.id)).status === 'active', { what: '链接就绪' })
 const from = (ip: string) => ({ 'x-real-ip': ip })
@@ -23,7 +23,9 @@ async function withPreview(e: Env): Promise<{ l: NewLink; key: string; root: str
   await ready(e, l)
   await mkdir(join(l.root, 'preview'), { recursive: true })
   await writeFile(join(l.root, 'preview', 'index.html'), '<h1>原型首页</h1>')
-  await copyFile(PROTO, join(l.root, 'preview', 'proto.html'))
+  await copyFile(PROTOTYPE, join(l.root, 'preview', 'proto.html'))
+  await mkdir(join(l.root, 'preview', 'sub'))
+  await copyFile(PROTOTYPE, join(l.root, 'preview', 'sub', 'b.html'))
   const r = await agentCli(join(l.root, 'repo'), ['register', '--kind', 'preview', '--title', '原型', '--note', '说明'])
   assert.equal(r.code, 0, r.stderr)
   const key: string = (await disk(e, l.id)).preview_key
@@ -76,7 +78,34 @@ test('自测链接经受信代理仍 403：转发头存在即拒绝，X-Real-IP 
   } finally { await e.close() }
 })
 
-test('preview_proxy 开启：预览地址、GET/HEAD/POST save 转发、末尾斜杠、Referrer-Policy', { timeout: 90_000 }, async () => {
+/** 从发出的页面里切出 anno.js 计算接口前缀与 page 参数的那段，按浏览器地址栏的路径真跑一遍。 */
+function annoEndpoints(served: string, pathname: string): { base: string; page: string } {
+  const code = /var PAGE = location\.pathname;[\s\S]*?var PAGE_REL = [^\n]*\n/.exec(served)
+  assert.ok(code, '发出的页面里有 anno.js 的接口前缀计算')
+  const meta = /<meta name="anno-base" content="([^"]*)">/.exec(served)?.[1] ?? null
+  const document = { querySelector: (sel: string) => (sel === 'meta[name="anno-base"]' && meta !== null ? { getAttribute: () => meta } : null) }
+  return JSON.parse(vm.runInNewContext(code[0] + 'JSON.stringify({ base: BASE, page: PAGE_REL })', { location: { pathname }, document }) as string) as { base: string; page: string }
+}
+const C1 = 'aaaaaaaa'
+/** 带指定 Host 头的 GET（fetch 改不了 Host）。 */
+function getWithHost(url: string, host: string): Promise<{ status: number; json: unknown }> {
+  return new Promise((resolve, reject) => {
+    const q = request(url, { method: 'GET', headers: { host } }, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (d: Buffer) => chunks.push(d))
+      res.on('end', () => {
+        let json: unknown = null
+        try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { /* 非 JSON */ }
+        resolve({ status: res.statusCode ?? 0, json })
+      })
+    })
+    q.on('error', reject)
+    q.end()
+  })
+}
+const syncBody = (text: string, uid = C1 + '-1') => JSON.stringify({ schema: 'prd-annotations@2', layout: null, me: { client: C1, name: '王工', claim: false }, data: { items: [], global: [{ uid, text, at: '2026-12-09T01:00:00.000Z' }], replies: [], deleted: [] } })
+
+test('preview_proxy 开启：预览地址、末尾斜杠、Referrer-Policy；子目录原型页经 /pv/ 按 anno-base 找到批注接口并写回，让 AI 调整到达门户', { timeout: 90_000 }, async () => {
   const e = await makeEnv({ config: { preview_proxy: true, trusted_proxies: ['127.0.0.1'] }, portal: { hosted: FAST } })
   try {
     const { l, key, root, registered } = await withPreview(e)
@@ -92,25 +121,63 @@ test('preview_proxy 开启：预览地址、GET/HEAD/POST save 转发、末尾�
     const bare = await http(e.client, 'GET', root + '?a=1')
     assert.equal(bare.status, 302); assert.equal(bare.headers.get('location'), './' + key + '/?a=1')
     assert.equal((await http(e.client, 'HEAD', root)).status, 302)
-    // HEAD 取版本，POST save 带 If-Match（Referer 指向本页），版本透传
-    const head = await http(e.client, 'HEAD', root + '/proto.html')
-    assert.equal(head.status, 200)
-    const v = head.headers.get('x-proto-version'); assert.match(v ?? '', /^[0-9a-f]{16}$/)
-    const html = (await readFile(PROTO, 'utf8')).replace('"global":[]', '"global":[{"id":"g1","text":"改一下"}]')
-    const hdr = { 'content-type': 'text/html; charset=utf-8', origin: e.client, referer: e.client + root + '/proto.html' }
-    const stale = await http(e.client, 'POST', root + '/save', { headers: { ...hdr, 'if-match': '0000000000000000' }, body: html })
-    assert.equal(stale.status, 409); assert.equal(stale.json.error, 'stale')
-    const saved = await http(e.client, 'POST', root + '/save', { headers: { ...hdr, 'if-match': v! }, body: html })
-    assert.equal(saved.status, 200, saved.text)
-    assert.match(await readFile(join(l.root, 'preview', 'proto.html'), 'utf8'), /改一下/, '写回落在 Referer 指向的页面')
-    // 页面关闭时 sendBeacon：save?v=<版本>，没有 If-Match
-    const v2 = saved.json.version as string
-    const beacon = await http(e.client, 'POST', root + '/save?v=' + v2, { headers: hdr, body: html.replace('改一下', '再改') })
-    assert.equal(beacon.status, 200, beacon.text)
-    // 跨站写回仍被预览服务拒绝（Origin 与 Host 原样转发）
-    assert.equal((await http(e.client, 'POST', root + '/save', { headers: { ...hdr, origin: 'https://evil.example', 'if-match': beacon.json.version }, body: html })).status, 403)
+    // 子目录页：发出的页面带 ../ 前缀，页面算出的接口前缀是 /pv/<密钥>/，page 参数不含前缀
+    const pagePath = root + '/sub/b.html'
+    const served = await http(e.client, 'GET', pagePath)
+    assert.equal(served.status, 200)
+    assert.match(served.text, /<meta name="anno-base" content="\.\.\/">/)
+    assert.match(served.text, /data-anno-pos="/, '经转发的页面同样换上框架并打序号戳')
+    const ep = annoEndpoints(served.text, pagePath)
+    assert.deepEqual(ep, { base: root + '/', page: '/sub/b.html' })
+    assert.deepEqual(annoEndpoints((await http(e.client, 'GET', root + '/proto.html')).text, root + '/proto.html'), { base: root + '/', page: '/proto.html' })
+    const q = '?page=' + encodeURIComponent(ep.page)
+    const st = await http(e.client, 'GET', ep.base + '__anno/status' + q + '&client=' + C1)
+    assert.equal(st.status, 200, st.text)
+    assert.equal(st.json.writable, true); assert.equal(st.json.canEditAll, false); assert.equal(st.json.askAi, true)
+    const hdr = { 'content-type': 'application/json', origin: e.client }
+    const synced = await http(e.client, 'POST', ep.base + '__anno/sync' + q, { headers: hdr, body: syncBody('经公网写回') })
+    assert.equal(synced.status, 200, synced.text)
+    assert.equal(synced.json.changed, true)
+    assert.match(await readFile(join(l.root, 'preview', 'sub', 'b.html'), 'utf8'), /经公网写回/, '写回落在 page 参数指向的页面')
+    assert.doesNotMatch(await readFile(join(l.root, 'preview', 'proto.html'), 'utf8'), /经公网写回/)
+    assert.equal((await http(e.client, 'GET', ep.base + '__anno/status' + q)).json.version, synced.json.version, '版本透传')
+    // 跨站写回仍被预览服务拒绝（Origin 与 Host 原样转发）；旧版整页写回 410
+    assert.equal((await http(e.client, 'POST', ep.base + '__anno/sync' + q, { headers: { ...hdr, origin: 'https://evil.example' }, body: syncBody('x', C1 + '-2') })).status, 403)
+    const legacy = await http(e.client, 'POST', root + '/sub/save', { headers: { 'content-type': 'text/html', origin: e.client }, body: '<!doctype html>' })
+    assert.equal(legacy.status, 410); assert.equal(legacy.json.error, 'protocol_replaced')
+    // 让 AI 调整：预览服务立即向门户上报，事件进该链接的队列
+    const asked = await http(e.client, 'POST', ep.base + '__anno/ask' + q, { headers: hdr, body: JSON.stringify({ client: C1 }) })
+    assert.equal(asked.status, 200, asked.text); assert.equal(asked.json.ok, true)
+    await drive(e, async () => (await e.portal.core.stores.queue.read(l.id)).some((i) => i.text.includes('让 AI 调整')) || e.fake.received.some((r) => r.text.includes('让 AI 调整')), { what: '让 AI 调整到达门户', stepMs: 50 })
     // /l/ 的响应不带 Referer 出去
     assert.equal((await http(e.client, 'GET', l.base + '/messages')).headers.get('referrer-policy'), 'no-referrer')
+  } finally { await e.close() }
+})
+
+test('preview_public_base 配了独立主机：预览地址用它；/pv/ 只认预览主机、/l/ 不认预览主机，各回 404；没配时不限制', { timeout: 90_000 }, async () => {
+  const e = await makeEnv({ config: { preview_proxy: true, preview_public_base: 'https://pv.example.test/' }, portal: { hosted: FAST } })
+  try {
+    const { l, root, registered } = await withPreview(e)
+    assert.equal(registered, 'https://pv.example.test' + root + '/', 'register 返回预览主机上的地址')
+    assert.equal((await e.api('GET', '/links/' + l.id)).json.artifacts[0].url, 'https://pv.example.test' + root + '/')
+    const portalHost = new URL(e.client).host
+    const get = (p: string, host: string) => getWithHost(e.client + p, host)
+    assert.equal((await get(root + '/', 'pv.example.test')).status, 200, '预览主机上的 /pv/')
+    assert.equal((await get(root + '/', 'PV.example.test:443')).status, 200, 'Host 大小写与 443 端口不计')
+    const wrong = await get(root + '/', portalHost)
+    assert.equal(wrong.status, 404); assert.deepEqual(wrong.json, { error: 'not_found' })
+    assert.equal((await get(root + '/', 'evil.example')).status, 404)
+    const chat = await get(l.base + '/messages', 'pv.example.test')
+    assert.equal(chat.status, 404, '预览主机上的 /l/'); assert.deepEqual(chat.json, { error: 'not_found' })
+    assert.equal((await get(l.base + '/messages', portalHost)).status, 200, '门户主机上的 /l/')
+    // 重载去掉 preview_public_base：不再按 Host 限制，地址回到 public_base
+    const path = join(e.tmp.dir, 'config.json')
+    const cur = JSON.parse(await readFile(path, 'utf8')); delete cur.preview_public_base
+    await writeFile(path, JSON.stringify(cur))
+    assert.equal((await e.portal.reload()).ok, true)
+    assert.equal((await get(root + '/', portalHost)).status, 200)
+    assert.equal((await get(l.base + '/messages', 'pv.example.test')).status, 200)
+    assert.equal((await e.api('GET', '/links/' + l.id)).json.artifacts[0].url, e.client + root + '/')
   } finally { await e.close() }
 })
 
@@ -127,9 +194,9 @@ test('preview_proxy 开启：密钥不存在 404 并计入失败限流，410、I
     assert.equal((await http(e.client, 'GET', root + '/', { headers: from('198.51.100.1') })).status, 200, '有效密钥不受限流影响')
     // 请求体超限：声明长度超限直接 413；分块发送超限同样 413
     const big = Buffer.alloc(32 * 1024 * 1024 + 1, 0x61)
-    assert.equal((await http(e.client, 'POST', root + '/save', { body: big })).status, 413)
+    assert.equal((await http(e.client, 'POST', root + '/__anno/sync?page=%2Fproto.html', { body: big })).status, 413)
     const chunked = await new Promise<number>((resolve, reject) => {
-      const q = request(e.client + root + '/save', { method: 'POST', headers: { 'transfer-encoding': 'chunked' } }, (res) => { res.resume(); resolve(res.statusCode ?? 0) })
+      const q = request(e.client + root + '/__anno/sync?page=%2Fproto.html', { method: 'POST', headers: { 'transfer-encoding': 'chunked' } }, (res) => { res.resume(); resolve(res.statusCode ?? 0) })
       q.on('error', reject)
       const part = Buffer.alloc(1024 * 1024, 0x61)
       let n = 0
@@ -217,9 +284,9 @@ test('preview_proxy 开启：转发的请求头与响应头过滤、路径与查
     for (const h of ['set-cookie', 'service-worker-allowed', 'clear-site-data']) assert.equal(r.headers.get(h), null, h)
     assert.equal(r.headers.get('x-proto-version'), 'abc')
     assert.equal(r.headers.get('referrer-policy'), 'same-origin', '门户的策略盖过预览服务的')
-    // 同源且在本预览下的 Referer 去掉前缀后转
+    // 同源、在本预览下的 Referer 也不转：预览服务用不到它
     await http(e.client, 'GET', '/pv/' + key + '/a.css', { headers: { referer: e.client + '/pv/' + key + '/sub/page.html' } })
-    assert.equal(seen.headers?.referer, e.client + '/sub/page.html')
+    assert.equal(seen.headers?.referer, undefined)
     // 自测链接：本机直连可看，经代理（带转发头）403 T11
     const st = await newLink(e, { self_test: true })
     await ready(e, st)

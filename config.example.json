@@ -29,6 +29,7 @@
   },
   "trusted_proxies": [],
   "preview_proxy": false,
+  "preview_public_base": "",
   "admin": {
     "display_name": "管理员",
     "password_hash": "scrypt$16384$8$1$<salt_b64>$<hash_b64>"

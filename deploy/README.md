@@ -25,18 +25,20 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --c
 
 ## 经反向代理对外（例如公网 HTTPS）
 
-门户侧三项配置，改完重启（`preview_proxy` 需重启才生效，`trusted_proxies` 重载即可）：
+门户侧配置，改完重启（`preview_proxy` 需重启才生效，`trusted_proxies` 与 `preview_public_base` 重载即可）：
 
 | 键 | 填什么 |
 |---|---|
 | `public_base` | 代理对外的 https 地址，例如 `https://portal.example.com`（不带路径；发给对方的链接与预览地址都以它开头） |
 | `trusted_proxies` | 代理连到门户时的来源地址（IP 或 CIDR），例如 `["10.14.0.1"]`。只有来自这些地址的请求才读 `X-Real-IP`，其余一律按 TCP 对端认来源。只写代理本身的地址：写成网段（尤其 `0.0.0.0/0`）时，网段里任何一台机器都能伪造 `X-Real-IP` 绕过 IP 锁与来源限流 |
-| `preview_proxy` | `true`：预览改走 `<public_base>/pv/<预览密钥>/`，由门户转发到本机预览端口；预览服务只放行回环，端口池与下一节的防火墙放行不再需要；代理的任务书多一节「公网预览」说明（地址只用 register 返回值、页面里一律相对路径、地址含密钥只发给当前对方）。开启后所有链接的预览同源，浏览器存储在链接之间共享：不要在同一个浏览器档案里打开多条链接的预览（`docs/TODO.md`） |
+| `preview_proxy` | `true`：预览改走 `<预览基址>/pv/<预览密钥>/`，由门户转发到本机预览端口；预览服务只放行回环，端口池与下一节的防火墙放行不再需要；代理的任务书多一节「公网预览」说明（地址只用 register 返回值、页面里一律相对路径、地址含密钥只发给当前对方） |
+| `preview_public_base` | 预览的独立主机，例如 `https://pv.example.com`（不带路径）；不填或空串时预览基址就是 `public_base`。填了且主机与 `public_base` 不同时，门户按 `Host` 分流：`/pv/` 只接受预览主机，`/l/` 不接受预览主机，不符各回 404。这样对话页（含令牌）与预览页不同源，预览页里的脚本读不到对话页的存储与地址。各链接的预览之间仍同源（都在预览主机下），浏览器存储在链接之间共享：不要在同一个浏览器档案里打开多条链接的预览（`docs/TODO.md`） |
 
 代理侧（以 nginx 为例）的要点：
 
-- **只转发 `/l/` 与 `/pv/`**，其余路径直接 404；管理（7301）与代理接口（7302）只在门户本机回环，MUST NOT 经代理暴露。
-- **覆盖写 `X-Real-IP`**：`proxy_set_header X-Real-IP $remote_addr;`，`X-Forwarded-For` 同样用 `$remote_addr` 覆盖，不用 `$proxy_add_x_forwarded_for`（它会保留客户端自带的值）；门户只读 `X-Real-IP`，它不是单个合法 IP 时按代理地址记来源。另设 `X-Forwarded-Proto https`、`Host` 为对外域名（预览写回按 `Host` 与 `Origin` 核对同源）。
+- **两个主机各一段 server**（配了 `preview_public_base` 时）：门户主机（如 `portal.example.com`）只转 `location /l/`，预览主机（如 `pv.example.com`）只转 `location /pv/`，其余路径直接 404；两段都转到同一个客户端口（如 `http://<门户地址>:7300`），各自配好证书。没配 `preview_public_base` 时用一段 server 同时转 `/l/` 与 `/pv/`。管理（7301）与代理接口（7302）只在门户本机回环，MUST NOT 经代理暴露。
+- **`Host` 原样转发**：`proxy_set_header Host $host;`——门户按它分流 `/l/` 与 `/pv/`，预览服务按它与 `Origin` 核对同源写回；写成门户内网地址时 `/pv/` 全部 404。
+- **覆盖写 `X-Real-IP`**：`proxy_set_header X-Real-IP $remote_addr;`，`X-Forwarded-For` 同样用 `$remote_addr` 覆盖，不用 `$proxy_add_x_forwarded_for`（它会保留客户端自带的值）；门户只读 `X-Real-IP`，它不是单个合法 IP 时按代理地址记来源。另设 `X-Forwarded-Proto https`。
 - **超时与缓冲**：`proxy_read_timeout` 不少于 60s（长轮询单次 25 秒，求助命令等得更久）；`proxy_buffering off;`、`proxy_request_buffering off;`。
 - **请求体上限**：`client_max_body_size` 不小于单文件上限 `link_limits.file_mb`（默认 50 MB）与预览写回上限 32 MiB 中的大者，例如 `60m`。
 - **日志给令牌打码**：访问日志不记原始 URI 与 `Referer`，把 `/l/<令牌>`、`/pv/<预览密钥>` 换成占位：
@@ -49,7 +51,8 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --c
   }
   log_format portal '$remote_addr [$time_local] "$request_method $portal_uri" $status $body_bytes_sent';
   ```
-- **`Referrer-Policy`**：`/l/` 加 `add_header Referrer-Policy no-referrer always;`（门户开启 `preview_proxy` 时自己也会加）；`/pv/` 不加——门户在 `/pv/` 响应里设 `same-origin`，预览页的写回靠同源 `Referer` 找到是哪一页，设成 `no-referrer` 会让多页面原型的写回落空。
+- **`Referrer-Policy`**：`/l/` 加 `add_header Referrer-Policy no-referrer always;`（门户开启 `preview_proxy` 时自己也会加）；`/pv/` 由门户设 `same-origin`，nginx 不必另加。
+- **预览写回**：原型页按页面里的 `anno-base` 找批注接口（`/pv/<密钥>/__anno/…`），只要 `/pv/` 整段原样转发就能写回，不需要为 `__anno` 单独配 location。
 
 ## 防火墙端口池（管理员在宿主的终端执行一次，本服务与会话内的代理都不代执行）
 

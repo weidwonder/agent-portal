@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createServer as createNetServer } from 'node:net'
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { loadConfig } from '../../src/config/load.js'
@@ -17,6 +17,11 @@ import { makeTmp, type Tmp } from './tmpData.js'
 const run = promisify(execFile)
 export const PASSWORD = 'correct horse battery'
 export const CIDRS = ['192.168.0.0/16', '10.20.0.0/24']
+/** dw-prd 快照（scripts/preview.mjs 与原型框架），来源见 engineering-context/dependencies/dw-system.md。 */
+export const DW_PRD_SKILL = join(import.meta.dirname, '..', 'fixtures', 'dw-prd', 'skill')
+export const DW_PRD_PREVIEW = join(DW_PRD_SKILL, 'scripts', 'preview.mjs')
+/** 用快照 init + screen 生成的原型页（schema prd-annotations@2，含 SCREENS 与 ANNOTATIONS 分区）。 */
+export const PROTOTYPE = join(import.meta.dirname, '..', 'fixtures', 'dw-prd', 'prototype.html')
 
 export async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -80,6 +85,8 @@ export async function makeEnv(o: EnvOptions = {}): Promise<Env> {
     'README.md': '# demo\n', '.env': 'SECRET=1\n', 'docs/a.md': 'old doc\n', 'docs/secret/x.md': 'private\n',
   })
   const skills = join(tmp.dir, 'skills'); await mkdir(skills, { recursive: true })
+  // prd 场景的预览服务从 {skills_dir}/dw-prd 载入 preview.mjs：放上 dw-prd 快照
+  await symlink(DW_PRD_SKILL, join(skills, 'dw-prd'))
   const [client, admin, agent] = [await freePort(), await freePort(), await freePort()]
   const from = await freeRange(4); const pool = { from, to: from + 3 }
   const anchor = join(tmp.dir, 'anchor')

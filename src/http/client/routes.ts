@@ -16,6 +16,8 @@ export interface ClientRouteOptions {
   chatPage?: (link: LinkRecord, req: RouteRequest) => RouteResponse | Promise<RouteResponse>
   /** 配置 preview_proxy：为真时加 /pv/<预览密钥>/… 预览转发路由，/l/ 下的响应一律带 Referrer-Policy: no-referrer。 */
   previewProxy?: boolean
+  /** 请求的 Host 是否预览主机（core/vars.ts 的 previewHostRole，每次请求现算）：'preview' 时 /l/ 回 404，'other' 时 /pv/ 回 404，null 不限制。 */
+  previewHostRole?: (host: string | undefined) => 'preview' | 'other' | null
 }
 
 const SAY_LIMIT = 1024 * 1024
@@ -48,6 +50,7 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
   /** 先解析令牌，再记录请求；业务路由与入口页只在 entry 标记上不同。 */
   const guarded = (entry: boolean, fn: (link: LinkRecord, req: RouteRequest) => Promise<RouteResponse>) =>
     async (req: RouteRequest): Promise<RouteResponse> => {
+      if (opts.previewHostRole?.(req.headers.host) === 'preview') return NOT_FOUND
       const r = await f.resolve(req.params.token, req.ip)
       if ('error' in r) return errorResponse(r)
       // 自测链接只给本机直连：带转发头说明前面有代理，来源 IP 已不可信，按外部来源处理。
@@ -115,9 +118,10 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
 
   /**
    * 预览转发：/pv/<预览密钥> 与其下任意路径转到该链接的预览端口（127.0.0.1）。密钥解析与令牌同一套失败限流与 IP 锁（engine/ipguard.ts 的 resolvePreview）。
-   * 不带末尾斜杠的预览根先 302 到带斜杠的地址，页面里的相对路径（save、""）才落在预览根下。
+   * 不带末尾斜杠的预览根先 302 到带斜杠的地址，页面里的相对路径才落在预览根下。预览有独立主机时只认该主机。
    */
   const preview = async (req: RouteRequest): Promise<RouteResponse> => {
+    if (opts.previewHostRole?.(req.headers.host) === 'other') return NOT_FOUND
     const r = await f.resolvePreview(req.params.key, req.ip)
     if ('error' in r) return errorResponse(r)
     if (r.link.self_test && viaProxy(req.headers)) return errorResponse({ error: 403, self_test: true })
@@ -126,7 +130,7 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
     if (rest === '' && (req.method === 'GET' || req.method === 'HEAD')) {
       return { status: 302, headers: { location: './' + prefix.slice(prefix.lastIndexOf('/') + 1) + '/' + req.search } }
     }
-    return forwardPreview(r.link.preview_port, req, rest || '/', prefix)
+    return forwardPreview(r.link.preview_port, req, rest || '/')
   }
   const previewTable: Route[] = opts.previewProxy ? ['GET', 'HEAD', 'POST'].map((method) => ({ method, pattern: '/pv/:key/*path', handler: preview })) : []
 

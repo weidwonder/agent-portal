@@ -78,7 +78,7 @@ flowchart TD
 |---|---|---|---|
 | dwc 子会话 `run/send/result/stop/list` | 任务书事实；dwclaude spec §3 | 运行器经命令行调用，输出样本固化为 `tests/fixtures/dwc` 夹具 | `engineering-context/cards/agent-portal/运行器.md`；依赖声明 `engineering-context/dependencies/dwclaude.md` |
 | dwclaude 限定参数 | dwclaude spec §1.1、§4.2、§4.4 | 拼装参数、核验 run 输出 | 同上 |
-| dw-prd 原型框架（`preview.mjs` 只听 127.0.0.1 且拒非回环 Host；页面批注层的保存契约 save/If-Match/x-proto-version） | `<技能目录>/dw-prd/scripts/preview.mjs`、`anno.js`；本原型 HTML 的 ANNOTATIONS 区 | 不能薄封装成局域网服务；场景工具 `serve.mjs` 重写一份遵循同一保存契约的服务，批注层契约变化时需同步 | `engineering-context/cards/agent-portal/场景与预览工具.md` |
+| dw-prd 原型框架（`preview.mjs` 的服务只听 127.0.0.1 且拒非回环 Host；被 import 时不执行命令，导出 `renderServedPage`、`writeAnnotations`、`isPrototype`、`layoutHash`、`contentHash`；页面批注层 `anno.js` 走 `/__anno/status|sync|ask` 协议，接口前缀取服务注入的 `anno-base` meta） | `<技能目录>/dw-prd/scripts/preview.mjs`、`anno.js`；本原型 HTML 的 ANNOTATIONS 区 | 不能薄封装它的服务；场景工具 `serve.mjs` 自己监听并做来源与路径防护，发页面、合并与写盘调用 `preview.mjs` 的导出（FR-063），协议随 dw-prd 同步 | `engineering-context/cards/agent-portal/场景与预览工具.md`；依赖声明 `engineering-context/dependencies/dw-system.md` |
 | dwc 额度查询 `dwc quota` | 受管说明（座位全局说明）；输出样本 `tests/fixtures/dwc/quota.json` | 选座规则的输入 | `engineering-context/cards/agent-portal/运行器.md` |
 | 托管服务的变量渲染与最小环境集 | `src/core/hosted.ts#renderCommand`、`MINIMAL_ENV_KEYS` | 宿主动作执行器复用同一套命令渲染与最小环境变量 | `engineering-context/cards/agent-portal/场景与预览工具.md` |
 | remote-testing 的 hub/store/board/guard | `remote-testing/gt/*.py` | 只借做法（队列、长轮询、存档、通知、脱敏），不复制代码 | 无 |
@@ -146,8 +146,10 @@ flowchart TD
 | FR-057 | 往来文件存放目录：场景用 `scenario.json` 的 `transfer_dir`（模板，可含 `{param:<键>}`、`~`，或固定绝对路径）声明往来文件的存放目录；未声明时取第一个有值的 `dir` 或 `project` 参数所选目录；都没有则往来文件留在门户 `data/`（链接记录没有 `workspace.transfer`）。有目录时往来文件存到 `<目录>/.tmp/transfer/<YYYYMMDD>-<备注名>-<链接id>/{收到,发出}/`（对方发来的进「收到」，代理发给对方的与超长回复转成的 `reply-N.md` 进「发出」），同名不覆盖、追加 `-2`、`-3`…；目录不存在时创建（`.tmp/transfer` 及其下 0700）；`transfer_dir` 的 realpath 须存在、是目录、不在门户 `data/` 与 `scenarios/` 之内，路径或写入失败时上传与 `send-file` 返回明确错误（507）、不回落到 `data/`；目录是 git 仓库且 `.gitignore` 没有忽略 `.tmp/` 时，建链接完成页提示管理员（不自动改 `.gitignore`）。代理会话只读范围加入该链接的 transfer 目录（不是整个 `transfer_dir`）；任务书与通用说明里的附件路径是「收到」里的绝对路径；用量上限照旧；清理工作区不删这些文件；已有链接的历史文件不迁移、照旧从 `data/` 取。管理台详情的往来文件区显示实际位置。 |
 | FR-058 | 彻底删除：管理员可在链接详情页彻底删除状态为 `revoked`、`expired`、`cleaned`（保留期满、工作区已清理）、`prepare_failed` 的链接（`active`、`preparing` 一律 409，不存在 404）；删除不可恢复，范围是该链接的全部数据——链接记录目录 `links/<id>/`（记录、对话、队列、回合状态、求助、产物、用量、事件、请求头记录，以及存在 `data/` 里的往来文件本体）、工作区 `workspaces/<id>/`（克隆或复制的副本、收件目录、预览）与预览端口登记；场景数据目录 `scenario-data/` 与项目目录里的归档文件不删——含链接的 transfer 目录（`<目录>/.tmp/transfer/…`）里的「收到」「发出」往来文件，它们是归档，彻底删除只清除指向它们的记录，不动本体，因此去重共用的本体也无需计数；全局 `events.log` 不删、只追加一行 `link_purged`（时间、链接编号、给谁、「管理员「<名>」彻底删除了链接，数据已清除」）。仍有会话、托管服务或宿主动作在跑时先停再删，会话停不下来则 409 且什么都不删；全程持该链接的锁；删除后该令牌访问得到与已收回相同的 410（令牌散列留在 `purged-tokens.json`，不留令牌原文），代理密钥失效，一览与详情不再出现该链接。 |
 | FR-060 | 受信反向代理：配置 `trusted_proxies`（IP 或 CIDR 的数组，缺省空；含非法值时启动与重载的配置校验失败）只作用于客户端监听：TCP 对端（IPv4-mapped 归一为 IPv4）在名单内、且请求带一个合法 IP 的 `X-Real-IP` 时，来源 IP 取该值（同样归一）；没有该头、值不是单个合法 IP、或对端不在名单内时取 TCP 对端，名单外对端带来的转发头一律忽略。来源 IP 用于 IP 锁、`ips_seen`、新 IP 通知、不存在令牌的失败限流与多台电脑区分（FR-009、FR-026、FR-043）。自测链接的请求带任何转发头仍 403（T11）。管理与代理监听不读转发头。配置重载即生效。部署要求（代理用覆盖方式写 `X-Real-IP`）见 `deploy/README.md`。 |
-| FR-061 | 预览经门户转发：配置 `preview_proxy`（布尔，缺省 false，需重启生效）。开启时：每条链接有预览密钥 `preview_key`（24 字节随机的 base64url，与令牌各自取随机数；建链接时生成，本字段出现之前建的链接在开启后门户启动时补上并持久化）；预览地址 = `public_base` 去尾斜杠 + `/pv/<预览密钥>/` + 页面路径，`{preview_url}`、`register` 返回值、管理台详情的预览地址一致（详情另带 `preview_via_portal: true`，管理台产物处的可见范围说明随之改写为经门户转发、含预览密钥、受 IP 锁约束）；客户端监听新增预览转发路由（§3.1.1、§4.18），转发到该链接预览端口的回环地址；托管预览服务的 `{allow_cidrs}` 只含回环；不需要防火墙端口池（端口池自检视为就绪、建链接不因端口池 409、`check-firewall` 直接通过），派发不带入站放行。关闭时没有 `/pv/` 路由，预览地址、`{allow_cidrs}`、端口池自检与派发参数与开启前一致。 |
+| FR-061 | 预览经门户转发：配置 `preview_proxy`（布尔，缺省 false，需重启生效）。开启时：每条链接有预览密钥 `preview_key`（24 字节随机的 base64url，与令牌各自取随机数；建链接时生成，本字段出现之前建的链接在开启后门户启动时补上并持久化）；预览地址 = `preview_public_base`（空串时取 `public_base`，FR-064）去尾斜杠 + `/pv/<预览密钥>/` + 页面路径，`{preview_url}`、`register` 返回值、管理台详情的预览地址一致（详情另带 `preview_via_portal: true`，管理台产物处的可见范围说明随之改写为经门户转发、含预览密钥、受 IP 锁约束）；客户端监听新增预览转发路由（§3.1.1、§4.18），转发到该链接预览端口的回环地址；托管预览服务的 `{allow_cidrs}` 只含回环；不需要防火墙端口池（端口池自检视为就绪、建链接不因端口池 409、`check-firewall` 直接通过），派发不带入站放行。关闭时没有 `/pv/` 路由，预览地址、`{allow_cidrs}`、端口池自检与派发参数与开启前一致。 |
 | FR-062 | 公网预览说明：`preview_proxy` 开启时，任务书通用说明在「产物与预览」一节之后接上 `core-text/preamble-public-preview.md`（渲染后）：给对方的地址只用 `register` 返回的完整地址、页面里一律相对路径且不用 WebSocket、地址里的访问密钥发给当前对方是正常交付（不属于守则要保密的令牌或密钥）但不另外外传、预览仍由门户托管；关闭时通用说明逐字不变。场景任务书引用 `{preview_url}` 时（prd 的 `instruction.md` 即是），开启后其值含预览密钥，这是 FR-061 对 `{preview_url}` 的定义，不另作处理。该文件是核心文本之一，缺失时门户拒绝启动、`check-config` 报错（与开关无关）。 |
+| FR-063 | prd 预览服务的批注协议：`scenarios/prd/tools/serve.mjs` 实现与 dw-prd `preview.mjs` 同语义的 `/__anno/*`，内网直连（端口根即预览根）与经 `/pv/<预览密钥>/` 转发都能写回。①发出的原型页（含 SCREENS 与 ANNOTATIONS 分区且批注块可解析）经 dw-prd 的 `renderServedPage` 换上当前框架并打序号戳，再在 `</head>` 前写入 `<meta name="anno-base">`，值按请求路径在预览根下的深度取 `./` 或若干个 `../`（已有就替换，磁盘不变）；非原型文件原样发出；②`GET /__anno/status?page=&client=` 回 `{ok, protocol:1, mode:"portal", writable, canEditAll:false, askAi, version, layout, content, people, me}`，`version` 是磁盘字节 sha256 前 16 位，`askAi` 在有门户代理接口时为真；③`POST /__anno/sync?page=` 只收批注数据，调用 dw-prd 的 `writeAnnotations`（跨进程文件锁内合并、定位、校验、原子写盘），作者权限恒为否（经门户转发时所有请求都来自回环，区分不出作者），越权改删列入 `denied`；写回有变化时照旧 20 秒去抖上报外部事件；④`POST /__anno/ask?page=` 立即上报一条外部事件（标题「让 AI 调整」，去重键与写回事件相同），成功后取消该页尚在去抖的写回事件，回 `{ok, at, alreadyQueued}`（门户合并进已有事件时为真），上报失败 502 `notify_failed`，没有代理接口 404 `ask_ai_disabled`；⑤`GET /__anno/wait` 404 `not_supported`（门户用外部事件唤起代理）；⑥`POST .../save` 一律 410 `protocol_replaced`、不写盘；⑦`page` 参数是相对预览根的路径，与页面请求走同一套路径防护；写请求照旧校验来源网段与同源；请求体上限 32 MiB（413）。服务启动参数 `--dw-prd <preview.mjs 路径>` 必填，prd 场景取 `{skills_dir}/dw-prd/scripts/preview.mjs`；载不进或缺少上述导出时以拒绝启动的退出码退出（§4.13）。服务以宿主身份运行并载入该文件，`{skills_dir}` 对代理只读（派发的 `--confine-ro`，§3.5），代理改不了宿主进程载入的代码。 |
+| FR-064 | 预览独立主机：配置 `preview_public_base`（字符串，缺省空串，非空时必须是 http 或 https 的 URL；重载即生效）。开启 `preview_proxy` 时预览地址的基址取它，空串时取 `public_base`；`{preview_url}`、`register` 返回值、管理台详情三处一致。配了且其主机（小写，不计 80、443 端口）与 `public_base` 的主机不同时，客户端监听按请求 `Host` 分流：`/pv/` 只接受预览主机，`/l/` 不接受预览主机，不符各回 404 `{"error":"not_found"}`（在令牌与密钥解析之前，不计入失败计数）；没配或同主机时不按 `Host` 限制。反向代理两段 server 的要点见 `deploy/README.md`。 |
 | FR-059 | 批量清除与管理台入口：`POST /links/purge` 按状态集合批量彻底删除（`statuses` 只接受四种可删状态（`revoked`、`expired`、`cleaned`、`prepare_failed`），其余或空集 422；可带 `ids` 只删名单内的），逐条执行，返回 `{deleted[], failed[]}`，单条失败不影响其他；管理台详情页对这四种状态显示「彻底删除」（危险样式），确认层写明删什么、不会删什么、不可恢复；agent 一览提供「清除已结束的链接…」（「已过期 / 已收回」视图总有，其余视图在有已结束或准备失败的行时有），弹层按状态勾选并列出将删除的名单（含超过保留天数、一览里已隐藏的），确认只提交名单内的编号，失败的留在弹层里列出原因，成功后刷新一览。 |
 
 **编号规则**：`FR-###` / `AC-###` 永不复用、永不重排；撤销的条目原地保留并标「已撤销」。与 §6 的 `Invariant N` 是各自独立的编号。
@@ -354,6 +356,7 @@ export interface AskRecord extends AskRequest {
   "inbound": { "cidrs": ["192.168.0.0/16", "10.20.0.0/24"], "anchor_file": "/etc/pf.anchors/com.dwclaude" },   // 入站放行网段；anchor_file 用于启动自检（路径以 dwclaude 实现为准，联调确认）
   "trusted_proxies": [],                                  // 客户端监听前的受信反向代理（IP 或 CIDR），FR-060
   "preview_proxy": false,                                 // 预览经客户端监听 /pv/<预览密钥>/ 转发，FR-061
+  "preview_public_base": "",                              // 预览地址的公网基址，空串同 public_base；与之不同主机时按 Host 分流，FR-064
   "admin": { "display_name": "管理员", "password_hash": "scrypt$16384$8$1$<salt_b64>$<hash_b64>" },
   "runner": {
     "default": "dwc",
@@ -388,6 +391,7 @@ export interface AskRecord extends AskRequest {
 | inbound.anchor_file | path | 否 | `/etc/pf.anchors/com.dwclaude` | 是 |
 | trusted_proxies | string[]（IP 或 CIDR） | 否 | `[]` | 是（下一个请求起生效） |
 | preview_proxy | bool | 否 | false | 否（重启；预览地址、`{allow_cidrs}` 与路由表在启动时定下，运行中切换会让已在跑的预览服务与已发出的地址失效） |
+| preview_public_base | string（URL 或空串） | 否 | `""`（同 public_base） | 是（下一个请求起生效：新发出的预览地址与 Host 分流） |
 | admin.display_name | string | 否 | `管理员` | 是（也可在管理台设置里改，存 settings.json，优先） |
 | admin.password_hash | string | 是 | — | 否（登录守卫启动时读入；管理台「修改口令」写回配置并立即换用，直接改文件需重启，重载时保留旧值并在 ignored 里列出） |
 | runner.default | `dwc``claude` | 否 | `dwc` | 是 |
@@ -514,6 +518,7 @@ deploy/                   launchd 模板与部署说明
 - `ClientMessage` = `{seq, ts, role:'agent'|'system'|'peer', text, files:[{id,name,bytes,url}]}`。存档里 `agent` 与 `admin` 角色对客户端都表现为 `agent`；另一台电脑的发话表现为 `peer`（本请求者自己的发话不回显）。`state` ∈ `working` `waiting_admin` `paused` `idle`，只供客户端 AI 判断是否继续等，不含内部原因。
 - 错误：401 令牌不对；403 IP 锁不符（正文固定文字）或自测链接的来源不是本机；410 已到期或收回（正文固定文字）；413 超限；429 使用不存在令牌的请求按来源 IP 一分钟内超 20 次（持有有效令牌的请求不计数）；503 准备中。错误正文只有 §3.6 的固定文字，不含内部信息。
 - 回复文本超过 64 KB 时，核心把全文存为往来文件并在回复里附下载地址与总字数，MUST NOT 静默截断。
+- 配了与 `public_base` 不同主机的 `preview_public_base` 时，`Host` 是预览主机的请求一律 404 `{"error":"not_found"}`，不解析令牌、不计入失败计数（FR-064）。
 - `preview_proxy` 开启时，本前缀下路由命中的响应（含其 4xx 错误）带 `Referrer-Policy: no-referrer`（路由未命中的 404 由路由层直接回，不带）：预览页与对话页同源，没有它，从对话页点开预览时预览页能从 `document.referrer` 读到令牌。
 
 ### 3.1.1 预览转发（监听 A，前缀 `/pv/<预览密钥>`；只在 `preview_proxy` 开启时存在，FR-061）
@@ -523,7 +528,7 @@ deploy/                   launchd 模板与部署说明
 | `GET` `HEAD` `POST` `/pv/<预览密钥>/<路径>` | 转发到 `http://127.0.0.1:<该链接预览端口>/<路径>?<原查询串>`（§4.18） | 预览服务的状态码、非逐跳响应头与正文；另加 `Referrer-Policy: same-origin` |
 | `GET` `HEAD` `/pv/<预览密钥>`（不带尾斜杠） | 302 到 `./<预览密钥>/`（保留查询串），页面里的相对路径才落在预览根下 | 302 |
 
-- 错误：404 `{"error":"not_found"}` 预览密钥不存在（计入不存在令牌的来源 IP 失败计数，超限 429 T10）；410 T03 链接非 active（含已过有效期）；403 T02 IP 锁不符，403 T11 自测链接来源不是本机或带转发头；413 请求体超过 32 MiB；502 `{"error":"preview_unreachable"}` 预览服务连不上、尚未响应即断开或空闲 60 秒。
+- 错误：404 `{"error":"not_found"}` 预览密钥不存在（计入不存在令牌的来源 IP 失败计数，超限 429 T10），或预览有独立主机而 `Host` 不是它（不计数，FR-064）；410 T03 链接非 active（含已过有效期）；403 T02 IP 锁不符，403 T11 自测链接来源不是本机或带转发头；413 请求体超过 32 MiB；502 `{"error":"preview_unreachable"}` 预览服务连不上、尚未响应即断开或空闲 60 秒。
 - 预览请求不登记来源 IP、不更新 `last_seen`、不进 `requests.jsonl`。
 - 每次业务路由命中（hello、say、wait、upload、messages、files、chat；不含入口页）在链接存在时更新 `client.last_seen`；第一次业务请求写 `first_seen`、`ip`、`user_agent`；来源 IP 不在 `ips_seen` 时加入并按 FR-009 通知。入口页请求只进 `requests.jsonl`。
 
@@ -544,7 +549,7 @@ deploy/                   launchd 模板与部署说明
 | `POST /agent/notices` | 给管理员的提醒（FR-052） | `{"text"}`（≤500 字，超出截断） | 200 `{"ok":true}`；每链接每分钟 6 条，超出 429；空文字 422 |
 | `GET /agent/whoami` | 自检 | — | `{"link_id","preview_port","workspace","ask_wait","file_mb"}`（`file_mb`：单个文件上限，给 `send-file` 的本地预检用） |
 
-- `register` 登记 `preview` 时 `port` MUST 等于链接的 `preview_port`，否则 422；可带 `path`（工作区 `repo/` 或 `preview/` 内的相对路径，仅用于展示），越界 422。服务对 `127.0.0.1:<port>` 发一次 `HEAD /` 探测并记 `reachable`，探测失败不拒绝登记，此后每 60 秒复测（只对已登记预览）。登记时门户确保该链接的托管服务（场景 `hosted_service`）在跑：没跑就起并等端口就绪，已在跑就沿用；托管服务的生命周期见 §4.13。返回与展示的完整地址 = `<public_base 的协议与主机>:<port>/<path>`（`public_base` 的端口部分替换为预览端口）；`preview_proxy` 开启时 = `<public_base 去尾斜杠>/pv/<预览密钥>/<path>`，管理台详情按当前配置现算（FR-061）。代理原样转给对方。
+- `register` 登记 `preview` 时 `port` MUST 等于链接的 `preview_port`，否则 422；可带 `path`（工作区 `repo/` 或 `preview/` 内的相对路径，仅用于展示），越界 422。服务对 `127.0.0.1:<port>` 发一次 `HEAD /` 探测并记 `reachable`，探测失败不拒绝登记，此后每 60 秒复测（只对已登记预览）。登记时门户确保该链接的托管服务（场景 `hosted_service`）在跑：没跑就起并等端口就绪，已在跑就沿用；托管服务的生命周期见 §4.13。返回与展示的完整地址 = `<public_base 的协议与主机>:<port>/<path>`（`public_base` 的端口部分替换为预览端口）；`preview_proxy` 开启时 = `<preview_public_base（空串时 public_base）去尾斜杠>/pv/<预览密钥>/<path>`，管理台详情按当前配置现算（FR-061、FR-064）。代理原样转给对方。
 - `send-file` 上传的文件落存档（链接有 transfer 目录是「发出」，否则 `files/`），同时作为一条 `kind=file` 的消息交付给对方（立即，不等回合结束）。
 
 **代理命令**：`agent-cli/portal.mjs`，调用形式 `node <repo>/agent-cli/portal.mjs <子命令> …`（在任务书里以 `{agent_cli}` 展开）。它从当前目录向上找 `.portal/agent.json`（或环境变量 `PORTAL_AGENT_CONFIG`），只用 Node 内置模块。
@@ -857,6 +862,7 @@ postEvent(link, {title, text, dedupe_key?}):         # 代理接口，持链接�
   tick(link)
 ```
 
+- prd 预览服务的「让 AI 调整」也走本接口，与写回事件同一去重键，靠 `merged` 告诉页面是否已在排队（FR-063）。
 - 事件在代理回合在跑时只入队，回合结束后与其他待发消息合并成一条发出，所以代理忙时发生的页面批注不会被吞；代理是否还有未处理的批注由代理用技能判断，核心不做基线比较。
 - 事件文字由场景工具提供且 **不携带批注内容**；写批注的人无法确认（预览不带令牌），批注内容与对方的话一样是需求材料。
 - 求助阻塞期间到达的事件按普通 pending 条目处理：随答复返回并置 `folded`（§4.1）。
@@ -1032,7 +1038,7 @@ pause(link, reason):
 - **进程**：只以参数数组 spawn，不经 shell；工作目录是链接工作区；环境变量仅 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ` 加 `PORTAL_AGENT_API`、`PORTAL_AGENT_KEY`（代理接口地址与该链接的代理密钥，取自门户自己的配置与链接记录，不读工作区的 `.portal/agent.json`，因为受限代理可改写该目录；密钥不出现在命令行参数与日志里），门户的其他密钥与配置口令不带入；stdout 与 stderr 追加到工作区 `.preview-server.log`，超过 1 MiB 轮转为 `.log.1`；日志路径或其轮转文件是符号链接时拒绝写入（工作区对受限代理可写，链接会把写入引到工作区外）。
 - **意外退出**：按 1、2、5、15、30 秒退避重启；进程连续存活 60 秒后计数清零；连续 5 次仍退出则停止自动重启，写 `events.log`（`hosted_service_gave_up`）并发 `hosted_service_failed` 告警通知管理员；熔断后 10 分钟冷却内代理再次 `register` 不重起服务，冷却期满的 `register` 才重新拉起。
 - **自检退出**：场景服务自己发现链接已结束（定期问门户得 401/410）时以固定的专用退出码退出（码值见 `scenarios/prd/tools/serve.mjs` 的 `LINK_ENDED_EXIT`，门户侧同值常量由测试钉住）；门户把该退出码当作正常结束，不重启、不告警、不计入意外退出次数，只记链接事件 `hosted_service_link_ended`。
-- **拒绝启动**：服务发现 `--root` 的真实路径落在工作目录之外时以另一个专用退出码退出（`SERVE_REFUSED_EXIT`，同样两处同值由测试钉住）；门户把它与「预览目录核对不通过」同样按拒绝处理：不退避重启，记链接事件 `hosted_service_refused`，`hosted_service_failed` 告警每个冷却期（10 分钟）只发一次，冷却内代理反复 `register` 只记事件、不再告警；两条拒绝路径的恢复不同：门户侧「预览目录核对不通过」时不留运行状态，目录改好后下一次 `register` 立即起服务，不必等冷却；服务自己以拒绝退出码退出的，冷却内不再拉起，满 10 分钟后下一次 `register` 才重起。门户还要求链接记录里的预览目录就是 `<工作区根>/preview`，否则同样拒绝。拒绝告警的冷却记录在链接收回、到期或清理时清掉。场景自己声明的托管命令同样受这两个退出码约定约束：以 3 退出视为链接已结束、以 4 退出视为拒绝启动，其余非零退出按意外退出处理。
+- **拒绝启动**：服务发现 `--root` 的真实路径落在工作目录之外、或 `--dw-prd` 指定的 dw-prd `preview.mjs` 载不进或缺少所需导出（FR-063）时以另一个专用退出码退出（`SERVE_REFUSED_EXIT`，同样两处同值由测试钉住）；门户把它与「预览目录核对不通过」同样按拒绝处理：不退避重启，记链接事件 `hosted_service_refused`，`hosted_service_failed` 告警每个冷却期（10 分钟）只发一次，冷却内代理反复 `register` 只记事件、不再告警；两条拒绝路径的恢复不同：门户侧「预览目录核对不通过」时不留运行状态，目录改好后下一次 `register` 立即起服务，不必等冷却；服务自己以拒绝退出码退出的，冷却内不再拉起，满 10 分钟后下一次 `register` 才重起。门户还要求链接记录里的预览目录就是 `<工作区根>/preview`，否则同样拒绝。拒绝告警的冷却记录在链接收回、到期或清理时清掉。场景自己声明的托管命令同样受这两个退出码约定约束：以 3 退出视为链接已结束、以 4 退出视为拒绝启动，其余非零退出按意外退出处理。
 - **停止**：链接收回、到期、清理时先 SIGTERM，5 秒未退出再 SIGKILL，并确认端口已释放（仍可连通则发 `stop_failed` 告警）；门户退出时停掉全部托管服务。
 
 ### 4.14 宿主动作（`core/actions.ts`）
@@ -1073,9 +1079,9 @@ pause(link, reason):
 只在 `preview_proxy` 开启时装配（路由表启动时建一次，故需重启生效）。密钥解析见 §4.10。
 
 - **路径**：取请求目标的原始路径（未解码、保留尾斜杠），去掉 `/pv/<预览密钥>` 前缀后原样转发，查询串原样附上；剩余为空时 GET/HEAD 302 到 `./<预览密钥>/`，POST 转发到 `/`。
-- **请求头**：去掉逐跳头与 `Connection` 里点名的头，去掉 `X-Real-IP`、`X-Forwarded-*`、`Forwarded`、`Cookie`、`Authorization`；`Host` 与 `Origin` 原样（预览服务按两者核对同源写回）；`Referer` 同源且在本预览下时去掉前缀后转（prd 预览服务按它定位写回哪一页），否则不转（对话页地址里的令牌不进预览服务）。
+- **请求头**：去掉逐跳头与 `Connection` 里点名的头，去掉 `X-Real-IP`、`X-Forwarded-*`、`Forwarded`、`Cookie`、`Authorization`；另去掉 `Referer`（预览服务用不到；对话页地址里的令牌不进预览服务）；`Host` 与 `Origin` 原样（预览服务按两者核对同源写回）。
 - **请求体**：GET/HEAD 不带；POST 流式转发，上限 `PREVIEW_MAX_BODY` = 32 MiB，与 `scenarios/prd/tools/serve.mjs` 的 `MAX_BODY` 同值（测试钉住）；声明长度超限直接 413，分块超限中止上游并 413。
-- **响应**：状态码与非逐跳响应头透传，正文流式；去掉 `Set-Cookie`、`Service-Worker-Allowed`、`Clear-Site-Data`（预览页与对话页同源，预览服务不得替门户站点写 cookie、扩大 Service Worker 作用域或清站点数据）；加 `Referrer-Policy: same-origin`。
+- **响应**：状态码与非逐跳响应头透传，正文流式；去掉 `Set-Cookie`、`Service-Worker-Allowed`、`Clear-Site-Data`（预览页与对话页同源，预览服务不得替门户站点写 cookie、扩大 Service Worker 作用域或清站点数据）；加 `Referrer-Policy: same-origin`（预览地址带密钥，跨站不带出去）。
 - **失败**：连不上、尚未响应即断开、套接字空闲 60 秒，回 502；已开始响应后出错则断开连接。客户端断开时中止上游请求。
 - **托管服务**：开启时 `{allow_cidrs}` 只有回环，`serve.mjs` 对外只剩经门户的这条路；`serve.mjs` 里按来源判断的只有这一处（写回须来自放行网段，回环只读放行），写回经门户到达时来源是 127.0.0.1，所以回环必须在放行网段里。
 
@@ -1163,6 +1169,8 @@ Invariant 8: 对方不能冒充管理员或系统
 | 往来文件的存放位置：有 `dir` 或 `project` 参数的场景（含 prd），新链接的往来文件改存所选项目目录的 `.tmp/transfer/`，不再放 `data/`；代理收到的附件路径由相对 `../inbox/…` 变为绝对路径；管理台删除往来文件时同时清除项目目录里的那一份 | 用这些场景的管理员与代理（私有场景 ic-regs、guided-testing 不在仓库里，由其作者按需声明 `transfer_dir`） | 不兼容（新链接立即生效；已有链接与没有目录参数的场景照旧存 `data/`、不迁移） | — | 2026-11-30 | weidwonder（任务书拍板） |
 | **兼容结论（其余）：本仓库不改变任何既有可观察行为。** 本仓库不修改 remote-testing、skills-repo；dwclaude 只作为上游依赖其已实现、未合入的新参数（只读使用 spec，本仓库不修改 dwclaude）。dwclaude 自身登记的两项兼容取舍（托管实例追加说明并存判定、带入站放行条目的状态推导与 stop 收割）由其拍板人负责，不属本仓库 | — | 无兼容取舍 | — | — | 2026-11-28 | me |
 | **2026-11-30 彻底删除：新增能力，不改变既有可观察行为。** 已收回、已过期、已清理、准备失败的链接此前只能在一览里按保留天数隐藏、数据一直留在磁盘；现在多了删除入口，不点就与以前一样。新增的可观察变化只有：被彻底删除的链接的旧令牌得到 410（此前没有「被删除」这种状态）；一览行与详情多 `status`、`actions.purge` 字段 | 管理台与管理接口调用方（只有管理员本人） | 无兼容取舍 | — | 2026-11-30 | weidwonder |
+| prd 预览服务的写回协议：POST `save` 由写盘改为 410 `protocol_replaced`，写回改走 `/__anno/*`；服务启动多一个必填参数 `--dw-prd`；转给预览服务的请求不再带 Referer | 只有内嵌旧框架（没有批注框架分区标记、不会被换上当前框架）的原型页还会发 `save`；dw-prd 4.1.0 起框架已改用 `/__anno/*`，改动前 prd 预览的批注实际写不回 | 不兼容（旧框架页写不回，须用当前 dw-prd 重建原型；不保留 `save`） | — | 2026-12-09 | weidwonder（任务书授权按「无生产者即删」判断） |
+| **2026-12-09 预览独立主机：新增能力，不改变既有可观察行为。** `preview_public_base` 缺省空串，没配时预览地址与 Host 处理与之前一致（AC-083） | 管理员本人 | 无兼容取舍 | — | 2026-12-09 | weidwonder（任务书） |
 | **2026-12-08 受信反向代理与预览经门户转发：新增能力，不改变既有可观察行为。** 两个新配置键缺省关闭（`trusted_proxies: []`、`preview_proxy: false`），关闭时来源 IP、预览地址、`{allow_cidrs}`、端口池自检、派发参数、路由表与任务书与之前一致（AC-080、AC-081 钉住）。新增的可观察变化只有：新链接的链接记录多 `preview_key`（管理接口的 `link` 对象随之多这个字段）；只有开启 `preview_proxy` 时，老链接在门户启动时补写 `preview_key` | 管理员本人 | 无兼容取舍 | — | 2026-12-08 | weidwonder（任务书） |
 
 ### 8.2 替换清单
@@ -1186,6 +1194,9 @@ Invariant 8: 对方不能冒充管理员或系统
 | 测试装配直接读仓库的 `scenarios/` 目录 | 测试夹具（`tests/helpers/portalEnv.ts`） | 把 prd 复制进临时场景目录再装配 | 已改写 | — |
 | `core/vars.ts` 的 `previewBase` 与 `core/agent.ts` 的 `previewUrl`（两处各拼一次端口地址） | 函数 | `core/vars.ts#previewUrl`（模板变量、register、管理台详情共用，FR-061） | 已删除 | — |
 | `http/router.ts` 的 `remoteIp` | 函数 | `http/router.ts#clientIp`（FR-060） | 已删除 | — |
+| `serve.mjs` 的整页写回（HEAD `""` 取 `x-proto-version`、POST `save` 带 `If-Match`、409 回整页、按 Referer 定位页面）与自带的原子写 | 场景工具协议与实现 | `/__anno/status|sync|ask`，合并与写盘调用 dw-prd 的 `writeAnnotations`（FR-063） | 已删除；`save` 只回 410 | — |
+| `http/client/preview.ts` 的 `previewReferer`（把本预览下的 Referer 去掉前缀后转给预览服务） | 函数 | Referer 一律不转（预览服务不再按 Referer 定位页面，§4.18） | 已删除 | — |
+| `tests/fixtures/dw-prd/proto.html`、`sequence.json`（旧框架页与整页写回请求序列） | 测试夹具 | `tests/fixtures/dw-prd/prototype.html` 与 dw-prd 快照 `tests/fixtures/dw-prd/skill/` | 已删除 | — |
 
 ### 8.3 数据迁移
 
@@ -1311,7 +1322,9 @@ stateDiagram-v2
 | AC-075 | 往来文件存放目录：`transfer_dir` 声明、缺省（dir 或 project 参数）、回落（无目录参数）三种解析各有断言；对方上传落「收到」、代理 `send-file` 与超长回复落「发出」，同名追加序号不覆盖，同内容重复上传只存一份，`data/` 与工作区 `inbox/` 里没有本体；落在 `data/`、`scenarios/` 内（含符号链接绕入）、不存在、不是目录一律拒绝且不建目录；目录被换成指向外部的符号链接或项目目录消失时上传与 `send-file` 返回 507 `transfer_unavailable`、不向对方暴露路径、不回落、事件记录留 `transfer_error`；代理只读范围含该链接的 transfer 目录、不含整个 `transfer_dir`；清理工作区不删往来文件；没有目录参数的场景与旧文件记录（无 `path`）照旧在 `data/` 存取并可下载；git 仓库未忽略 `.tmp/` 时链接记录带 `git_unignored`；普通目录复制工作区时跳过 `.tmp/transfer`；加载期拒绝引用未声明参数、非 `{param:<键>}` 占位符、相对路径的 `transfer_dir`。 | FR-057、FR-017 |
 | AC-076 | 彻底删除单条：`active`、`preparing` 一律 409 且链接目录、工作区、端口登记原样，不存在 404；`revoked`、`expired`、`cleaned`、`prepare_failed` 删除后 `links/<id>/` 与 `workspaces/<id>/`（含克隆、收件、预览）不存在、`ports.json` 里没有该链接、其他链接不受影响；该令牌访问得到 410 与固定文字 T03（从没有过的令牌仍 401），令牌散列写入 `purged-tokens.json` 且不含令牌原文，重启后仍判为已删除；一览与详情不再出现该链接，重复删除 404；全局 `events.log` 追加一行 `link_purged`（链接编号、给谁、管理员名），原有内容不动；`scenario-data/` 与项目目录里的文件不删，含 transfer 目录里的往来文件本体（有 transfer 目录的链接删除后「收到」「发出」文件仍在，含同内容去重共用的本体），没有目录参数的场景存在 `data/` 里的往来文件随链接一起删；仍有会话时先停会话、托管服务与宿主动作再删，会话停不下来 409 且什么都不删、下一次重试成功；`links.purge` 抛错（注入）时链接转 `cleaned`、撤销收回与延期 409、详情 `actions.purge` 仍为真、事件日志记 `purge_failed`、再删成功；`cleaned` 链接单条与批量都可删；令牌清单损坏时未知令牌仍 401（不是 500）、已删令牌连发不变 429、并发删除两条的令牌散列都落盘（含冷启动首次加载清单时并发）；非法链接编号 404。 | FR-058 |
 | AC-079 | 受信反向代理：名单内对端带合法 `X-Real-IP` 时链接记录的来源是该值，带非法值或不带时是对端；名单为空（缺省）时任何 `X-Real-IP` 都被忽略、换头不能绕过失败限流；IP 锁按 `X-Real-IP` 判定（不符 403 与 T02）；不存在令牌的失败计数按 `X-Real-IP` 分来源（同一来源第 21 次 429，另一来源仍 401）；自测链接经代理（带 `X-Real-IP`，即使写成 127.0.0.1）403 与 T11、本机直连可用；配置校验拒绝主机名、越界前缀与非数组，`trusted_proxies` 重载即生效。 | FR-060 |
-| AC-080 | 预览经门户转发：开启时 `register` 返回与管理台详情都是 `<public_base>/pv/<预览密钥>/`（密钥 32 位 base64url），详情带 `preview_via_portal`（关闭时没有）；`GET /pv/<密钥>/` 得预览根页，不带尾斜杠的 GET/HEAD 302 到 `./<密钥>/`（保留查询串）；HEAD 透传 `x-proto-version`；POST `save` 带 If-Match 与同源 Referer 写回 Referer 指向的页面，版本不符 409 透传，`save?v=` 不带 If-Match 写回成功，跨站 Origin 被预览服务拒绝 403；请求体超过 32 MiB（声明长度或分块发送）413；不存在的密钥 404 `not_found` 并与不存在的令牌共用来源 IP 失败计数（超限 429），有效密钥不受影响；IP 锁不符 403（T02）；预览服务停了 502；收回后 410（T03）；转发给预览服务的请求不含 Cookie、Authorization、`X-Real-IP`、`X-Forwarded-*`、`Forwarded` 与对话页 Referer，路径与查询串、`Host` 原样，本预览下的 Referer 去掉前缀；响应不含 `Set-Cookie`、`Service-Worker-Allowed`、`Clear-Site-Data`；自测链接经代理（带转发头）访问 `/pv/` 得 403 T11；`/pv/` 响应带 `Referrer-Policy: same-origin`（盖过预览服务的），`/l/` 响应带 `no-referrer`；端口池锚点缺失时开启的门户仍判就绪、不记 `port_pool_missing`、派发 `allow_inbound` 为空，`check-firewall` 退出码 0；没有 `preview_key` 的链接在门户启动后补上且可按密钥查到；`{preview_url}` 与 `{allow_cidrs}` 开启时分别是 `/pv/` 地址与回环网段。关闭（缺省）时 `/pv/<密钥>/` 404、预览地址是 `<public_base 的协议与主机>:<预览端口>/`、`{allow_cidrs}` 与 `/l/` 响应头不变、新链接照样有预览密钥；`preview_proxy` 改动重载时被忽略并列入 ignored；转发请求体上限与 `serve.mjs` 的 `MAX_BODY` 同值。 | FR-061 |
+| AC-080 | 预览经门户转发：开启时 `register` 返回与管理台详情都是 `<public_base>/pv/<预览密钥>/`（密钥 32 位 base64url），详情带 `preview_via_portal`（关闭时没有）；`GET /pv/<密钥>/` 得预览根页，不带尾斜杠的 GET/HEAD 302 到 `./<密钥>/`（保留查询串）；子目录原型页经转发写回见 AC-082；跨站 Origin 被预览服务拒绝 403；请求体超过 32 MiB（声明长度或分块发送）413；不存在的密钥 404 `not_found` 并与不存在的令牌共用来源 IP 失败计数（超限 429），有效密钥不受影响；IP 锁不符 403（T02）；预览服务停了 502；收回后 410（T03）；转发给预览服务的请求不含 Cookie、Authorization、`X-Real-IP`、`X-Forwarded-*`、`Forwarded` 与 Referer（含本预览下的），路径与查询串、`Host` 原样；响应不含 `Set-Cookie`、`Service-Worker-Allowed`、`Clear-Site-Data`；自测链接经代理（带转发头）访问 `/pv/` 得 403 T11；`/pv/` 响应带 `Referrer-Policy: same-origin`（盖过预览服务的），`/l/` 响应带 `no-referrer`；端口池锚点缺失时开启的门户仍判就绪、不记 `port_pool_missing`、派发 `allow_inbound` 为空，`check-firewall` 退出码 0；没有 `preview_key` 的链接在门户启动后补上且可按密钥查到；`{preview_url}` 与 `{allow_cidrs}` 开启时分别是 `/pv/` 地址与回环网段。关闭（缺省）时 `/pv/<密钥>/` 404、预览地址是 `<public_base 的协议与主机>:<预览端口>/`、`{allow_cidrs}` 与 `/l/` 响应头不变、新链接照样有预览密钥；`preview_proxy` 改动重载时被忽略并列入 ignored；转发请求体上限与 `serve.mjs` 的 `MAX_BODY` 同值。 | FR-061 |
+| AC-082 | prd 预览服务批注协议（`tests/integration/serve-tool.test.ts` 以 dw-prd 快照真跑）：发出的原型页带当前框架、序号戳与按深度取值的 `anno-base`（根层 `./`、`/sub/b.html` 与 `/sub/deep` 为 `../`、`/sub/deep/` 为 `../../`），只有一个（dw-prd 不写时服务自己写），磁盘不变，非原型原样；`status` 的字段、版本是磁盘哈希、`canEditAll` 为假、没有代理接口时 `askAi` 为假、页面不存在或越界 404；`sync` 写进批注块并署名、来源地址取自连接、重复提交无变化；基于旧版本的提交与别人的批注合并、改删别人的列入 `denied` 且不生效；`page` 指向子目录页时只写那一页、事件各自去重；非原型 403、非 JSON 或数据不合法 400、未署名 400、超过 32 MiB 413，文件都不变且不留锁文件；并发 6 个同步编号不重复；`save` 410、`wait` 404；来源网段外与跨站写 403；写回去抖、重试与 410 不重试；`ask` 立即上报并取消去抖中的写回事件、门户已合并时 `alreadyQueued` 为真、上报失败 502、没有代理接口 404；缺 `--dw-prd` 退出码 2、载不进以拒绝启动的退出码退出。经门户（`tests/integration/public-proxy.test.ts`）：子目录页 `/pv/<密钥>/sub/b.html` 发出的页面带 `../`，从中切出的 `anno.js` 算出接口前缀 `/pv/<密钥>/` 与 `page=/sub/b.html`，按它 `status`、`sync` 写回落在该页、`ask` 的事件进该链接队列。 | FR-063 |
+| AC-083 | 预览独立主机：配 `preview_public_base` 后 `register`、管理台详情、`{preview_url}` 都用它；`Host` 为预览主机（大小写、443 端口不计）时 `/pv/` 200、`/l/` 404，`Host` 为门户主机或其他时 `/pv/` 404、`/l/` 照常；重载去掉该键后不再按 `Host` 限制、地址回到 `public_base`；配置校验拒绝非 http(s) URL；与 `public_base` 同主机时不限制。 | FR-064 |
 | AC-081 | 公网预览说明：开启时代理收到的任务书以「通用说明 + 公网预览一节」开头，该节位于「## 产物与预览」之后、端口变量已渲染，通用说明不含预览密钥；关闭时任务书以原样渲染的通用说明开头、没有「## 公网预览」；该节只用 `{preview_port}` 一个模板变量；核心文本目录缺 `preamble-public-preview.md` 时门户拒绝启动。 | FR-062 |
 | AC-077 | 批量彻底删除：`statuses` 为空、非数组或含 `active`、`preparing` 等四种之外的值一律 422 且什么都不删；`ids` 钉住范围（状态在集合内但不在名单里的不删，进行中的即使写进名单也不删）；单条失败（会话停不下来）进 `failed` 并带原因、保持原样，其余照常删除；每条成功各留一行 `link_purged`；对空集合返回两个空清单。 | FR-059 |
 | AC-078 | 管理台彻底删除（冒烟）：详情页「彻底删除」按钮（危险样式）只在 `actions.purge` 为真时出现，确认层写明会删除的内容、不会删除的内容与「删除后无法恢复」，取消不调接口，确认调 `DELETE /links/<id>` 并回一览；一览「清除已结束的链接…」按钮在有已结束、已清理或准备失败的行时出现、「已过期 / 已收回」视图总有；弹层默认一个都不勾，按状态（已收回、已过期、已清理、准备失败）勾选，名单只含勾选状态的链接（含一览里已隐藏的），确认按钮显示条数，确认只提交名单内的状态与编号，全部成功关弹层并刷新一览，有失败的留在弹层里列出原因。 | FR-058、FR-059 |
@@ -1398,7 +1411,7 @@ PowerShell 里把 %COMPUTERNAME% 换成 $env:COMPUTERNAME，其余不变。
 - `scenario.json`：`title: PRD 与原型对话`、`summary: 产品经理和代理对话，写出 PRD 与可点击原型`、卡片文案取自原型（说明、产物：PRD 文档、可点击原型、批注与处理记录；注意事项：求助收件箱、对方只能通过链接里的指引对话、有效期内可隔天续用）、参数 `project`（项目，`type: dir`、`roots: ["~/projects"]`、`git: optional`）与 `branch`（分支，依赖 project，所选目录是 git 仓库时才出现并必填）、工作区 `git-clone`、`runner.model: sonnet`、`access.ro: ["{scenario_dir}/tools"]`、`deliverables: ["docs/spec/**", "docs/index.md"]`、`merge_hint`：「代理只改了文件；合回前请逐个看改动清单，PRD 与原型应只落在 docs/ 下，其他类型的改动需要你确认」。
 - `instruction.md`：代理的工作——在 `{repo}` 用技能 `/dw-prd` 澄清需求、成稿、出 HTML 原型；技能的绝对路径取自 `{skills_dir}`（读 `SKILL.md` 按路径执行，不依赖座位的技能挂载）；**覆盖技能里与本场景冲突的两句**：预览不用 `preview.mjs serve`（它只听回环），代理也不自己起预览服务——把原型写到 `{preview_dir}` 后 `register` 登记，由门户按场景 `hosted_service` 托管并在 `{preview_url}` 提供；评审门期间**不停预览**（对方需要持续看到当前版本）。PRD 在落盘确认门之前只放预览副本目录 `{preview_dir}`，不写进 `docs/`；定稿后写入 `docs/spec/`。每个回合开始用 `register` 返回的可达性判断预览是否可访问（不自己探测端口），持续不可达用 `ask` 请管理员处理、不循环 `register`；`{preview_dir}` 必须是工作区内的普通目录；先用技能检查有无未回复的批注并处理；PRD 定稿后 `send-file` 发给对方；**不使用 git，不提交**；联网调研与否（允许读公开资料，不上传项目内容）；边界一节逐条重述守则的项目相关含义；是否建议管理员合回在回复里告诉对方「成果会由管理员确认后合入」，不承诺时间。
 - `client.md`：「用户是产品经理，说业务话；原型链接给用户请他在浏览器里打开并直接在页面上写批注」。
-- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块，无依赖）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②遵循 dw-prd 页面批注层契约（页面在 http 下对相对路径 `save` 发 POST，请求头 `If-Match` 带版本，对 `""` 发 HEAD 取响应头 `x-proto-version`），写回原子写；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用接口地址与密钥调用 `POST /agent/events`（托管运行时取环境变量 `PORTAL_AGENT_API` 与 `PORTAL_AGENT_KEY`，且不再读任何 agent.json；手工运行时才按 `--agent-config`、`PORTAL_AGENT_CONFIG`、向上查找 `.portal/agent.json` 的顺序找）（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；⑤只由门户按 `hosted_service` 托管拉起，前台运行，不后台化、不写 pid 文件，收到终止信号时干净退出；自检发现链接已结束（定期问门户，401/410）时以固定退出码退出，门户不把它当意外退出；`--root` 真实路径在工作目录之外时以另一个固定退出码拒绝启动，门户按拒绝处理（§4.13）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
+- `tools/serve.mjs`：监听局域网的原型预览服务（Node 内置模块；发页面、合并与写盘调用 `--dw-prd` 指定的 dw-prd `preview.mjs`，prd 场景取 `{skills_dir}/dw-prd/scripts/preview.mjs`）：①只服务 `--root` 目录内的 html 与静态资源，路径防护同 §4.9；②批注协议 `/__anno/*` 与 dw-prd 同语义，原型页带 `anno-base` 前缀（FR-063）；③写请求校验 `Origin` 与 `Host` 同源，且来源 IP 必须在 `--allow-cidr` 内；④写回成功后，等 20 秒无新写回，用接口地址与密钥调用 `POST /agent/events`（托管运行时取环境变量 `PORTAL_AGENT_API` 与 `PORTAL_AGENT_KEY`，且不再读任何 agent.json；手工运行时才按 `--agent-config`、`PORTAL_AGENT_CONFIG`、向上查找 `.portal/agent.json` 的顺序找）（标题「页面批注」，去重键为文件相对路径，文字不含批注内容，写「原型 <文件> 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作」）；「让 AI 调整」立即上报（标题「让 AI 调整」，同一去重键，FR-063）；⑤只由门户按 `hosted_service` 托管拉起，前台运行，不后台化、不写 pid 文件，收到终止信号时干净退出；自检发现链接已结束（定期问门户，401/410）时以固定退出码退出，门户不把它当意外退出；`--root` 真实路径在工作目录之外时以另一个固定退出码拒绝启动，门户按拒绝处理（§4.13）。该工具与 dw-prd 的批注层契约需同步维护，是 prd 场景的一部分，不在核心里。
 
 ## 附录 E：全局说明（`core-text/global-instructions.md` 的源）
 

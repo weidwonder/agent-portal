@@ -10,7 +10,7 @@ export const PREVIEW_MAX_BODY = 32 * 1024 * 1024
 const UPSTREAM_IDLE_MS = 60_000
 
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'])
-/** 不转给预览服务的请求头：来源相关的转发头（另有全部 x-forwarded-*）与凭据（预览服务用不到）；referer 另行改写。 */
+/** 不转给预览服务的请求头：来源相关的转发头（另有全部 x-forwarded-*）、凭据与 Referer（预览服务都用不到；Referer 可能带着对话页地址里的令牌）。 */
 const DROP_REQUEST = new Set(['x-real-ip', 'forwarded', 'cookie', 'authorization', 'referer'])
 const dropRequest = (k: string): boolean => DROP_REQUEST.has(k) || k.startsWith('x-forwarded-')
 /** 不转回对方的响应头：预览页与对话页同源，预览服务不得替门户的站点写 cookie、扩大 Service Worker 作用域或清站点数据。 */
@@ -21,19 +21,6 @@ const TOO_LARGE = json(413, { error: 'too_large' })
 
 const connectionTokens = (v: string | string[] | undefined): Set<string> =>
   new Set((Array.isArray(v) ? v.join(',') : v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
-
-/**
- * 把同源的 Referer 改写成预览服务视角的地址：去掉 /pv/<预览密钥> 前缀。
- * prd 预览服务按 Referer 定位写回的是哪个页面；不同源或不在本预览下的 Referer 不转（也就不把对话页地址里的令牌带给预览服务）。
- */
-export function previewReferer(ref: string | undefined, host: string | undefined, prefix: string): string | undefined {
-  if (!ref || !host) return undefined
-  let u: URL
-  try { u = new URL(ref) } catch { return undefined }
-  if (u.host !== host) return undefined
-  if (u.pathname !== prefix && !u.pathname.startsWith(prefix + '/')) return undefined
-  return u.protocol + '//' + u.host + (u.pathname.slice(prefix.length) || '/') + u.search
-}
 
 class BodyLimit extends Transform {
   private n = 0
@@ -52,7 +39,7 @@ function responseHeaders(h: IncomingHttpHeaders): Record<string, string> {
     if (v === undefined || HOP_BY_HOP.has(k) || drop.has(k) || DROP_RESPONSE.has(k)) continue
     out[k] = Array.isArray(v) ? v.join(', ') : v
   }
-  // 预览页的写回靠同源 Referer 找页面；跨站时不带地址。
+  // 预览地址带访问密钥：跨站时不带地址出去。
   out['referrer-policy'] = 'same-origin'
   return out
 }
@@ -62,14 +49,12 @@ function responseHeaders(h: IncomingHttpHeaders): Record<string, string> {
  * 透传状态码与非逐跳响应头；Host 原样带上（预览服务按它核对同源）。
  * 请求体超过 PREVIEW_MAX_BODY 回 413；连不上、尚未响应就断开或空闲超时回 502。
  */
-export function forwardPreview(port: number, req: RouteRequest, path: string, prefix: string): Promise<RouteResponse> {
+export function forwardPreview(port: number, req: RouteRequest, path: string): Promise<RouteResponse> {
   const declared = Number(req.headers['content-length'])
   if (Number.isFinite(declared) && declared > PREVIEW_MAX_BODY) { req.body.resume(); return Promise.resolve(TOO_LARGE) }
   const drop = connectionTokens(req.headers.connection)
   const headers: Record<string, string> = {}
   for (const [k, v] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(k) && !drop.has(k) && !dropRequest(k)) headers[k] = v
-  const ref = previewReferer(req.headers.referer, req.headers.host, prefix)
-  if (ref) headers.referer = ref
 
   return new Promise((resolve) => {
     let settled = false

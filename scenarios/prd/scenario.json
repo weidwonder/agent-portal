@@ -49,6 +49,7 @@
     "command": [
       "{node_path}", "{scenario_dir}/tools/serve.mjs",
       "--root", "{preview_dir}", "--port", "{preview_port}",
+      "--dw-prd", "{skills_dir}/dw-prd/scripts/preview.mjs",
       "--allow-cidr", "{allow_cidrs}"
     ]
   },

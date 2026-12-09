@@ -13,6 +13,8 @@ export interface PortalConfig {
   trusted_proxies: string[]
   /** 开启时预览经客户端监听 /pv/<预览密钥>/ 由门户转发，不再对外开放预览端口。缺省 false；需重启生效。 */
   preview_proxy: boolean
+  /** 开启 preview_proxy 时预览地址用的公网基址；空串（缺省）等于 public_base。主机与 public_base 不同时 /pv/ 只认这个主机、/l/ 不认它。重载即生效。 */
+  preview_public_base: string
   admin: { display_name: string; password_hash: string }
   runner: {
     default: Extract<RunnerKind, 'dwc' | 'claude'>

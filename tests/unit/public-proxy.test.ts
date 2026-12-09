@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { loadConfig, reloadConfig } from '../../src/config/load.js'
-import { previewUrl, templateVars } from '../../src/core/vars.js'
+import { previewHostRole, previewUrl, templateVars } from '../../src/core/vars.js'
 import type { Core } from '../../src/core/context.js'
-import { PREVIEW_MAX_BODY, previewReferer } from '../../src/http/client/preview.js'
+import { PREVIEW_MAX_BODY } from '../../src/http/client/preview.js'
 import { clientIp } from '../../src/http/router.js'
 import { compileIpList, ipEntryProblem } from '../../src/util/iplist.js'
 import { createIds } from '../../src/util/ids.js'
@@ -52,14 +52,23 @@ async function setup(patch: Record<string, unknown> = {}) {
   return { tmp, path, base }
 }
 
-test('配置：trusted_proxies 缺省空、preview_proxy 缺省 false；非法值报错', async () => {
+test('配置：trusted_proxies 缺省空、preview_proxy 缺省 false、preview_public_base 缺省空串；非法值报错', async () => {
   const s = await setup()
   try {
     const r = loadConfig(s.path)
     assert.ok('config' in r, JSON.stringify(r))
     assert.deepEqual(r.config.trusted_proxies, [])
     assert.equal(r.config.preview_proxy, false)
+    assert.equal(r.config.preview_public_base, '')
   } finally { await s.tmp.cleanup() }
+  for (const [v, ok] of [['https://pv.example.com', true], ['', true], ['pv.example.com', false], ['ftp://pv.example.com', false], [3, false]] as const) {
+    const c = await setup({ preview_public_base: v })
+    try {
+      const r = loadConfig(c.path)
+      assert.equal('config' in r, ok, String(v))
+      if (!ok && 'error' in r) assert.match(r.error.join(), /preview_public_base: 必须是/)
+    } finally { await c.tmp.cleanup() }
+  }
   const bad = await setup({ trusted_proxies: ['10.14.0.1', 'portal.example.com', '10.0.0.0/40'], preview_proxy: 'yes' })
   try {
     const r = loadConfig(bad.path)
@@ -74,14 +83,15 @@ test('配置：trusted_proxies 缺省空、preview_proxy 缺省 false；非法�
   try { const r = loadConfig(notArray.path); assert.ok('error' in r); assert.match(r.error.join(), /trusted_proxies: 必须是/) } finally { await notArray.tmp.cleanup() }
 })
 
-test('重载：trusted_proxies 立即生效，preview_proxy 需重启（沿用旧值并列入 ignored）', async () => {
+test('重载：trusted_proxies 与 preview_public_base 立即生效，preview_proxy 需重启（沿用旧值并列入 ignored）', async () => {
   const s = await setup()
   try {
     const first = loadConfig(s.path)
     assert.ok('config' in first)
-    await writeFile(s.path, JSON.stringify({ ...s.base, trusted_proxies: ['10.14.0.1'], preview_proxy: true }))
+    await writeFile(s.path, JSON.stringify({ ...s.base, trusted_proxies: ['10.14.0.1'], preview_proxy: true, preview_public_base: 'https://pv.example.com' }))
     const r = reloadConfig(s.path, first.config)
     assert.deepEqual(r.config.trusted_proxies, ['10.14.0.1'])
+    assert.equal(r.config.preview_public_base, 'https://pv.example.com', 'preview_public_base 重载即生效')
     assert.equal(r.config.preview_proxy, false)
     assert.deepEqual(r.ignored, ['preview_proxy'])
   } finally { await s.tmp.cleanup() }
@@ -106,19 +116,31 @@ test('预览密钥：24 字节随机的 base64url（192 位），与令牌各自
 const link = (over: Partial<LinkRecord> = {}): LinkRecord =>
   ({ id: 'lk_1', preview_port: 7311, preview_key: 'KEY_abc-123', self_test: false, envelope_tag: 'tag', params: {}, ...over }) as unknown as LinkRecord
 
-test('预览地址：关闭时与现状一致（public_base 主机 + 预览端口），开启时 /pv/<预览密钥>/', () => {
-  const off = { public_base: 'http://192.168.50.20:7300', preview_proxy: false }
+test('预览地址：关闭时与现状一致（public_base 主机 + 预览端口），开启时 /pv/<预览密钥>/，基址取 preview_public_base（空串取 public_base）', () => {
+  const off = { public_base: 'http://192.168.50.20:7300', preview_proxy: false, preview_public_base: 'https://pv.example.com' }
   assert.equal(previewUrl(off, link()), 'http://192.168.50.20:7311/')
   assert.equal(previewUrl(off, link(), '/docs/a.html'), 'http://192.168.50.20:7311/docs/a.html')
-  const on = { public_base: 'https://portal.example.com/', preview_proxy: true }
+  const on = { public_base: 'https://portal.example.com/', preview_proxy: true, preview_public_base: '' }
   assert.equal(previewUrl(on, link()), 'https://portal.example.com/pv/KEY_abc-123/')
   assert.equal(previewUrl(on, link(), 'proto.html'), 'https://portal.example.com/pv/KEY_abc-123/proto.html')
   assert.throws(() => previewUrl(on, link({ preview_key: undefined })), /preview_key/)
+  const pv = { ...on, preview_public_base: 'https://pv.example.com/' }
+  assert.equal(previewUrl(pv, link(), 'sub/a.html'), 'https://pv.example.com/pv/KEY_abc-123/sub/a.html')
+})
+
+test('预览独立主机的 Host 判定：没配或与 public_base 同主机时不限制；否则按 Host 分预览主机与其他（大小写、80/443 端口不计）', () => {
+  const same = { public_base: 'https://portal.example.com', preview_public_base: '' }
+  assert.equal(previewHostRole(same, 'pv.example.com'), null)
+  assert.equal(previewHostRole({ ...same, preview_public_base: 'https://portal.example.com:443/' }, 'portal.example.com'), null, '同一主机')
+  const split = { ...same, preview_public_base: 'https://pv.example.com' }
+  assert.equal(previewHostRole(split, 'pv.example.com'), 'preview')
+  assert.equal(previewHostRole(split, 'PV.example.com:443'), 'preview')
+  for (const h of ['portal.example.com', '192.168.50.20:7300', 'pv.example.com:8443', 'evil.example', '', undefined]) assert.equal(previewHostRole(split, h), 'other', String(h))
 })
 
 function core(cfg: Record<string, unknown>): Core {
   return {
-    cfg: () => ({ data_dir: '/data', public_base: 'http://192.168.50.20:7300', skills_dir: '/s', inbound: { cidrs: ['192.168.0.0/16', '10.20.0.0/24'] }, limits: { ask_cli_wait_seconds: 1 }, preview_proxy: false, ...cfg }),
+    cfg: () => ({ data_dir: '/data', public_base: 'http://192.168.50.20:7300', skills_dir: '/s', inbound: { cidrs: ['192.168.0.0/16', '10.20.0.0/24'] }, limits: { ask_cli_wait_seconds: 1 }, preview_proxy: false, preview_public_base: '', ...cfg }),
     nodePath: '/n', repoRoot: '/r', scenarioDir: (n: string) => '/sc/' + n,
   } as unknown as Core
 }
@@ -132,17 +154,7 @@ test('模板变量：关闭时 preview_url 与 allow_cidrs 不变；开启时 pr
   const on = templateVars(core({ preview_proxy: true, public_base: 'https://portal.example.com' }), link(), M)
   assert.equal(on.preview_url, 'https://portal.example.com/pv/KEY_abc-123/')
   assert.equal(on.allow_cidrs, '127.0.0.0/8 ::1/128')
-})
-
-test('Referer 改写：同源且在本预览下才转，去掉 /pv/<预览密钥> 前缀', () => {
-  const p = '/pv/KEY'
-  assert.equal(previewReferer('https://portal.example.com/pv/KEY/a/proto.html?x=1', 'portal.example.com', p), 'https://portal.example.com/a/proto.html?x=1')
-  assert.equal(previewReferer('http://10.0.0.5:7300/pv/KEY', '10.0.0.5:7300', p), 'http://10.0.0.5:7300/')
-  assert.equal(previewReferer('https://portal.example.com/l/TOKEN/chat', 'portal.example.com', p), undefined, '对话页地址（含令牌）不转')
-  assert.equal(previewReferer('https://portal.example.com/pv/KEYX/a.html', 'portal.example.com', p), undefined, '别的预览不转')
-  assert.equal(previewReferer('https://evil.example/pv/KEY/a.html', 'portal.example.com', p), undefined, '跨站不转')
-  assert.equal(previewReferer('not a url', 'portal.example.com', p), undefined)
-  assert.equal(previewReferer(undefined, 'portal.example.com', p), undefined)
+  assert.equal(templateVars(core({ preview_proxy: true, public_base: 'https://portal.example.com', preview_public_base: 'https://pv.example.com' }), link(), M).preview_url, 'https://pv.example.com/pv/KEY_abc-123/')
 })
 
 test('预览转发的请求体上限与 serve.mjs 的 MAX_BODY 同值', async () => {
