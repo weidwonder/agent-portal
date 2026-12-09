@@ -859,3 +859,14 @@ test('升级窗口：旧代码已写入回复（没有会话名）、没来得�
   await w.drive(id, 6)
   assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['回复1', '回复2'])
 }))
+
+test('已交付回合的结果：回合号小于本会话已交付号（已交付号记错了会话）且结束时间缺省，按本批回复交付', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('本批的回复', { afterMs: 5000 })
+  await say(w, id, '你好')
+  const running = await w.stores.turn.get(id)
+  await w.stores.turn.save(id, { ...running, round_before: 0, delivered_round: 3, delivered_session: 'fake-1' })
+  await w.drive(id, 6)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['本批的回复'])
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'round_already_delivered'))
+}))
