@@ -13,7 +13,7 @@ authority_refs:
 
 | 事项 | 为什么这期不做 |
 |---|---|
-| 删除旧 turn.json 的会话判定（`src/engine/turns.ts#deliveredRound` 里缺 `delivered_session` 的分支与 `noteLegacyReset`） | 保留理由：数据迁移未完成，升级前写下的 `turn.json` 没有会话名。到期：所有活跃链接的 `turn.json` 都带上 `delivered_session`（下一次发话或回合完成即补上），最迟 2027-01-31。到期动作：删分支与 `delivered_round_reset` 事件，缺字段按 0 处理，存档防重不再认没有会话名的旧记录；`deliveredRoundResult` 保留作防线（新格式走到即缺陷） |
+| 删除旧 turn.json 的会话判定（`src/engine/turns.ts#deliveredRound` 里缺 `delivered_session` 的分支、`noteLegacyReset`、`archivedReply` 里认没有会话名旧记录的一支） | 保留理由：数据迁移未完成，升级前写下的 `turn.json` 没有会话名。到期：所有活跃链接的 `turn.json` 都带上 `delivered_session`（下一次发话或回合完成即补上），最迟 2027-01-31。到期动作：删分支与 `delivered_round_reset` 事件，缺字段按 0 处理，存档防重不再认没有会话名的旧记录；`deliveredRoundResult` 保留作防线（新格式走到即缺陷） |
 | 直接 claude 运行器的启用 | 本机只允许 dwc；会话名 `claude-<n>` 是进程内计数、重启后重复，违反 `RunnerRef.name` 不得复用的约定，启用前须改；其沙箱强度取决于官方设置，启用前须对照官方文档核对旗标与设置键名 |
 | 管理员私下指导代理（对方看不到） | 原型只有「对方和代理都会看到」的插话 |
 | 原型增补项补进原型 | 登录页、设置、合回改动清单与确认层、重试、暂停、自测红条等以设计 §7.1 文字为准实现，需用户过目后补进原型 |
