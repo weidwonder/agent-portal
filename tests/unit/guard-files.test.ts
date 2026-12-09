@@ -127,4 +127,7 @@ test('核心文本加载：五份都在且含必要占位', async () => {
   for (const k of ['{{title_line}}', '{{scenario_hints}}', '{{expires_date}}', '{{base}}']) assert.ok(t.clientProtocolTpl.includes(k), k)
   assert.ok(t.clientHumanTpl.includes('{{url}}') && t.clientHumanTpl.includes('{{md_url}}'))
   assert.ok(!t.clientHumanTpl.includes('{{md_text}}'), '人看的页不放 AI 读的说明原文')
+  // 公网预览一节只用现有变量，不含预览密钥或令牌类变量（密钥只经 register 的返回值给到代理）
+  assert.ok(t.publicPreview.startsWith('## 公网预览') && t.publicPreview.includes('{preview_port}'))
+  assert.deepEqual([...new Set(t.publicPreview.match(/\{[a-z_.]+\}/g))], ['{preview_port}'])
 })

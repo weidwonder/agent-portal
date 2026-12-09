@@ -18,7 +18,7 @@ import { createSystemNotifier } from '../engine/sysnotify.js'
 import { createUsageGuard } from '../engine/usage.js'
 import { checkFirewall } from '../guard/firewall.js'
 import { withLink } from '../util/mutex.js'
-import { A, ensureGuardFiles, loadCoreTexts, verifyGuardFiles, type CoreTexts } from '../guard/texts.js'
+import { A, ensureGuardFiles, loadCoreTexts, verifyGuardFiles, withPublicPreview, type CoreTexts } from '../guard/texts.js'
 import { createRunnerRegistry, type RunnerRegistry } from '../runner/registry.js'
 import { nodeExec, type Exec } from '../runner/dwc.js'
 import { parseQuota, type SeatQuota } from '../runner/dwc-parse.js'
@@ -260,7 +260,9 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       if (!m) throw new Error('scenario not found: ' + link.scenario)
       const vars = templateVars(core, link, m)
       const actionList = renderActionList(m, vars.agent_cli)
-      const preamble = renderTemplate(coreTexts.preamble, vars)
+      const common = renderTemplate(coreTexts.preamble, vars)
+      // 经门户转发预览（公网）时才接上公网预览一节；关闭时通用说明逐字不变。
+      const preamble = cfg().preview_proxy ? withPublicPreview(common, renderTemplate(coreTexts.publicPreview, vars)) : common
       return { manifest: m, texts: { preamble: actionList ? preamble + '\n\n' + actionList : preamble, instruction: renderTemplate(await scenarioText(m.name, 'instruction.md'), vars) } }
     },
     async buildSpec(link, a) {

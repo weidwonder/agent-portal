@@ -3,8 +3,12 @@ import assert from 'node:assert/strict'
 import { request } from 'node:http'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { cp, rm } from 'node:fs/promises'
 import { createPortal } from '../../src/core/portal.js'
-import { T } from '../../src/guard/texts.js'
+import { templateVars } from '../../src/core/vars.js'
+import { renderTemplate } from '../../src/scenario/render.js'
+import { T, withPublicPreview } from '../../src/guard/texts.js'
+import { makeTmp } from '../helpers/tmpData.js'
 import { agentCli, drive, http, makeEnv, newLink, type Env, type NewLink } from '../helpers/portalEnv.js'
 
 const FAST = { restartDelaysMs: [30], maxRestarts: 2, termTimeoutMs: 3000, readyTimeoutMs: 8000 }
@@ -160,7 +164,16 @@ test('preview_proxy 开启：端口池不必装进防火墙，派发不带入站
     e.fake.reply('好')
     await http(e.client, 'POST', l.base + '/say', { body: '你好' })
     await drive(e, async () => e.fake.received.some((r) => r.kind === 'start'), { what: '起会话' })
-    assert.deepEqual(e.fake.received.find((r) => r.kind === 'start')?.spec?.allow_inbound, [])
+    const start = e.fake.received.find((r) => r.kind === 'start')
+    assert.deepEqual(start?.spec?.allow_inbound, [])
+    // 代理的通用说明接上公网预览一节（在「产物与预览」之后）
+    const core = e.portal.core
+    const vars = templateVars(core, (await core.stores.links.get(l.id))!, core.scenarios().get('prd')!)
+    const pre = withPublicPreview(renderTemplate(core.coreTexts.preamble, vars), renderTemplate(core.coreTexts.publicPreview, vars))
+    assert.ok(start?.text.startsWith(pre), '任务书以接上公网预览一节的通用说明开头')
+    assert.match(start!.text, /## 产物与预览[\s\S]*## 公网预览[\s\S]*register --path/)
+    assert.ok(start!.text.includes('端口号 `' + l.port + '`'), '公网预览一节里的端口变量已渲染')
+    assert.ok(!pre.includes((await disk(e, l.id)).preview_key), '通用说明（含公网预览一节）不含预览密钥')
     // 老链接（没有 preview_key）：门户重启时补上并持久化
     await e.portal.stop()
     const rec = await disk(e, l.id); delete rec.preview_key
@@ -185,5 +198,27 @@ test('preview_proxy 关闭（缺省）：没有 /pv/ 路由，预览地址仍是
     const r = await http(e.client, 'GET', '/pv/' + key + '/')
     assert.equal(r.status, 404); assert.deepEqual(r.json, { error: 'not_found' })
     assert.equal((await http(e.client, 'GET', l.base + '/messages')).headers.get('referrer-policy'), null)
+    // 代理的通用说明与现状逐字一致：没有公网预览一节
+    e.fake.reply('好')
+    await http(e.client, 'POST', l.base + '/say', { body: '你好' })
+    await drive(e, async () => e.fake.received.some((r) => r.kind === 'start'), { what: '起会话' })
+    const start = e.fake.received.find((r) => r.kind === 'start')!
+    const core = e.portal.core
+    const vars = templateVars(core, (await core.stores.links.get(l.id))!, core.scenarios().get('prd')!)
+    assert.ok(start.text.startsWith(renderTemplate(core.coreTexts.preamble, vars) + '\n\n'), '通用说明原样在前')
+    assert.ok(!start.text.includes('## 公网预览'))
   } finally { await e.close() }
+})
+
+test('核心文本缺 preamble-public-preview.md：门户拒绝启动', async () => {
+  const t = await makeTmp('core-text-missing')
+  try {
+    const dir = join(t.dir, 'core-text')
+    await cp(join(import.meta.dirname, '..', '..', 'core-text'), dir, { recursive: true })
+    await rm(join(dir, 'preamble-public-preview.md'))
+    const e = await makeEnv({ noLogin: true })
+    try {
+      await assert.rejects(createPortal({ config: { ...e.cfg, preview_proxy: true }, clock: e.clock, fakeRunner: e.fake, coreTextDir: dir, scenariosDir: join(e.tmp.dir, 'scenarios') }), /preamble-public-preview\.md/)
+    } finally { await e.close() }
+  } finally { await t.cleanup() }
 })

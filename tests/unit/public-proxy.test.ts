@@ -9,6 +9,7 @@ import { PREVIEW_MAX_BODY, previewReferer } from '../../src/http/client/preview.
 import { clientIp } from '../../src/http/router.js'
 import { compileIpList, ipEntryProblem } from '../../src/util/iplist.js'
 import { createIds } from '../../src/util/ids.js'
+import { withPublicPreview } from '../../src/guard/texts.js'
 import type { LinkRecord } from '../../src/types/link.js'
 import type { ScenarioManifest } from '../../src/types/scenario.js'
 import { makeTmp } from '../helpers/tmpData.js'
@@ -145,4 +146,11 @@ test('预览转发的请求体上限与 serve.mjs 的 MAX_BODY 同值', async ()
   const m = /const MAX_BODY = ([\d\s*]+)\n/.exec(src)
   assert.ok(m, 'serve.mjs 里找不到 MAX_BODY')
   assert.equal(PREVIEW_MAX_BODY, m[1].split('*').reduce((a, x) => a * Number(x.trim()), 1))
+})
+
+test('公网预览一节接在「## 产物与预览」之后、下一个二级标题之前；没有后续标题时接在末尾', () => {
+  const sec = '## 公网预览\n\n规则\n'
+  assert.equal(withPublicPreview('# 说明\n\n## 产物与预览\n\n1. 甲\n', sec), '# 说明\n\n## 产物与预览\n\n1. 甲\n\n## 公网预览\n\n规则\n')
+  assert.equal(withPublicPreview('## 产物与预览\n\n1. 甲\n\n## 其他\n\n乙\n', sec), '## 产物与预览\n\n1. 甲\n\n## 公网预览\n\n规则\n\n## 其他\n\n乙\n')
+  assert.equal(withPublicPreview('# 没有预览节\n', sec), '# 没有预览节\n\n## 公网预览\n\n规则\n')
 })
