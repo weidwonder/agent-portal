@@ -409,6 +409,58 @@ test('会话启动即失败（failed_to_start、未拿到会话 id）：重试�
   assert.equal(link.agent.session_name, 'fake-2'); assert.equal(link.agent.runner_failed, false)
 }))
 
+const LIMIT = "You've hit your 5-hour limit · resets 1:40am (America/New_York)"
+
+test('首个回合前会话失败（failed，非 failed_to_start）：每次重试都丢弃会话名重新选座；用尽后管理员重试同样按当时选座新起会话', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.failSessions(4, LIMIT)
+  await say(w, id, '你好')
+  await w.drive(id, 200)
+  const failed = await w.link(id)
+  assert.equal(failed.agent.runner_failed, true, '4 次都失败，重试用尽')
+  assert.equal(w.startCalls, 4, '每次重试都新起会话'); assert.equal(w.sendCalls, 0, '没有向失败的会话续聊')
+  assert.equal(failed.agent.session_name, undefined, '失败的会话名已丢弃'); assert.equal(failed.seat, undefined, '失败会话的席位已丢弃')
+  w.seatResult.value = 'seatB'
+  w.runner.reply('好的', { afterMs: 1000 })
+  await retryRunner({ stores: w.stores, engine: w.engine }, id)
+  assert.equal(w.startCalls, 5); assert.equal(w.sendCalls, 0)
+  assert.equal(w.runner.received.filter((r) => r.kind === 'start').at(-1)!.spec!.seat, 'seatB', '管理员重试按当时选座')
+  await w.drive(id, 2)
+  const link = await w.link(id)
+  assert.equal(link.seat, 'seatB'); assert.equal(link.agent.session_name, 'fake-5'); assert.equal(link.agent.turns, 1)
+  assert.equal((await visibleAgent(w, id)).at(-1)!.text, '好的')
+}))
+
+test('首个回合中取结果本身出错（会话可能仍在跑）：不丢会话名、不新起会话', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('慢回复', { afterMs: 60_000 })
+  await say(w, id, '你好')
+  w.runner.failPoll(1)
+  await w.engine.tick(id)
+  assert.equal((await w.link(id)).agent.start_failures, 1)
+  w.seatResult.value = 'seatB'
+  await w.drive(id, 8)
+  assert.equal(w.startCalls, 1, '没有并行起第二个会话')
+  const link = await w.link(id)
+  assert.equal(link.agent.session_name, 'fake-1'); assert.equal(link.seat, 'seatA')
+}))
+
+test('完成过回合的会话失败：重试在原席位续聊原会话，不重新选座（换席位会丢上下文）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('第一轮', { afterMs: 1000 })
+  await say(w, id, '开头')
+  await w.drive(id, 2)
+  assert.equal((await w.link(id)).agent.turns, 1)
+  w.runner.reply('不会交付', { afterMs: 60_000 })
+  await say(w, id, '第二句')
+  w.runner.failRunning(LIMIT)
+  w.seatResult.value = 'seatB'
+  await w.drive(id, 10)
+  assert.equal(w.startCalls, 1, '不新起会话'); assert.equal(w.sendCalls, 2, '第二句一次、重试续聊一次')
+  const link = await w.link(id)
+  assert.equal(link.seat, 'seatA'); assert.equal(link.agent.session_name, 'fake-1')
+}))
+
 test('会话在回合中消失：条目回到 pending，回合回到 idle，按失败计数重试', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   w.runner.reply('不会交付', { afterMs: 60_000 })

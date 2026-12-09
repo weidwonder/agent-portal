@@ -130,3 +130,10 @@ authority_refs:
 - 修复版本：未发布（分支 fix/stale-dwc-result）
 - 回归测试：tests/integration/turns.test.ts「dwc 恢复会话失败：round 加一但 ended_at 早于发话…」及三条正常投递用例；tests/unit/dwc-parse.test.ts「parseResult：done 带出 ended_at」
 - 测试样本：tests/fixtures/dwc/result-done.json（真实输出，带 ended_at）；旧结果输出样例按 2026-11-30 现场输出由桩 exec 复现
+
+### [2026-12-09] 会话从未完成过回合就失败后，重试一直固定在第一次选的席位上续聊（lk_2ea8cd2e）
+- 根因：起会话成功即把席位写进链接，之后只在链接没有席位时选座；失败后只认 `detail === 'failed_to_start'` 才丢会话名，而 dwc 解析把 detail 优先取为 `error_summary`，额度用尽的失败状态又是 `failed`，会话名与席位都没丢，重试走 send 续聊原会话。起会话成功还会清零重试计数，丢会话名后起了就失败的会话会无限重试（2026-11-28 那条修复同样受影响）。
+- 处理方案：运行器报告会话已结束（poll 得到 failed / gone，不含 poll 本身出错）且 `agent.turns === 0` 时丢弃会话名与链接席位，重试重新选座（固定席位由选座原样返回）；完成过回合的照旧续聊；重试计数只在回合完成与管理员重试时清零。
+- 修复版本：未发布（分支 fix/seat-repick）
+- 回归测试：tests/integration/seat-alerts.test.ts「选座：首个回合前会话因席位额度用尽失败，重试按当时额度重新选座…（lk_2ea8cd2e）」「选座：场景固定了席位时…」；tests/integration/turns.test.ts「首个回合前会话失败（failed，非 failed_to_start）…」「首个回合中取结果本身出错…」「完成过回合的会话失败：重试在原席位续聊原会话…」
+- 测试样本：tests/fixtures/dwc/result-failed-5h-limit.json（错误摘要取自现场 events.jsonl，其余字段按真实 result 结构合成）

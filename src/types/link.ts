@@ -29,7 +29,7 @@ export interface LinkRecord {
   ended_at?: IsoTime; ended_reason?: 'expired' | 'revoked'; cleanup_at?: IsoTime
   stop_pending?: boolean // 到期或收回时会话没能停下：生命周期检查每分钟重试，停下后清除
   status: LinkStatus; mode: Mode
-  runner: RunnerKind; self_test: boolean; seat?: string // seat：首次起会话前选定，续聊沿用
+  runner: RunnerKind; self_test: boolean; seat?: string // seat：起会话前选定，续聊沿用；从未完成过回合的会话结束时随会话名一起丢弃、下次重新选
   paused?: { reason: UsageLimit; at: IsoTime; ask_id: string }
   preview_port: number
   /** 预览密钥（base64url）：开启 preview_proxy 时对方经 /pv/<预览密钥>/ 访问预览。建链接时生成；本字段出现之前建的链接在开启 preview_proxy 的门户启动时补上。 */
