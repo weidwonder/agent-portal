@@ -681,7 +681,7 @@ test('升级前的旧 turn.json（没有 delivered_session）：已交付号来�
   // 现场：新会话的第 1～10 回合都被当成已交付吞掉，最近一次完成回合停在旧会话里（早于新会话起会话）；turn.json 只有 delivered_round=11
   await w.stores.links.update(id, (l) => { l.agent.last_turn_at = new Date(Date.parse(link.agent.started_at!) - 60_000).toISOString() })
   await w.stores.turn.save(id, { phase: 'idle', item_ids: [], deliver_reply: false, round_before: 0, resend_done: false, delivered_round: 11 })
-  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '旧会话第 11 回合', file_ids: [], client_visible: true, takeover: false, turn: 11 })
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '旧会话第 11 回合', file_ids: [], client_visible: true, takeover: false, turn: 11, ts: new Date(Date.parse(link.agent.started_at!) - 120_000).toISOString() })
   w.runner.reply('新会话第 11 回合的回复')
   await say(w, id, '第 11 问'); await w.drive(id, 2)
   const texts = (await visibleAgent(w, id)).map((m) => m.text)
@@ -827,4 +827,35 @@ test('并发不限时也记下「正在起会话」：起会话命令执行期�
   await say(w, id, '你好')
   assert.deepEqual(seen, [true])
   assert.equal(w.engine.agentLive(id).starting, false)
+}))
+
+test('升级前在途的回合（同一会话、起算号 0）：会话报告的是已交付的那一回合、结束于发话前 3 秒，不当成本批回复、不置 done，退回核验', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('', { afterMs: 2000 }); await say(w, id, '问1'); await w.drive(id, 3) // 第 1 回合已交付（空回复，存档里没有）
+  await w.clock.advance(30_000)
+  const item = await w.enqueue(id, '问2')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = 'b_y' })
+  // 升级前写下的在途回合：没有会话名，发话时取结果出错所以起算号为 0
+  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_y', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 1 })
+  const ended = Math.floor((w.clock.now().getTime() - 3000) / 1000)
+  const poll = w.runner.poll.bind(w.runner)
+  w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' && s.round === 1 ? { ...s, ended_at: ended, reply: '上一回合的旧回复' } : s }
+  await w.engine.tick(id)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), [], '不把上一回合当本批回复交付')
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  assert.equal((await w.stores.turn.get(id)).phase, 'sending')
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'round_already_delivered'))
+}))
+
+test('升级窗口：旧代码已写入回复（没有会话名）、没来得及记已交付号就升级，重进不重复交付', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('回复1'); await say(w, id, '问1'); await w.drive(id, 1)
+  w.runner.reply('回复2', { afterMs: 5000 })
+  await w.clock.advance(1000)
+  await say(w, id, '问2')
+  const { delivered_session: _d, ...legacy } = await w.stores.turn.get(id)
+  await w.stores.turn.save(id, legacy)
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '回复2', file_ids: [], client_visible: true, takeover: false, turn: 2 })
+  await w.drive(id, 6)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['回复1', '回复2'])
 }))

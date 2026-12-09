@@ -9,7 +9,7 @@ export const idleTurn = (): TurnState => ({
 
 /** 回合回到空闲，保留已交付进度（delivered_round 与它所属的会话）。 */
 export const idleAfter = (t: TurnState): TurnState => ({
-  ...idleTurn(), delivered_round: t.delivered_round, ...(t.delivered_session ? { delivered_session: t.delivered_session } : {}),
+  ...idleTurn(), delivered_round: t.delivered_round, ...(t.delivered_session !== undefined ? { delivered_session: t.delivered_session } : {}),
 })
 
 /** 回合状态（turn.json，原子写）；不存在时是空闲态。 */

@@ -322,21 +322,34 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     })
   }
 
+  /** 存档里已有当前会话第 round 回合的代理回复：记了会话名的比会话名；升级前写下的没有会话名，写入时间晚于当前会话起会话的算当前会话的。 */
+  async function archivedReply(link: LinkRecord, round: number): Promise<boolean> {
+    const session = link.agent.session_name
+    const since = link.agent.started_at ? Date.parse(link.agent.started_at) : Infinity
+    return (await stores.messages.readAll(link.id)).some((m) => m.role === 'agent' && m.kind === 'chat' && m.turn === round
+      && (m.session !== undefined ? m.session === session : Date.parse(m.ts) > since))
+  }
+
   /**
-   * 会话报告结束的回合号不超过本会话已交付号（已交付回合的结果）。发话时起算号已抬到已交付号，只有升级前写下的回合状态
-   * （起算号可能为 0）或已交付号记错了会话才会走到这里。告警后按结束时间分两种：
-   * - 结束时间不早于本次发话（容差 ENDED_AT_SKEW_MS）：会话是为本批跑完的，已交付号记错了会话，按本批的回复交付；
-   * - 否则（含结束时间缺省）：这是已交付过的回合，本批还没有回复。回合退回 sending、起算号抬到已交付号，走核验与补发：
+   * 会话报告结束的回合号不超过本会话已交付号（已交付回合的结果）。发话时起算号不低于已交付号，新格式的回合状态走不到这里，
+   * 走到即是升级前写下的回合状态（起算号可能为 0）或已交付号记错了会话；到期删除旧格式判定后仍保留作防线。
+   * 结束时间早于发话 10 秒以上的已在 staleResult 按运行器失败处置，到不了这里。告警后分两种：
+   * - 本批的回复：存档里没有当前会话这一回合的回复，并且回合号小于已交付号（同一会话的回合号只增不减，已交付号必然记错了会话）
+   *   或结束时间晚于本次发话（多留 1 秒，ended_at 精度为秒）。按本批的回复交付；
+   * - 其余（已交付过的回合，或结束时间缺省、无从判断）：回合退回 sending、起算号取会话报告的回合号，走核验与补发：
    *   会话跑起新回合照常收尾，补发后仍不跑则告警 send_unverified、置 runner_failed，管理员可重试。
-   * 两种都不能把本批条目置 done——那会吞掉对方这一批消息。
+   * 两种都不能把本批条目当已处理置 done——那会吞掉对方这一批消息。
    */
   async function deliveredRoundResult(link: LinkRecord, t: TurnState, s: TurnSnapshot, delivered: number): Promise<StepResult> {
-    const fresh = s.ended_at !== undefined && !!t.sent_at && s.ended_at * 1000 >= Date.parse(t.sent_at) - ENDED_AT_SKEW_MS
-    const source = t.delivered_session !== undefined ? '回合状态记的会话名' : '旧回合状态按起会话时间推断'
-    await d.alert('round_already_delivered', link.id, '会话 ' + (link.agent.session_name ?? '') + ' 报告第 ' + s.round + ' 回合已结束，本会话已交付到第 ' + delivered + ' 回合（' + source + '）：'
-      + (fresh ? '该回合在本次发话之后结束，按批次 ' + (t.batch_id ?? '') + ' 的回复交付' : '这是已交付过的回合，批次 ' + (t.batch_id ?? '') + ' 退回核验与补发'))
+    const sentMs = t.sent_at ? Date.parse(t.sent_at) : undefined
+    const afterSent = s.ended_at !== undefined && sentMs !== undefined && s.ended_at * 1000 > sentMs + 1000
+    const fresh = !(await archivedReply(link, s.round)) && (s.round < delivered || afterSent)
+    const facts = '会话 ' + (link.agent.session_name ?? '') + ' 报告第 ' + s.round + ' 回合已结束（结束时间 ' + (s.ended_at === undefined ? '缺省' : new Date(s.ended_at * 1000).toISOString())
+      + '，本次发话 ' + (t.sent_at ?? '无') + '，起算号 ' + t.round_before + '），本会话已交付到第 ' + delivered + ' 回合（'
+      + (t.delivered_session !== undefined ? '回合状态记的会话 ' + t.delivered_session : '旧回合状态按起会话时间推断') + '）：'
+    await d.alert('round_already_delivered', link.id, facts + (fresh ? '判为本批的回复，按批次 ' + (t.batch_id ?? '') + ' 交付' : '判为已交付过的回合，批次 ' + (t.batch_id ?? '') + ' 退回核验与补发'))
     if (fresh) { await finish(link, t, s); return 'finished' }
-    await setTurn(link.id, { ...t, phase: 'sending', round_before: delivered, resend_done: false, verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString() })
+    await setTurn(link.id, { ...t, phase: 'sending', round_before: s.round, resend_done: false, verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString() })
     return 'stop'
   }
 
@@ -392,9 +405,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
             const all = [...text]
             text = all.slice(0, REPLY_HEAD_CHARS).join('') + '\n\n' + renderT13({ chars: all.length, file: name })
           }
-          // 写入回复与记下 delivered_round 之间崩溃时重进：本会话该回合的回复已在存档里，不再追加第二份。别的会话（含没记会话名的旧记录）的同号回复不算。
-          const already = (await stores.messages.readAll(link.id)).some((m) => m.role === 'agent' && m.kind === 'chat' && m.turn === s.round && m.session === session)
-          if (!already) {
+          // 写入回复与记下 delivered_round 之间崩溃时重进：当前会话该回合的回复已在存档里，不再追加第二份；别的会话的同号回复不算。
+          if (!(await archivedReply(link, s.round))) {
             await stores.messages.append(link.id, { role: 'agent', kind: 'chat', text, file_ids: fileIds, client_visible: true, takeover: false, turn: s.round, session })
             d.emit({ type: 'message', link_id: link.id })
           }
