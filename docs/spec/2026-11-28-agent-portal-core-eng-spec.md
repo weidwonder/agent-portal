@@ -361,7 +361,7 @@ export interface AskRecord extends AskRequest {
   "admin": { "display_name": "管理员", "password_hash": "scrypt$16384$8$1$<salt_b64>$<hash_b64>" },
   "runner": {
     "default": "dwc",
-    "dwc": { "command": ["dwc", "sub"], "quota_command": ["dwc", "quota", "--json"], "seats": ["seatA", "2nd"] },   // 座位内联调时改为 ["dwc-sub"]；seats 为选座候选；quota_command 须输出一行 {ok,seats} JSON
+    "dwc": { "command": ["dwc", "sub"], "quota_command": ["dwc", "quota", "--json"], "seats": ["seatA", "2nd"] },   // 座位内联调时 command 改为 ["dwc-sub"]、quota_command 改为 ["dwc-sub","quota"]（座位内不认 --json）；seats 为选座候选；quota_command 须输出一行 {ok,seats} JSON
     "claude": { "enabled": false, "command": "claude" }
   },
   "allow_unconfined": false,
