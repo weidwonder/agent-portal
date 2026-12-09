@@ -1,7 +1,7 @@
 # 依赖声明：dwclaude
 
-- 上游与当前版本：dwclaude 命令行（dwc sub、dwc quota） @ 以本机安装为准，未锁版本
-- 确认时间：2026-11-28
+- 上游与当前版本：dwclaude 命令行（dwc sub、dwc quota --json） @ 以本机安装为准，未锁版本；`dwc quota --json` 需要 dwclaude 20de837 及以后
+- 确认时间：2026-12-09
 
 ## 用到的部分
 | 接口名 | 调用点（文件:行） | 注意事项 |
@@ -14,7 +14,7 @@
 | send | src/runner/dwc.ts:98 | 超过 128 KB 的消息写进收件目录文件再发「详见 <路径>」 |
 | result | src/runner/dwc.ts:106 | 在跑时不带轮次，对外轮次只增不减 |
 | stop | src/runner/dwc.ts:115 | 会话已不在登记里（unknown_name）按停止成功 |
-| quota | src/core/portal.ts:190 | 输出读不到按额度未知处理，选座取座位列表第一个并告警 |
+| quota --json | src/core/portal.ts:236 | 宿主输出一行 {ok,seats}；失败退出码非 0 并输出 {ok:false,error:{code,message}}；不带 --json 是人读表格、读不出。座位内 dwc / dwc-sub 不认 --json，联调写 ["dwc-sub","quota"]。读不到按额度未知处理，选座取座位列表第一个并告警 |
 
 ## 注意事项
 dwc 的真实输出样本只有 quota 固化过；run、send、stop、run --help 的样本是合成的（见 tests/fixtures/dwc/README.md），联调时需用真实输出替换。

@@ -37,6 +37,7 @@ test('最小配置：补齐默认值，路径展开为绝对路径', async () =>
     assert.deepEqual(c.inbound.cidrs, ['192.168.0.0/16', '10.20.0.0/24'])
     assert.equal(c.runner.default, 'dwc')
     assert.deepEqual(c.runner.dwc.command, ['dwc', 'sub'])
+    assert.deepEqual(c.runner.dwc.quota_command, ['dwc', 'quota', '--json'])
     assert.deepEqual(c.link_limits, { daily_turns: null, disk_mb: 2048, file_mb: 50, exchange_mb: 500 })
     assert.equal(c.limits.max_active_turns, null)
     assert.equal(c.limits.ask_cli_wait_seconds, 100)

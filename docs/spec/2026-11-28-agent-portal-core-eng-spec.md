@@ -361,7 +361,7 @@ export interface AskRecord extends AskRequest {
   "admin": { "display_name": "管理员", "password_hash": "scrypt$16384$8$1$<salt_b64>$<hash_b64>" },
   "runner": {
     "default": "dwc",
-    "dwc": { "command": ["dwc", "sub"], "quota_command": ["dwc", "quota"], "seats": ["seatA", "2nd"] },   // 座位内联调时改为 ["dwc-sub"]；seats 为选座候选
+    "dwc": { "command": ["dwc", "sub"], "quota_command": ["dwc", "quota", "--json"], "seats": ["seatA", "2nd"] },   // 座位内联调时 command 改为 ["dwc-sub"]、quota_command 改为 ["dwc-sub","quota"]（座位内不认 --json）；seats 为选座候选；quota_command 须输出一行 {ok,seats} JSON
     "claude": { "enabled": false, "command": "claude" }
   },
   "allow_unconfined": false,
@@ -398,7 +398,7 @@ export interface AskRecord extends AskRequest {
 | runner.default | `dwc``claude` | 否 | `dwc` | 是 |
 | runner.dwc.command | string[] | 否 | `["dwc","sub"]` | 是 |
 | runner.dwc.seats | string[] | 是（dwc 运行器启用时） | — | 是 |
-| runner.dwc.quota_command | string[] | 否 | `["dwc","quota"]` | 是 |
+| runner.dwc.quota_command | string[] | 否 | `["dwc","quota","--json"]`（宿主 `dwc quota` 不带 `--json` 时输出表格，门户读不出，选座退回座位列表第一个） | 是 |
 | sensitive_patterns | string[] | 否 | 见示例 | 是 |
 | doc_extensions | string[] | 否 | 见示例 | 是 |
 | link_limits.* | int；`daily_turns` 还可为 null（不填即不限） | 否 | null / 2048 / 50 / 500 | 是（只影响新建链接） |
