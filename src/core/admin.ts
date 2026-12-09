@@ -1,14 +1,16 @@
 import { readFile, rm } from 'node:fs/promises'
 import { A } from '../guard/texts.js'
 import { retryRunner } from '../engine/lifecycle.js'
-import { deriveDisplayStatus } from '../engine/status.js'
+import { type AgentLive, deriveAgentStatus, deriveChatStatus } from '../engine/status.js'
 import { renderTemplate } from '../scenario/render.js'
 import { scenarioOptions } from '../scenario/options.js'
 import { validateParams } from '../scenario/render.js'
 import { listDirs, OutsideRootsError } from '../workspace/dirs.js'
 import { WorkspaceError } from '../workspace/manager.js'
-import type { ActionLogEntry, AdminFacade, AskView, CreateLinkRequest, LinkActions, LinkDetail, LinkRow, ScenarioCard } from '../types/api.js'
-import { isPurgeable, type LinkLimits, type LinkRecord } from '../types/link.js'
+import type { ActionLogEntry, AdminFacade, AgentInfo, AskView, CreateLinkRequest, LinkActions, LinkDetail, LinkRow, ScenarioCard } from '../types/api.js'
+import type { AskRecord } from '../types/ask.js'
+import { type AgentStatus, isPurgeable, type LinkLimits, type LinkRecord } from '../types/link.js'
+import type { TurnState } from '../types/message.js'
 import type { ScenarioManifest } from '../types/scenario.js'
 import { HttpError, ValidationError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
@@ -66,18 +68,49 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     })()
   }
 
+  /** 失败说明取自该链接事件日志：没起来取最近的 runner_failed / send_unverified 告警，重试中取最近一次自动重试记录（不含管理员重试）。 */
+  async function lastFailure(id: string, kinds: (k: string, text: string) => boolean, strip: (t: string) => string): Promise<AgentInfo['error']> {
+    const ev = (await stores.events.read(id)).filter((e) => kinds(e.kind, e.text)).at(-1)
+    return ev ? { text: strip(ev.text), at: ev.ts } : undefined
+  }
+
+  async function agentInfo(l: LinkRecord, agent: AgentStatus, o: { asks: AskRecord[]; turn: TurnState; live: AgentLive }): Promise<AgentInfo> {
+    switch (agent) {
+      case 'failed': {
+        const error = await lastFailure(l.id, (k) => k === 'alert:runner_failed' || k === 'alert:send_unverified', (t) => t)
+        return error ? { error } : {}
+      }
+      case 'retry': {
+        const error = await lastFailure(l.id, (k, t) => k === 'runner_retry' && t.startsWith('第 '), (t) => t.slice(t.indexOf('：') + 1))
+        const next = o.live.retry_at
+        return { retry: { attempt: l.agent.start_failures, total: core.turns.retryLimit, ...(next !== undefined ? { next_at: new Date(next).toISOString() } : {}) }, ...(error ? { error } : {}) }
+      }
+      case 'paused': return l.paused ? { paused_reason: l.paused.reason } : {}
+      case 'help': return { pending_asks: o.asks.filter((a) => a.status === 'pending').length }
+      case 'manual': return l.takeover ? { takeover_since: l.takeover.since } : {}
+      case 'takeover_pending': return { ...(l.takeover ? { takeover_since: l.takeover.since } : {}), ...(o.turn.phase === 'idle' ? { takeover_interrupted: true as const } : {}) }
+      case 'working': return o.turn.sent_at ? { turn_sent_at: o.turn.sent_at } : {}
+      case 'idle': return l.agent.last_turn_at ? { last_turn_at: l.agent.last_turn_at } : {}
+      default: return {}
+    }
+  }
+
   async function row(l: LinkRecord): Promise<LinkRow> {
-    const [asks, turn, msgs] = await Promise.all([stores.asks.list(l.id), stores.turn.get(l.id), stores.messages.readAll(l.id)])
+    const [asks, turn, msgs, queue] = await Promise.all([stores.asks.list(l.id), stores.turn.get(l.id), stores.messages.readAll(l.id), stores.queue.read(l.id)])
     const lastMsg = msgs.length ? msgs[msgs.length - 1].ts : undefined
     const times = [lastMsg, l.client.last_seen].filter((t): t is string => !!t)
-    const display = deriveDisplayStatus(l, asks, turn, core.clock.now(), { ...(lastMsg ? { last_message_at: lastMsg } : {}), done_after_hours: core.cfg().retention.done_after_hours })
+    const now = core.clock.now()
+    const chat = deriveChatStatus(l, now, { ...(lastMsg ? { last_message_at: lastMsg } : {}), done_after_hours: core.cfg().retention.done_after_hours })
+    const live = core.turns.agentLive(l.id)
+    const agent = deriveAgentStatus({ link: l, asks, turn, pending: queue.some((q) => q.status === 'pending'), live, now })
+    const info = await agentInfo(l, agent, { asks, turn, live })
     return {
       id: l.id, label: l.label,
       client: { ...(l.client.ip ? { ip: l.client.ip } : {}), ...(l.client.host_name ? { host_name: l.client.host_name } : {}) },
-      ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, display_status: display, status: l.status, created_at: l.created_at,
+      ip_lock: l.ip_lock, scenario: l.scenario, params: l.params, chat_status: chat, agent_status: agent, agent_info: info, status: l.status, created_at: l.created_at,
       ...(times.length ? { last_activity: times.sort().at(-1)! } : {}),
       expires_in_days: Math.max(0, Math.ceil((Date.parse(l.expires_at) - nowMs()) / DAY)),
-      self_test: l.self_test, mode: l.mode, ...(l.paused ? { paused: l.paused } : {}),
+      self_test: l.self_test,
       queued: core.turns.isQueued(l.id),
       url: linkBase(l, core.cfg()),
       ...(l.progress?.lines[0] !== undefined ? { progress_first: l.progress.lines[0] } : {}),
@@ -179,14 +212,13 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       return result
     },
 
-    async listLinks(filter) {
+    async listLinks(scope) {
       const cfg = core.cfg()
       const hideBefore = nowMs() - cfg.retention.ended_list_days * DAY
       const rows: LinkRow[] = []
       for (const l of await stores.links.list()) {
-        if (!filter && l.ended_at && Date.parse(l.ended_at) < hideBefore) continue
-        const r = await row(l)
-        if (!filter || filter === 'all' || r.display_status === filter) rows.push(r)
+        if (scope !== 'all' && l.ended_at && Date.parse(l.ended_at) < hideBefore) continue
+        rows.push(await row(l))
       }
       return rows.sort((a, b) => (b.last_activity ?? '').localeCompare(a.last_activity ?? '') || b.id.localeCompare(a.id))
     },
@@ -216,7 +248,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       const shown = cfg.preview_proxy && l.preview_key ? artifacts.map((a) => (a.kind === 'preview' ? { ...a, url: previewUrl(cfg, l, a.path_rel) } : a)) : artifacts
       const detail: LinkDetail = {
         action_log: actionLog,
-        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, url: r.url, artifacts: shown, ...(cfg.preview_proxy ? { preview_via_portal: true as const } : {}), files, files_dir: l.workspace?.transfer?.dir ?? stores.paths.filesDir(id), asks, actions,
+        link: forAdmin(l), messages, chat_status: r.chat_status, agent_status: r.agent_status, agent_info: r.agent_info, url: r.url, artifacts: shown, ...(cfg.preview_proxy ? { preview_via_portal: true as const } : {}), files, files_dir: l.workspace?.transfer?.dir ?? stores.paths.filesDir(id), asks, actions,
         session: {
           ...(l.agent.session_name ? { name: l.agent.session_name } : {}), ...(l.agent.started_at ? { started_at: l.agent.started_at } : {}),
           turns: l.agent.turns, resumes: l.agent.resumes, running_ms: l.agent.running_ms, runner_failed: l.agent.runner_failed,
@@ -239,7 +271,11 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
     /** 准备失败时重试准备；起会话失败（runner_failed）时重试起会话。 */
     async retryPrepare(id) {
       const l = await need(id)
-      if (l.status === 'active' && l.agent.runner_failed) { await retryRunner({ stores, engine: core.turns }, id); return }
+      if (l.status === 'active' && l.agent.runner_failed) {
+        await retryRunner({ stores, engine: core.turns }, id)
+        core.emit({ type: 'link_updated', link_id: id }) // 接管中、已暂停或没有待发消息时调度不起会话、不推送，代理状态仍已离开「没起来」
+        return
+      }
       if (l.status !== 'prepare_failed' && l.status !== 'preparing') throw new HttpError(409, '链接不在准备失败状态')
       const m = core.scenarios().get(l.scenario)
       if (!m) throw new HttpError(409, 'scenario not found')

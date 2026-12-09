@@ -1,7 +1,7 @@
 import { renderMarkdown } from '../../shared/markdown.mjs'
 import { ApiError } from '../api.mjs'
 import { purgeLinkFlow } from './purge.mjs'
-import { append, badge, btn, confirmDialog, copyLinkBtn, fmtBytes, fmtDayTime, fmtDuration, fmtTime, h, icon, lockIcons, modal, modeTag, queueTag, replace, showError, toast } from './util.mjs'
+import { agentBadge, agentNote, append, btn, chatBadge, confirmDialog, copyLinkBtn, failureText, fmtBytes, fmtDayTime, fmtDuration, fmtTime, h, icon, lockIcons, modal, replace, showError, toast } from './util.mjs'
 
 // 本机默认软件只打开这些类型；其余走下载。服务端另有白名单兜底（eng-spec §3.3）。
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i
@@ -24,6 +24,7 @@ export async function renderDetail(app, id) {
   const newHint = h('button', { class: 'ap-newmsg', id: 'ap-newmsg', type: 'button', hidden: true, onclick: () => toEnd() }, icon('arrow-right'), '有新消息')
   const banner = h('div', { class: 'ap-banner', id: 'ap-banner', hidden: true })
   const pausedBar = h('div', { class: 'ap-banner', id: 'ap-paused', hidden: true })
+  const failedBar = h('div', { class: 'ap-banner ap-banner-bad', id: 'ap-runner-failed', hidden: true })
   const progress = h('div', { class: 'ap-card ap-progress', id: 'ap-progress', hidden: true })
   const say = h('textarea', { class: 'ap-in ap-ta2', id: 'ap-say', placeholder: '以管理员身份插话，对方和代理都会看到。对方用 AI 助手时，要等他下次说话才会收到；急的话请他说一声「有新消息吗」，或改用浏览器对话' })
   const sayBtn = btn('发送', { icon: 'arrow-right', cls: 'ap-primary', act: 'admin-say', onclick: async () => {
@@ -85,6 +86,10 @@ export async function renderDetail(app, id) {
     pausedBar.hidden = !p
     if (p) replace(pausedBar, icon('alert-triangle'), '已暂停：' + (USAGE[p.reason] || p.reason) + '达到上限。',
       d.actions.unpause ? btn('恢复', { cls: 'ap-sm', act: 'unpause', onclick: act(() => app.api.unpause(id), '已恢复') }) : null)
+    const failed = d.agent_status === 'failed'
+    failedBar.hidden = !failed
+    if (failed) replace(failedBar, icon('alert-triangle'), h('span', {}, '代理没有起来：' + failureText(d.agent_info)),
+      d.actions.retry_prepare ? btn('重试起会话', { cls: 'ap-sm', act: 'retry-runner', onclick: act(() => app.api.retryPrepare(id), '已重试') }) : null)
   }
 
   /** 场景进度面板：代理或宿主动作上报的多行文字；没上报过就不显示。 */
@@ -145,13 +150,14 @@ export async function renderDetail(app, id) {
     const lockBtn = h('button', { class: 'ap-lock' + (l.ip_lock.locked ? ' is-locked' : ''), type: 'button', 'data-act': 'ip-lock', disabled: !d.actions.ip_lock || !l.client.ip,
       'aria-label': '锁定 IP', title: l.ip_lock.locked ? '已锁定到这台电脑，点击解锁' : '点一下锁定：只允许这个 IP 访问此链接', onclick: toggleIpLock }, lockIcons())
     const leftText = () => {
-      if (d.display_status === 'expired') return '已过期（' + fmtTime(l.expires_at).slice(0, 5) + ' 到期）'
-      if (d.display_status === 'revoked') return '已收回'
+      if (d.chat_status === 'expired') return '已过期（' + fmtTime(l.expires_at).slice(0, 5) + ' 到期）'
+      if (d.chat_status === 'revoked') return '已收回'
       return '剩 ' + Math.max(0, Math.ceil((Date.parse(l.expires_at) - Date.now()) / DAY)) + ' 天（' + fmtTime(l.expires_at).slice(0, 5) + ' 到期）'
     }
     const session = h('div', { class: 'ap-card' }, h('div', { class: 'ap-ct' }, '代理与会话'),
       h('dl', { class: 'ap-kv' },
-        kv('代理状态', badge(d.display_status, l.paused), modeTag(l.mode), queueTag(d.queued), l.agent.runner_failed ? h('span', { class: 'ap-warn' }, '　代理没有起来') : null),
+        kv('对话状态', chatBadge(d.chat_status)),
+        kv('代理状态', agentBadge(d.agent_status, d.agent_info), h('div', { class: 'ap-agentnote', id: 'ap-agent-note' }, agentNote(d.agent_status, d.agent_info, { onInbox: () => app.go('#/inbox') }))),
         kv('运行方式', l.runner),
         kv('对方电脑', h('span', { class: 'ap-ip', id: 'ap-ip' }, l.client.ip || '尚未来访'), l.client.host_name ? ' · ' + l.client.host_name : '', lockBtn),
         kv('会话', d.session.name ? '已续用 ' + d.session.resumes + ' 次，累计 ' + fmtDuration(d.session.running_ms) : '尚未开始'),
@@ -233,12 +239,14 @@ export async function renderDetail(app, id) {
 
   function kv(k, ...v) { return h('div', {}, h('dt', {}, k), h('dd', {}, v)) }
 
-  /** 标题栏：状态徽章紧跟标题（原型里详情页的标题栏是返回键 + 标题 + 状态，退出键在最右）。 */
+  /** 标题栏：返回键 + 标题 + 「对话」「代理」两枚带名称的徽章，退出键在最右。 */
   const barBadge = h('span', { class: 'ap-bar-badges', id: 'ap-detail-badge' })
   const barCopy = h('span', { id: 'ap-detail-copy' })
   function drawBar() {
-    replace(barCopy, copyLinkBtn(d.url, d.display_status, { label: '复制链接' }))
-    replace(barBadge, d.link.self_test ? h('span', { class: 'ap-badge ap-b-help ap-mtag' }, '自测') : null, badge(d.display_status, d.link.paused), modeTag(d.link.mode), queueTag(d.queued))
+    replace(barCopy, copyLinkBtn(d.url, d.chat_status, { label: '复制链接' }))
+    replace(barBadge, d.link.self_test ? h('span', { class: 'ap-badge ap-b-help ap-mtag' }, '自测') : null,
+      h('span', { class: 'ap-named' }, h('span', { class: 'ap-named-k' }, '对话'), chatBadge(d.chat_status)),
+      h('span', { class: 'ap-named' }, h('span', { class: 'ap-named-k' }, '代理'), agentBadge(d.agent_status, d.agent_info)))
   }
 
   function draw() { drawProgress(); drawChat(); drawBanners(); drawSide(); drawBar() }
@@ -260,9 +268,10 @@ export async function renderDetail(app, id) {
     mounted: toEnd,
     el: h('div', { class: 'status is-default ap-detailview' },
       h('div', { class: 'ap-split' },
-        h('div', { class: 'ap-chatcol' }, progress, banner, pausedBar, h('div', { class: 'ap-chatwrap' }, chat, newHint), h('div', { class: 'ap-composer' }, say, sayBtn)),
+        h('div', { class: 'ap-chatcol' }, progress, failedBar, banner, pausedBar, h('div', { class: 'ap-chatwrap' }, chat, newHint), h('div', { class: 'ap-composer' }, say, sayBtn)),
         side)),
-    onEvent: (e) => { if ((e.type === 'link_updated' || e.type === 'message') && e.link_id === id) reload() },
+    // 求助新增、答复、取消会改变代理状态（等管理员回答），同样要重新取数。
+    onEvent: (e) => { if (['link_updated', 'message', 'help_new', 'help_answered', 'help_cancelled'].includes(e.type) && e.link_id === id) reload() },
     onResync: reload,
   }
 }

@@ -27,6 +27,7 @@
 | 预览独立主机的 Host 分流 | src/core/vars.ts#previewHostRole | 在路由里各自比较 Host 与 public_base |
 | 本机直连判定（预览独立主机下的 `/pv/` 例外） | src/http/client/routes.ts#loopbackDirect | 只看 Host 是不是回环名 |
 | prd 预览批注合并与写盘 | scenarios/prd/tools/serve.mjs#createPreviewServer（调 dw-prd preview.mjs 的 writeAnnotations，见 dependencies/dw-system.md） | 在 serve.mjs 里另写一份合并或整页写回 |
+| 管理台对话状态与代理状态 | src/engine/status.ts#deriveAgentStatus（对话状态 deriveChatStatus；附带信息 src/core/admin.ts#agentInfo） | 在管理台视图里按字段自拼状态或另挂接管、排队、暂停标；把重试次数大于 0 当成重试中 |
 
 ## 能力表（完整形态）
 

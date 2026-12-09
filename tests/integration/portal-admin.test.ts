@@ -31,7 +31,7 @@ test('AC-002 建链接成功：link.json 含令牌、暗号、端口；克隆无
     assert.equal(r2.status, 201)
     assert.notEqual(r2.json.link.preview_port, link.preview_port, '各有独立端口')
     const list = await e.api('GET', '/links')
-    assert.equal(list.json.length, 2); assert.ok(list.json.every((x: { display_status: string }) => x.display_status === 'wait'))
+    assert.equal(list.json.length, 2); assert.ok(list.json.every((x: { chat_status: string; agent_status: string }) => x.chat_status === 'wait' && x.agent_status === 'not_started'))
     const events = await readFile(join(e.cfg.data_dir, 'events.log'), 'utf8').catch(() => '')
     assert.ok(!events.includes(disk.token) && !events.includes(disk.envelope_tag))
   } finally { await e.close() }
