@@ -140,7 +140,7 @@ authority_refs:
 
 ### [2026-12-09] 换会话后新会话的回复被当成已交付吞掉（lk_2ea8cd2e）
 - 根因：运行器的回合号按会话各自从 1 数起，`turn.json` 的 `delivered_round` 与对话存档的 `turn` 却当成整条链接共用的号。管理员在门户外清掉会话名、或首个回合前失败的会话被丢弃后新起会话，`finish` 里 `s.round <= delivered_round` 把新会话的回复当成已交付：不发出、条目置 done、不告警，`tickLocked` 也因已交付号没涨而不接着发排队条目；存档防重按 `turn` 比对，旧会话同号回复也会挡掉新回复。lk_2ea8cd2e 换到新会话后第 1、3、10 回合的回复都被吞（旧会话已交付到第 11 回合）。
-- 处理方案：`TurnState` 记 `delivered_session`，存档代理回复记 `session`；`deliveredRound` 只在会话名相同时取已交付号，否则为 0；缺会话名的旧 `turn.json` 按「最近一次完成回合晚于当前会话起会话」判定是否同一会话；发话时把已交付进度换算到发话的会话、起算号不低于已交付号；存档防重按「会话名 + turn」；会话报告的回合号不超过本会话已交付号时不置 done，记 `round_already_delivered` 事件与告警、起算号抬到已交付号继续等；`stepRunning` 直接报回合完成，`tickLocked` 不再靠已交付号上涨判断。
+- 处理方案：`TurnState` 记 `delivered_session`，存档代理回复记 `session`；`deliveredRound` 只在会话名相同时取已交付号，否则为 0；缺会话名的旧 `turn.json` 按「最近一次完成回合晚于当前会话起会话」判定是否同一会话；发话时把已交付进度换算到发话的会话、起算号不低于已交付号；存档防重按「会话名 + turn」；会话报告的回合号不超过本会话已交付号时不置 done、告警 `round_already_delivered`：在本次发话之后结束的按本批交付，否则退回核验与补发（补发仍不跑则 `send_unverified`、`runner_failed`）；`stepRunning` 直接报回合完成，`tickLocked` 不再靠已交付号上涨判断。
 - 修复版本：未发布（分支 fix/round-per-session）
-- 回归测试：tests/integration/turns.test.ts「换会话：旧会话已交付到第 11 回合…（lk_2ea8cd2e）」「换会话：存档里旧会话（没记会话名）的同号回复不挡新会话的回复」「换会话：存档里别的会话记过会话名的同号回复也不挡」「升级前的旧 turn.json（没有 delivered_session）：…第 11 回合的回复照常交付（lk_2ea8cd2e 线上现场）」「升级前的旧 turn.json…且回合正在跑…」「升级前的旧 turn.json…且已交付号属于当前会话…」「首个回合前会话失败被丢弃、重新起会话…」「回合去重：本会话已交付的回合号不会再次交付…（AC-007）」
+- 回归测试：tests/integration/turns.test.ts「换会话：旧会话已交付到第 11 回合…（lk_2ea8cd2e）」「换会话：存档里旧会话（没记会话名）的同号回复不挡新会话的回复」「换会话：存档里别的会话记过会话名的同号回复也不挡」「升级前的旧 turn.json（没有 delivered_session）：…第 11 回合的回复照常交付（lk_2ea8cd2e 线上现场）」「升级前的旧 turn.json…且回合正在跑…」「升级前的旧 turn.json…且已交付号属于当前会话…」「首个回合前会话失败被丢弃、重新起会话…」「回合去重：本会话已交付的回合号不会再次交付…（AC-007）」「已交付回合的结果、补发后会话仍不跑新回合…」「已交付回合的结果但该回合在本次发话之后才结束…」「发话前取结果出错（round 为 0）…」「回合中会话失败退回空闲：已交付进度连同会话名保留」
 - 测试样本：无单独文件；现场 `turn.json`（`phase: idle`、`delivered_round: 11`、无会话名）原样内嵌在「升级前的旧 turn.json…lk_2ea8cd2e 线上现场」用例里

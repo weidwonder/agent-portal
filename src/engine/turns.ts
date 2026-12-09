@@ -228,7 +228,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       }
       retryAt.delete(link.id)
       await markItems(link.id, items.map((i) => i.id), ['pending'], { status: 'sent', batch_id: batch.batch_id })
-      // 已交付进度换算到发话的会话上；起算号不低于已交付号：取结果出错时 round 为 0，会把会话报告的上一轮旧结果当成本批的回复。
+      // 已交付进度换算到发话的会话上；起算号不低于已交付号：取结果出错时 round 为 0，会把会话报告的已交付回合当成本批的回复。
       const delivered = deliveredRound(link, t)
       await noteLegacyReset(link, t, delivered)
       await setTurn(link.id, {
