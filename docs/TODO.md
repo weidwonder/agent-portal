@@ -13,7 +13,7 @@ authority_refs:
 
 | 事项 | 为什么这期不做 |
 |---|---|
-| 删除旧 turn.json 的会话判定（`src/engine/turns.ts#deliveredRound` 里缺 `delivered_session` 的分支与 `noteLegacyReset`） | 保留理由：数据迁移未完成，升级前写下的 `turn.json` 没有会话名。到期：所有活跃链接的 `turn.json` 都带上 `delivered_session`（下一次发话、失败或重试即补上），最迟 2027-01-31。到期动作：删分支与 `delivered_round_reset` 事件，缺字段按 0 处理 |
+| 删除旧 turn.json 的会话判定（`src/engine/turns.ts#deliveredRound` 里缺 `delivered_session` 的分支与 `noteLegacyReset`） | 保留理由：数据迁移未完成，升级前写下的 `turn.json` 没有会话名。到期：所有活跃链接的 `turn.json` 都带上 `delivered_session`（下一次发话或回合完成即补上），最迟 2027-01-31。到期动作：删分支与 `delivered_round_reset` 事件，缺字段按 0 处理，存档防重不再认没有会话名的旧记录；`deliveredRoundResult` 保留作防线（新格式走到即缺陷） |
 | 直接 claude 运行器的启用 | 本机只允许 dwc；会话名 `claude-<n>` 是进程内计数、重启后重复，违反 `RunnerRef.name` 不得复用的约定，启用前须改；其沙箱强度取决于官方设置，启用前须对照官方文档核对旗标与设置键名 |
 | 管理员私下指导代理（对方看不到） | 原型只有「对方和代理都会看到」的插话 |
 | 原型增补项补进原型 | 登录页、设置、合回改动清单与确认层、重试、暂停、自测红条等以设计 §7.1 文字为准实现，需用户过目后补进原型 |
@@ -48,4 +48,3 @@ authority_refs:
 | register 标题与说明只用于违禁词检查，存档仍存原文 | 评审门第三轮 P2，与机密扫描既有口径一致 |
 | 固定文字 T06、T09 含「管理员」，场景 admin_display_name 只替换 T04 | 需要时给固定文字加场景级称呼槽位；见 eng-spec §4.8 已知局限 |
 | 待接管时代理这一轮失败，链接一直停在待接管 | 回合回到空闲但模式仍是待接管，调度不再起会话、也不转为已接管；代理状态的附带说明已写明「这一轮中断了，接管还没生效」（设计 §7.1）；拍板人 2026-12-09 定另开任务处理，转为已接管还是失败优先在那个任务里定 |
-| 回合收尾走「已交付轮次」分支后待发消息卡住 | `src/engine/turns.ts#finish` 在 `s.round <= t.delivered_round` 时只把本批置 done、写空闲，`tickLocked` 因已交付轮次没前进而不再调度，回合期间到达的待发消息要等下一次外部触发（对方说话、管理员操作）才发，期间代理状态显示重试中或启动中；本批这一轮的回复也不交付。进入条件是续聊取 `round_before` 的 poll 出错（取 0）后又读到容差内的旧 idle 轮次，窗口很窄、属存量；修法：该分支之后接着走 `startIdle`，并处理 poll 出错时的 `round_before` |
