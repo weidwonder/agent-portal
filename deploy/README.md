@@ -37,7 +37,7 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --c
 代理侧（以 nginx 为例）的要点：
 
 - **两个主机各一段 server**（配了 `preview_public_base` 时）：门户主机（如 `portal.example.com`）只转 `location /l/`，预览主机（如 `pv.example.com`）只转 `location /pv/`，其余路径直接 404；两段都转到同一个客户端口（如 `http://<门户地址>:7300`），各自配好证书。没配 `preview_public_base` 时用一段 server 同时转 `/l/` 与 `/pv/`。管理（7301）与代理接口（7302）只在门户本机回环，MUST NOT 经代理暴露。
-- **`Host` 原样转发**：`proxy_set_header Host $host;`——门户按它分流 `/l/` 与 `/pv/`，预览服务按它与 `Origin` 核对同源写回。写成门户内网地址时：配了独立主机 `/pv/` 全部 404，没配则预览能看、写回被当成跨站拒绝（403）。`$host` 不带端口，对外不是 443（或 80）时改用 `$http_host`。
+- **`Host` 原样转发**：`proxy_set_header Host $host;`——门户按它分流 `/l/` 与 `/pv/`，预览服务按它与 `Origin` 核对同源写回。写成门户内网地址时：配了独立主机且按下条覆盖写 `X-Real-IP` 时 `/pv/` 全部 404（Host 写成回环名、又不带任何转发头时会被当成本机直连放行，两条 MUST 都要守），没配则预览能看、写回被当成跨站拒绝（403）。`$host` 不带端口，对外不是 443（或 80）时改用 `$http_host`。
 - **覆盖写 `X-Real-IP`**：`proxy_set_header X-Real-IP $remote_addr;`，`X-Forwarded-For` 同样用 `$remote_addr` 覆盖，不用 `$proxy_add_x_forwarded_for`（它会保留客户端自带的值）；门户只读 `X-Real-IP`，它不是单个合法 IP 时按代理地址记来源。另设 `X-Forwarded-Proto https`。
 - **超时与缓冲**：`proxy_read_timeout` 不少于 60s（长轮询单次 25 秒，求助命令等得更久）；`proxy_buffering off;`、`proxy_request_buffering off;`。
 - **请求体上限**：`client_max_body_size` 不小于单文件上限 `link_limits.file_mb`（默认 50 MB）与预览写回上限 32 MiB 中的大者，例如 `60m`。

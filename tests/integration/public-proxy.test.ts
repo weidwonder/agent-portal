@@ -155,26 +155,26 @@ test('preview_proxy 开启：预览地址、末尾斜杠、Referrer-Policy；子
 })
 
 test('preview_public_base 配了独立主机：预览地址用它；/pv/ 只认预览主机与本机直连、/l/ 不认预览主机，各回 404；没配时不限制', { timeout: 90_000 }, async () => {
-  const e = await makeEnv({ config: { preview_proxy: true, preview_public_base: 'https://pv.example.test/' }, portal: { hosted: FAST } })
+  const e = await makeEnv({ config: { preview_proxy: true, public_base: 'https://portal.example.test', preview_public_base: 'https://pv.example.test/' }, portal: { hosted: FAST } })
   try {
     const { l, root, registered } = await withPreview(e)
     assert.equal(registered, 'https://pv.example.test' + root + '/', 'register 返回预览主机上的地址')
     assert.equal((await e.api('GET', '/links/' + l.id)).json.artifacts[0].url, 'https://pv.example.test' + root + '/')
-    const portalHost = new URL(e.client).host
+    const loopHost = new URL(e.client).host // 测试环境的客户端口在回环上，用它即本机直连
     const get = (p: string, host: string) => getWithHost(e.client + p, host)
     assert.equal((await get(root + '/', 'pv.example.test')).status, 200, '预览主机上的 /pv/')
     assert.equal((await get(root + '/', 'PV.example.test:443')).status, 200, 'Host 大小写与 443 端口不计')
-    assert.equal((await get(root + '/', portalHost)).status, 200, '本机直连（回环 Host + 回环对端）')
+    assert.equal((await get(root + '/', loopHost)).status, 200, '本机直连（回环 Host + 回环对端）')
     const wrong = await get(root + '/', 'portal.example.test')
     assert.equal(wrong.status, 404); assert.deepEqual(wrong.json, { error: 'not_found' })
     assert.equal((await get(root + '/', 'evil.example')).status, 404)
     assert.equal((await get(root + '/', 'localhost.example.test')).status, 404, '只认回环名本身')
     // Host 不符的 404 在密钥与令牌解析之前，不计入失败计数：连发 25 次后门户主机上的不存在令牌仍是 401
     for (let i = 0; i < 25; i++) assert.equal((await get('/pv/nokey' + i + '/', 'portal.example.test')).status, 404)
-    assert.equal((await get('/l/NOPE', portalHost)).status, 401)
+    assert.equal((await get('/l/NOPE', 'portal.example.test')).status, 401)
     const chat = await get(l.base + '/messages', 'pv.example.test')
     assert.equal(chat.status, 404, '预览主机上的 /l/'); assert.deepEqual(chat.json, { error: 'not_found' })
-    assert.equal((await get(l.base + '/messages', portalHost)).status, 200, '门户主机上的 /l/')
+    assert.equal((await get(l.base + '/messages', 'portal.example.test')).status, 200, '门户主机上的 /l/')
     // 重载去掉 preview_public_base：不再按 Host 限制，地址回到 public_base
     const path = join(e.tmp.dir, 'config.json')
     const cur = JSON.parse(await readFile(path, 'utf8')); delete cur.preview_public_base
@@ -182,7 +182,7 @@ test('preview_public_base 配了独立主机：预览地址用它；/pv/ 只认�
     assert.equal((await e.portal.reload()).ok, true)
     assert.equal((await get(root + '/', 'portal.example.test')).status, 200)
     assert.equal((await get(l.base + '/messages', 'pv.example.test')).status, 200)
-    assert.equal((await e.api('GET', '/links/' + l.id)).json.artifacts[0].url, e.client + root + '/')
+    assert.equal((await e.api('GET', '/links/' + l.id)).json.artifacts[0].url, 'https://portal.example.test' + root + '/')
   } finally { await e.close() }
 })
 

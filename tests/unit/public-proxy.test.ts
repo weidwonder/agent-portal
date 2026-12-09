@@ -7,7 +7,10 @@ import { previewHostRole, previewUrl, templateVars } from '../../src/core/vars.j
 import type { Core } from '../../src/core/context.js'
 import { PREVIEW_MAX_BODY } from '../../src/http/client/preview.js'
 import { clientIp } from '../../src/http/router.js'
-import { loopbackDirect } from '../../src/http/client/routes.js'
+import { buildClientRoutes, loopbackDirect } from '../../src/http/client/routes.js'
+import { Readable } from 'node:stream'
+import type { ClientFacade } from '../../src/types/api.js'
+import type { RouteRequest } from '../../src/http/router.js'
 import { compileIpList, ipEntryProblem } from '../../src/util/iplist.js'
 import { createIds } from '../../src/util/ids.js'
 import { withPublicPreview } from '../../src/guard/texts.js'
@@ -188,4 +191,23 @@ test('本机直连：回环 Host + 回环对端 + 没有转发头才算；局域
   }
   assert.equal(loopbackDirect(req('localhost', '127.0.0.1', {}, '203.0.113.5')), false, '来源 IP 已换成代理给的真实来源')
   assert.equal(loopbackDirect({ headers: {}, peer: '127.0.0.1', ip: '127.0.0.1' }), false, '没有 Host')
+})
+
+test('预览独立主机下的 /pv/ 路由：局域网对端带回环 Host 404 且不解析密钥；本机直连进入密钥解析', async () => {
+  let resolved = 0
+  const f = { resolvePreview: async () => { resolved++; return { error: 404 } } } as unknown as ClientFacade
+  const routes = buildClientRoutes(f, { previewProxy: true, previewHostRole: (h) => (h === 'pv.example.test' ? 'preview' : 'other') })
+  const pv = routes.find((r) => r.method === 'GET' && r.pattern === '/pv/:key/*path')
+  assert.ok(pv)
+  const req = (host: string, peer: string): RouteRequest => ({
+    method: 'GET', path: '/pv/k', rawPath: '/pv/k/', search: '', query: {}, headers: { host }, ip: peer, peer,
+    params: { key: 'k', path: '' }, body: Readable.from([]), signal: new AbortController().signal,
+  })
+  for (const peer of ['192.168.1.5', '10.0.0.3']) {
+    const r = await pv.handler(req('localhost', peer))
+    assert.equal(r.status, 404, peer)
+  }
+  assert.equal(resolved, 0, 'Host 判定在密钥解析之前')
+  assert.equal((await pv.handler(req('localhost', '127.0.0.1'))).status, 404, '桩门面的密钥不存在')
+  assert.equal(resolved, 1, '本机直连通过 Host 判定')
 })
