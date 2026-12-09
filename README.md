@@ -81,7 +81,7 @@ npm start                                # 前台试跑；常驻部署见 deploy
 | `inbound.cidrs` | 允许访问预览与写回批注的网段 | `192.168.0.0/16`、`10.20.0.0/24` |
 | `trusted_proxies` | 客户端口前的受信反向代理地址（IP 或 CIDR）；来自它们的请求按 `X-Real-IP` 认来源 | `[]` |
 | `preview_proxy` | 预览改由客户端口 `/pv/<预览密钥>/` 转发（经公网反向代理部署时打开；需重启） | `false` |
-| `preview_public_base` | 预览的独立主机（如 `https://pv.example.com`）：预览地址用它，`/pv/` 只接受这个主机、`/l/` 不接受；空串即同 `public_base` | `""` |
+| `preview_public_base` | 预览的独立主机（如 `https://pv.example.com`）：开启 `preview_proxy` 时预览地址用它，`/pv/` 只接受这个主机、`/l/` 不接受；空串即同 `public_base` | `""` |
 | `projects` | 旧场景（`type: project` 参数）可以建链接的项目（名字 → git 仓库路径）；新场景用 `type: dir` 参数在 `scenario.json` 里声明 `roots` 与 `git` | `{"Example": {"path": "/path/to/git/repo"}}` |
 | `skills_dir` | 交给代理只读使用的技能目录 | `/path/to/skills` |
 | `runner.dwc.seats` | 可派发代理会话的 dwc 座位；多个座位时按额度挑选 | `["seatA", "2nd"]` |

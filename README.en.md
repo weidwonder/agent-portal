@@ -81,7 +81,7 @@ See [config.example.json](config.example.json) for a complete `config.json`. The
 | `inbound.cidrs` | Networks allowed to view previews and write back annotations | `192.168.0.0/16`, `10.20.0.0/24` |
 | `trusted_proxies` | Trusted reverse proxies in front of the client port (IPs or CIDRs); requests from them take their source from `X-Real-IP` | `[]` |
 | `preview_proxy` | Serve previews through the client port at `/pv/<preview key>/` (turn on when deployed behind a public reverse proxy; needs a restart) | `false` |
-| `preview_public_base` | Separate host for previews (e.g. `https://pv.example.com`): preview URLs use it, `/pv/` only answers on that host and `/l/` never does; empty means same as `public_base` | `""` |
+| `preview_public_base` | Separate host for previews (e.g. `https://pv.example.com`): with `preview_proxy` on, preview URLs use it; `/pv/` only answers on that host and `/l/` never does; empty means same as `public_base` | `""` |
 | `projects` | Projects that older scenarios (`type: project` params) can create links for (name → git repository path); new scenarios declare a `type: dir` param with `roots` and `git` in `scenario.json` | `{"Example": {"path": "/path/to/git/repo"}}` |
 | `skills_dir` | Skills directory handed to the agent read-only | `/path/to/skills` |
 | `runner.dwc.seats` | dwc seats that may host agent sessions; with several seats, one is picked by remaining quota | `["seatA", "2nd"]` |

@@ -33,8 +33,11 @@ export function validateConfig(c: PortalConfig): string[] {
   if (typeof c.preview_public_base !== 'string') e.push('preview_public_base: 必须是字符串（不填或空串表示同 public_base）')
   else if (c.preview_public_base !== '') {
     let ok = false
-    try { ok = /^https?:$/.test(new URL(c.preview_public_base).protocol) } catch { /* 下面报错 */ }
-    if (!ok) e.push('preview_public_base: 必须是 http 或 https 的 URL（如 https://pv.example.com）')
+    try {
+      const u = new URL(c.preview_public_base)
+      ok = /^https?:$/.test(u.protocol) && u.pathname === '/' && !u.search && !u.hash && !u.username && !u.password
+    } catch { /* 下面报错 */ }
+    if (!ok) e.push('preview_public_base: 必须是不带路径、查询串与账号的 http 或 https 地址（如 https://pv.example.com）')
   }
   if (typeof c.admin.password_hash !== 'string' || !SCRYPT.test(c.admin.password_hash)) {
     e.push('admin.password_hash: 必填，格式 scrypt$N$r$p$<salt_b64>$<hash_b64>')

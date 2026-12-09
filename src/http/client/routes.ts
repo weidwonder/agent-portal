@@ -134,7 +134,7 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
   }
   const previewTable: Route[] = opts.previewProxy ? ['GET', 'HEAD', 'POST'].map((method) => ({ method, pattern: '/pv/:key/*path', handler: preview })) : []
 
-  // 预览页与 /l/ 同源：/l/ 的响应不带 Referer 出去，预览页拿不到对话页地址里的令牌。
+  // 预览页与 /l/ 同源时（未配预览独立主机）：/l/ 的响应不带 Referer 出去，预览页拿不到对话页地址里的令牌。
   const noReferrer = (r: RouteResponse): RouteResponse => (opts.previewProxy ? { ...r, headers: { ...r.headers, 'referrer-policy': 'no-referrer' } } : r)
   const table = [entryRoute, hello, say, wait, upload('PUT'), upload('POST'), messages, files, chat('/chat'), chat('/chat/*file'), chat('/shared/*file')]
   // 请求体异常统一在路由层映射：超限 413，其余交给 serve 的 500。

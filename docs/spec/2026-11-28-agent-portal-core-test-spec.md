@@ -2,12 +2,12 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-08'
+last_confirmed: '2026-12-09'
 authority_refs:
   - '测试分层与各层的责任边界'
   - '假运行器的脚本化行为契约'
   - 'dwc 输出样本夹具的来源与固化方式'
-  - '验收项 AC-001…AC-081 与测试位置的对应'
+  - '验收项 AC-001…AC-083 与测试位置的对应'
 ---
 
 # agent-portal_测试方案

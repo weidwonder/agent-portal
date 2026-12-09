@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-08'
+last_confirmed: '2026-12-09'
 authority_refs:
   - '经公网反向代理部署这组变更的设计取舍与理由（需求与验收的家在 core-eng-spec FR-060…FR-062）'
 ---
@@ -34,7 +34,7 @@ authority_refs:
 
 评审门（2026-12-08）提出、本分支未改代码的几项，登记在 `docs/TODO.md`：
 
-- 开启后所有链接的预览与对话页同源，浏览器存储在链接之间共享（预览页脚本能读到同一浏览器里别的链接的预览密钥与批注）；根治要每链接一个子域，待拍板。
+- 开启后所有链接的预览与对话页同源，浏览器存储在链接之间共享（预览页脚本能读到同一浏览器里别的链接的预览密钥与批注）；根治要每链接一个子域，待拍板。（配 `preview_public_base` 后对话页与预览已隔开，只剩各链接预览之间同源，见 `docs/spec/2026-12-09-preview-anno-host-change-spec.md` 与 `docs/TODO.md`。）
 - prd 场景任务书经 `{preview_url}` 带有预览密钥；按 FR-061 对 `{preview_url}` 的定义保留，若要求密钥只经 register 返回值给到代理，需改 prd `instruction.md` 的一句，待拍板。
 - dw-prd 批注框架（`/__anno/*` 绝对路径）与 `serve.mjs` 的写回协议已漂移，直连时同样不通，不属本变更；已由 2026-12-09 的变更修复（`docs/spec/2026-12-09-preview-anno-host-change-spec.md`）。
 - 本机其他进程可直接向回环上的预览端口写回、不需要预览密钥：开启时 `{allow_cidrs}` 只有回环；关闭时宿主自己的局域网地址落在入站网段内，同样可写，不是本变更新增。

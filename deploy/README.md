@@ -37,7 +37,7 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --c
 代理侧（以 nginx 为例）的要点：
 
 - **两个主机各一段 server**（配了 `preview_public_base` 时）：门户主机（如 `portal.example.com`）只转 `location /l/`，预览主机（如 `pv.example.com`）只转 `location /pv/`，其余路径直接 404；两段都转到同一个客户端口（如 `http://<门户地址>:7300`），各自配好证书。没配 `preview_public_base` 时用一段 server 同时转 `/l/` 与 `/pv/`。管理（7301）与代理接口（7302）只在门户本机回环，MUST NOT 经代理暴露。
-- **`Host` 原样转发**：`proxy_set_header Host $host;`——门户按它分流 `/l/` 与 `/pv/`，预览服务按它与 `Origin` 核对同源写回；写成门户内网地址时 `/pv/` 全部 404。
+- **`Host` 原样转发**：`proxy_set_header Host $host;`——门户按它分流 `/l/` 与 `/pv/`，预览服务按它与 `Origin` 核对同源写回。写成门户内网地址时：配了独立主机 `/pv/` 全部 404，没配则预览能看、写回被当成跨站拒绝（403）。`$host` 不带端口，对外不是 443（或 80）时改用 `$http_host`。
 - **覆盖写 `X-Real-IP`**：`proxy_set_header X-Real-IP $remote_addr;`，`X-Forwarded-For` 同样用 `$remote_addr` 覆盖，不用 `$proxy_add_x_forwarded_for`（它会保留客户端自带的值）；门户只读 `X-Real-IP`，它不是单个合法 IP 时按代理地址记来源。另设 `X-Forwarded-Proto https`。
 - **超时与缓冲**：`proxy_read_timeout` 不少于 60s（长轮询单次 25 秒，求助命令等得更久）；`proxy_buffering off;`、`proxy_request_buffering off;`。
 - **请求体上限**：`client_max_body_size` 不小于单文件上限 `link_limits.file_mb`（默认 50 MB）与预览写回上限 32 MiB 中的大者，例如 `60m`。
@@ -52,7 +52,7 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --c
   log_format portal '$remote_addr [$time_local] "$request_method $portal_uri" $status $body_bytes_sent';
   ```
 - **`Referrer-Policy`**：`/l/` 加 `add_header Referrer-Policy no-referrer always;`（门户开启 `preview_proxy` 时自己也会加）；`/pv/` 由门户设 `same-origin`，nginx 不必另加。
-- **预览写回**：原型页按页面里的 `anno-base` 找批注接口（`/pv/<密钥>/__anno/…`），只要 `/pv/` 整段原样转发就能写回，不需要为 `__anno` 单独配 location。
+- **预览写回**：原型页按页面里的 `anno-base` 找批注接口（`/pv/<密钥>/__anno/…`），只要 `/pv/` 整段原样转发就能写回，不需要为 `__anno` 单独配 location。前提是 `skills_dir` 下的 dw-prd 已带 `anno-base` 支持（dw-system `feat/anno-base` 合入之后）；还是 4.1.0 时页面会请求根下的 `/__anno/…`，内网直连能写回、经 `/pv/` 写不回（`engineering-context/dependencies/dw-system.md`）。
 
 ## 防火墙端口池（管理员在宿主的终端执行一次，本服务与会话内的代理都不代执行）
 

@@ -26,6 +26,7 @@ interface Mod {
   loadDwPrd(file: string): Promise<Record<string, unknown>>
   annoBaseFor(urlPath: string): string
   injectAnnoBase(html: string, base: string): string
+  eventKey(rel: string): string
   ipInCidrs(ip: string, cidrs: unknown[]): boolean
   parseCidr(text: string): unknown
   LINK_ENDED_EXIT: number
@@ -61,9 +62,11 @@ describe('prd 预览服务', () => {
   let stubBase: string
   let stubStatus: number
   let stubMerged: boolean
+  let stubQueued: boolean
+  let now: number
 
   async function start(allow: string[] = ['127.0.0.0/8'], o: Record<string, unknown> = {}): Promise<void> {
-    svc = mod.createPreviewServer({ root, host: '127.0.0.1', port: 0, allowCidrs: allow, clock, dwPrd, agentConfig: { api: stubBase, key: 'k-secret' }, log: () => {}, ...o })
+    svc = mod.createPreviewServer({ root, host: '127.0.0.1', port: 0, allowCidrs: allow, clock, now: () => now, dwPrd, agentConfig: { api: stubBase, key: 'k-secret' }, log: () => {}, ...o })
     const addr = await svc.listen()
     base = 'http://127.0.0.1:' + addr.port
   }
@@ -78,12 +81,14 @@ describe('prd 预览服务', () => {
     events = []
     stubStatus = 202
     stubMerged = false
+    stubQueued = true
+    now = Date.parse('2026-12-09T02:00:00.000Z')
     stub = http.createServer((req, res) => {
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => chunks.push(c))
       req.on('end', () => {
         if (req.url === '/agent/events') events.push({ auth: req.headers.authorization, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, string> })
-        res.writeHead(stubStatus, { 'content-type': 'application/json' }).end(JSON.stringify({ queued: true, merged: stubMerged }))
+        res.writeHead(stubStatus, { 'content-type': 'application/json' }).end(JSON.stringify({ queued: stubQueued, merged: stubMerged }))
       })
     })
     await new Promise<void>((r) => stub.listen(0, '127.0.0.1', r))
@@ -130,6 +135,7 @@ describe('prd 预览服务', () => {
     assert.deepEqual(['/', '/a.html', '/sub', '/sub/', '/a/b/c.html', '/a%2Fb.html'].map(mod.annoBaseFor), ['./', './', './', '../', '../../', './'])
     assert.equal(mod.injectAnnoBase('<head><meta name="anno-base" content="./"></head>', '../'), '<head><meta name="anno-base" content="../"></head>', '已有的就地替换')
     assert.equal(mod.injectAnnoBase('<header></header>', './'), '<meta name="anno-base" content="./"><header></header>')
+    assert.equal(mod.injectAnnoBase('<!doctype html>\n<p>x</p>', './'), '<!doctype html><meta name="anno-base" content="./">\n<p>x</p>', '没有 <head> 时插在 doctype 之后')
   })
 
   test('dw-prd 的 renderServedPage 不写前缀（4.1.0 及更早）时服务自己写入，仍只有一个', async () => {
@@ -362,19 +368,40 @@ describe('prd 预览服务', () => {
     assert.equal(events.length, 4)
   })
 
-  test('让 AI 调整：立即上报（与写回同一去重键）并取消该页尚在去抖的写回事件；门户已合并时回 alreadyQueued；上报失败 502；没有代理接口 404', async () => {
+  test('让 AI 调整：立即上报（与写回同一去重键）并取消该页尚在去抖的写回事件；门户已合并时回 alreadyQueued；冷却内再点不上报；接管中 503；上报失败 502；没有代理接口 404', async () => {
     await start()
     assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', '机密')]))).status, 200)
     const r = await ask()
     assert.equal(r.status, 200, r.text)
     assert.equal(r.json<J>().ok, true); assert.equal(r.json<J>().alreadyQueued, false)
     await eventsReach(events, 1)
-    assert.deepEqual(events[0].body, { title: '让 AI 调整', text: '对方在原型 proto.html 上点了「让 AI 调整」：请用技能取批注、逐条处理并回复，处理完告诉对方刷新页面', dedupe_key: 'proto.html' })
+    const askBody = { title: '让 AI 调整', text: '对方在原型 proto.html 上点了「让 AI 调整」：请用技能取批注、逐条处理并回复，处理完告诉对方刷新页面', dedupe_key: 'proto.html' }
+    assert.deepEqual(events[0].body, askBody)
     await clock.advance(60_000)
     assert.equal(events.length, 1, '去抖中的写回事件已被这次上报取代')
+    // 冷却内再点：不上报，回已在排队
+    now += 5_000
+    const again = await ask()
+    assert.equal(again.status, 200); assert.equal(again.json<J>().alreadyQueued, true)
+    assert.equal(events.length, 1, '冷却内不占门户的事件限额')
+    // 点过之后一段时间内的写回事件沿用「让 AI 调整」的文字（排队时同键的后到者覆盖先到者）
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-2', '补一条')]))).status, 200)
+    await clock.advance(20_000)
+    await eventsReach(events, 2)
+    assert.deepEqual(events[1].body, askBody)
+    now += 11 * 60_000
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-3', '再补一条')]))).status, 200)
+    await clock.advance(20_000)
+    await eventsReach(events, 3)
+    assert.equal(events[2].body.title, '页面批注', '过了窗口回到写回文字')
+    // 冷却过后：门户合并进已有事件时 alreadyQueued 为真
     stubMerged = true
-    assert.equal((await ask()).json<J>().alreadyQueued, true, '门户合并进已有事件')
-    stubStatus = 500
+    assert.equal((await ask()).json<J>().alreadyQueued, true)
+    // 接管中（门户回 queued:false、未合并）：503，页面提示通知失败
+    now += 11_000; stubMerged = false; stubQueued = false
+    const paused = await ask()
+    assert.equal(paused.status, 503); assert.equal(paused.json<J>().error, 'agent_paused')
+    stubQueued = true; stubStatus = 500
     const failed = await ask()
     assert.equal(failed.status, 502); assert.equal(failed.json<J>().error, 'notify_failed')
     await writeFile(path.join(root, 'plain.html'), '<p>x</p>')
@@ -384,6 +411,22 @@ describe('prd 预览服务', () => {
     await start(['127.0.0.0/8'], { agentConfig: null })
     const off = await ask()
     assert.equal(off.status, 404); assert.equal(off.json<J>().error, 'ask_ai_disabled')
+  })
+
+  test('事件去重键：超过门户上限 80 字符时截断并接哈希，仍一页一键；Host 大小写不影响同源判定', async () => {
+    const long = 'a/'.repeat(30) + '很长的中文页面名'.repeat(4) + '.html'
+    const k = mod.eventKey(long)
+    assert.equal(Array.from(k).length, 80)
+    assert.notEqual(mod.eventKey(long.replace('.html', 'x.html')), k)
+    assert.equal(mod.eventKey('sub/b.html'), 'sub/b.html')
+    await start()
+    const port = Number(new URL(base).port)
+    const status = await new Promise<number>((resolve, reject) => {
+      const q = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/__anno/sync?page=%2Fproto.html', headers: { host: 'LOCALHOST:' + port, origin: 'http://localhost:' + port, 'content-type': 'application/json' } }, (res) => { res.resume(); resolve(res.statusCode ?? 0) })
+      q.on('error', reject)
+      q.end(JSON.stringify(syncBody(me(C1, '王工'), [fb(C1 + '-1', 'x')])))
+    })
+    assert.equal(status, 200, '大写的 Host 与小写的 Origin 同源')
   })
 
   test('关闭时把去抖中的事件立即上报', async () => {
@@ -407,6 +450,12 @@ describe('serve.mjs 命令行', () => {
       let err = ''; badDw.stderr.on('data', (d: Buffer) => { err += d.toString() })
       assert.equal(await new Promise((r) => badDw.on('exit', (c) => { r(c) })), SERVE_REFUSED_EXIT)
       assert.match(err, /载入 dw-prd 失败/)
+      // 指向工作目录（代理可写）里的副本：以宿主身份执行代理改得到的代码，同样拒绝
+      await copyFile(DW_PRD, path.join(t0.dir, 'preview.mjs'))
+      const inside = spawn(process.execPath, [SERVE, '--root', t0.dir, '--port', '1', '--dw-prd', path.join(t0.dir, 'preview.mjs'), '--allow-cidr', '127.0.0.0/8'], { stdio: ['ignore', 'ignore', 'pipe'], cwd: t0.dir })
+      let err2 = ''; inside.stderr.on('data', (d: Buffer) => { err2 += d.toString() })
+      assert.equal(await new Promise((r) => inside.on('exit', (c) => { r(c) })), SERVE_REFUSED_EXIT)
+      assert.match(err2, /在工作目录之内/)
     } finally { await t0.cleanup() }
 
     const t = await makeTmp('serve-cli')

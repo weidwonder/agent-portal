@@ -13,7 +13,7 @@ const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'pro
 /** 不转给预览服务的请求头：来源相关的转发头（另有全部 x-forwarded-*）、凭据与 Referer（预览服务都用不到；Referer 可能带着对话页地址里的令牌）。 */
 const DROP_REQUEST = new Set(['x-real-ip', 'forwarded', 'cookie', 'authorization', 'referer'])
 const dropRequest = (k: string): boolean => DROP_REQUEST.has(k) || k.startsWith('x-forwarded-')
-/** 不转回对方的响应头：预览页与对话页同源，预览服务不得替门户的站点写 cookie、扩大 Service Worker 作用域或清站点数据。 */
+/** 不转回对方的响应头：预览页可能与对话页同源（未配预览独立主机时），预览服务不得替门户的站点写 cookie、扩大 Service Worker 作用域或清站点数据。 */
 const DROP_RESPONSE = new Set(['set-cookie', 'service-worker-allowed', 'clear-site-data'])
 
 const BAD_GATEWAY = json(502, { error: 'preview_unreachable' })

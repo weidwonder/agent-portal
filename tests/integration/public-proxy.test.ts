@@ -167,6 +167,9 @@ test('preview_public_base 配了独立主机：预览地址用它；/pv/ 只认�
     const wrong = await get(root + '/', portalHost)
     assert.equal(wrong.status, 404); assert.deepEqual(wrong.json, { error: 'not_found' })
     assert.equal((await get(root + '/', 'evil.example')).status, 404)
+    // Host 不符的 404 在密钥与令牌解析之前，不计入失败计数：连发 25 次后门户主机上的不存在令牌仍是 401
+    for (let i = 0; i < 25; i++) assert.equal((await get('/pv/nokey' + i + '/', portalHost)).status, 404)
+    assert.equal((await get('/l/NOPE', portalHost)).status, 401)
     const chat = await get(l.base + '/messages', 'pv.example.test')
     assert.equal(chat.status, 404, '预览主机上的 /l/'); assert.deepEqual(chat.json, { error: 'not_found' })
     assert.equal((await get(l.base + '/messages', portalHost)).status, 200, '门户主机上的 /l/')

@@ -61,7 +61,7 @@ test('配置：trusted_proxies 缺省空、preview_proxy 缺省 false、preview_
     assert.equal(r.config.preview_proxy, false)
     assert.equal(r.config.preview_public_base, '')
   } finally { await s.tmp.cleanup() }
-  for (const [v, ok] of [['https://pv.example.com', true], ['', true], ['pv.example.com', false], ['ftp://pv.example.com', false], [3, false]] as const) {
+  for (const [v, ok] of [['https://pv.example.com', true], ['https://pv.example.com/', true], ['', true], ['pv.example.com', false], ['ftp://pv.example.com', false], ['https://pv.example.com/sub', false], ['https://pv.example.com/?a=1', false], ['https://u:p@pv.example.com', false], [3, false]] as const) {
     const c = await setup({ preview_public_base: v })
     try {
       const r = loadConfig(c.path)

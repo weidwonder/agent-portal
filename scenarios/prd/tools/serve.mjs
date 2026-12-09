@@ -24,6 +24,12 @@ const MAX_BODY = 32 * 1024 * 1024
 const DEBOUNCE_MS = 20_000
 const EVENT_TITLE = '页面批注'
 const ASK_TITLE = '让 AI 调整'
+/** 同一页两次「让 AI 调整」上报的最短间隔：间隔内再点直接回已在排队，不占门户的事件限额。 */
+const ASK_COOLDOWN_MS = 10_000
+/** 点过「让 AI 调整」后这么久内，该页的写回事件沿用「让 AI 调整」的文字：两者同一去重键，排队时后到的会覆盖先到的。 */
+const ASK_STICKY_MS = 10 * 60_000
+/** 门户外部事件去重键的长度上限（字符）。 */
+const DEDUPE_MAX = 80
 const EVENT_RETRY_MS = 20_000
 const EVENT_MAX_ATTEMPTS = 3
 const ALIVE_CHECK_MS = 30_000
@@ -206,7 +212,7 @@ export function annoBaseFor(urlPath) {
   return depth <= 0 ? './' : '../'.repeat(depth)
 }
 
-/** 在 </head> 之前写入 <meta name="anno-base">：已有就替换，没有就插在 <head> 开始标签之后，连 <head> 都没有就放最前。 */
+/** 在 </head> 之前写入 <meta name="anno-base">：已有就替换，没有就插在 <head> 开始标签之后；连 <head> 都没有时插在 doctype 之后，没有 doctype 放最前。与 dw-prd 的 withAnnoBase 同语义，自带一份是为了兼容没有它的 dw-prd 4.1.0。 */
 export function injectAnnoBase(html, base) {
   const tag = '<meta name="anno-base" content="' + base + '">'
   const headEnd = html.search(/<\/head\s*>/i)
@@ -215,7 +221,15 @@ export function injectAnnoBase(html, base) {
   if (old) return html.slice(0, old.index) + tag + html.slice(old.index + old[0].length)
   const open = /<head(\s[^>]*)?>/i.exec(head)
   if (open) return html.slice(0, open.index + open[0].length) + tag + html.slice(open.index + open[0].length)
-  return tag + html
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
+  return doctype ? html.slice(0, doctype[0].length) + tag + html.slice(doctype[0].length) : tag + html
+}
+
+/** 外部事件的去重键：页面相对路径；超过门户上限时截断并接上完整路径的哈希，仍一页一键。 */
+export function eventKey(rel) {
+  const chars = Array.from(rel)
+  if (chars.length <= DEDUPE_MAX) return rel
+  return chars.slice(0, DEDUPE_MAX - 17).join('') + '#' + createHash('sha256').update(rel).digest('hex').slice(0, 16)
 }
 
 /** 本服务用到的 preview.mjs 导出；缺任何一个都按 dw-prd 版本不匹配拒绝启动。 */
@@ -232,7 +246,7 @@ export async function loadDwPrd(file) {
 /* ---------- 服务 ---------- */
 
 /**
- * opts: { root, rootReal?, host?, port, allowCidrs: string[], dwPrd, agentConfig?: {api,key}, clock?, fetch?, debounceMs?, log? }
+ * opts: { root, rootReal?, host?, port, allowCidrs: string[], dwPrd, agentConfig?: {api,key}, clock?, now?, fetch?, debounceMs?, log? }
  * dwPrd：loadDwPrd 载入的 preview.mjs 模块。
  * clock: { setTimer(fn, ms) => cancel }，默认系统定时器；测试注入假时钟。
  * 返回 { server, listen(), close() }；close() 会把尚在去抖的事件立即上报后再关闭。
@@ -243,6 +257,7 @@ export function createPreviewServer(opts) {
   const dw = opts.dwPrd
   if (!dw || DW_PRD_EXPORTS.some((k) => typeof dw[k] !== 'function')) throw new Error('dwPrd 缺少 ' + DW_PRD_EXPORTS.join('、'))
   const clock = opts.clock ?? { setTimer: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) } }
+  const now = opts.now ?? Date.now
   const doFetch = opts.fetch ?? globalThis.fetch
   const debounceMs = opts.debounceMs ?? DEBOUNCE_MS
   const log = opts.log ?? ((s) => process.stderr.write(s + '\n'))
@@ -251,6 +266,7 @@ export function createPreviewServer(opts) {
   let writeChain = Promise.resolve()
   const pending = new Map() // 相对路径 → { cancel }
   const warned = new Set()
+  const asked = new Map() // 相对路径 → 最近一次「让 AI 调整」上报成功的时刻
 
   const serialize = (fn) => {
     const next = writeChain.then(fn, fn)
@@ -290,7 +306,7 @@ export function createPreviewServer(opts) {
     if (site && site !== 'same-origin') return false
     const origin = req.headers.origin
     if (!origin) return true
-    try { return new URL(origin).host === req.headers.host } catch { return false }
+    try { return new URL(origin).host === String(req.headers.host ?? '').toLowerCase() } catch { return false }
   }
 
   /** 发一次外部事件：返回门户的响应（{status, body}），连不上返回 null。 */
@@ -307,7 +323,12 @@ export function createPreviewServer(opts) {
     } catch (e) { log('事件上报失败：' + (e && e.message)); return null }
   }
 
-  const writeEvent = (rel) => ({ title: EVENT_TITLE, text: '原型 ' + rel + ' 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作', dedupe_key: rel })
+  const askEvent = (rel) => ({ title: ASK_TITLE, text: '对方在原型 ' + rel + ' 上点了「让 AI 调整」：请用技能取批注、逐条处理并回复，处理完告诉对方刷新页面', dedupe_key: eventKey(rel) })
+  const writeEvent = (rel) => {
+    const at = asked.get(rel)
+    if (at !== undefined && now() - at < ASK_STICKY_MS) return askEvent(rel)
+    return { title: EVENT_TITLE, text: '原型 ' + rel + ' 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作', dedupe_key: eventKey(rel) }
+  }
 
   async function postEvent(rel) {
     if (!agent) return
@@ -384,15 +405,22 @@ export function createPreviewServer(opts) {
     })
   }
 
-  /** 让 AI 调整：立即上报一次外部事件（与写回事件同一去重键，门户合并成一条），成功后取消该页尚在去抖的写回事件。 */
+  /**
+   * 让 AI 调整：立即上报一次外部事件（与写回事件同一去重键，门户合并成一条），成功后取消该页尚在去抖的写回事件。
+   * 同一页 ASK_COOLDOWN_MS 内再点直接回已在排队；门户回 queued:false（管理员接管中）时回 503，页面提示通知失败。
+   */
   async function ask(req, res, params) {
     if (!agent) { req.resume(); fail(res, 404, 'ask_ai_disabled', '没有门户代理接口，不能通知 AI'); return }
     const file = await pageOf(params)
     if (!dw.isPrototype(await readFile(file, 'utf8'))) throw new AnnoError('read_only_page', 403, '这个页面不是原型，只读')
     await readBody(req) // 请求体（浏览器编号）不用：事件文字不带对方提交的任何内容
     const rel = await relOf(file)
-    const r = await sendEvent({ title: ASK_TITLE, text: '对方在原型 ' + rel + ' 上点了「让 AI 调整」：请用技能取批注、逐条处理并回复，处理完告诉对方刷新页面', dedupe_key: rel })
+    const last = asked.get(rel)
+    if (last !== undefined && now() - last < ASK_COOLDOWN_MS) { json(res, 200, { ok: true, at: new Date(last).toISOString(), alreadyQueued: true }); return }
+    const r = await sendEvent(askEvent(rel))
     if (!r || r.status >= 300) { fail(res, 502, 'notify_failed', '通知 AI 失败'); return }
+    if (r.body && r.body.queued === false && !r.body.merged) { fail(res, 503, 'agent_paused', '管理员正在接管，暂时不能通知 AI'); return }
+    asked.set(rel, now())
     pending.get(rel)?.cancel()
     pending.delete(rel)
     json(res, 200, { ok: true, at: new Date().toISOString(), alreadyQueued: !!(r.body && r.body.merged) })
@@ -546,8 +574,13 @@ async function main() {
     process.exit(SERVE_REFUSED_EXIT)
   }
   // 合并与写盘用 dw-prd 自己的实现：载不进或版本不匹配就拒绝启动，不退回旧协议。
+  // 它以宿主身份执行：文件的真实路径落在工作目录（代理可写）之内时同样拒绝。
   let dwPrd
-  try { dwPrd = await loadDwPrd(args.dwPrd) } catch (e) {
+  try {
+    const dwReal = await realpath(path.resolve(args.dwPrd))
+    if (within(await realpath(process.cwd()), dwReal)) throw new Error(dwReal + ' 在工作目录之内，不载入')
+    dwPrd = await loadDwPrd(dwReal)
+  } catch (e) {
     process.stderr.write('预览服务拒绝启动：载入 dw-prd 失败：' + (e && e.message) + '\n')
     process.exit(SERVE_REFUSED_EXIT)
   }
