@@ -75,7 +75,13 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --c
 brew install terminal-notifier
 ```
 
-装好后不用改配置也不用重启：门户每发一条通知都会依次找 `/opt/homebrew/bin/terminal-notifier`、`/usr/local/bin/terminal-notifier`；装在别处时把绝对路径写进 `notify.notifier_path` 并重载。第一次收到它的通知时 macOS 会问是否允许 terminal-notifier 发通知，选允许（之后可在「系统设置 → 通知 → terminal-notifier」里调成横幅或提醒）。点击效果：
+装好后不用改配置也不用重启：门户每发一条通知都会依次找 `/opt/homebrew/bin/terminal-notifier`、`/usr/local/bin/terminal-notifier`；装在别处时把绝对路径写进 `notify.notifier_path` 并重载。门户在后台运行，直接执行 app 包里的程序时 macOS 不会弹授权询问，事件日志里会记 `terminal-notifier 退出码 3（Notifications are not allowed for this application）` 并回落 `osascript`；先在终端用「打开应用」的方式启动一次让系统登记并弹出询问，选允许：
+
+```sh
+open -n "$(brew --prefix terminal-notifier)/terminal-notifier.app" --args -title 测试 -message 授权一下
+```
+
+没弹询问时到「系统设置 → 通知 → terminal-notifier」手动打开（也可在那里调成横幅或提醒）。点击效果：
 
 | 通知 | 点击打开 |
 |---|---|
@@ -84,6 +90,16 @@ brew install terminal-notifier
 | 其他告警、管理台「发一条测试通知」 | 管理台首页 |
 
 点击分流以核心 eng-spec FR-014 为准，上表是它的摘要。浏览器没登录管理台时先显示登录页，登录后停在同一页面。同一条链接的求助通知（含超时）、同一条链接的其他告警、同一类不属于链接的告警各只留最新一条，旧的被替换。terminal-notifier 起不来或非零退出时这一条改用 `osascript` 发出，原因写进 `<data_dir>/events.log`（类型 `system_notify_failed`）。通知权限被关时 terminal-notifier 可能照样正常退出、通知静默丢失，不会回落；收不到时到「系统设置 → 通知」里检查它的权限。
+
+### 通知图标（可选）
+
+通知左侧的图标只取发送程序自己的图标，terminal-notifier 没有按条更换的参数，所以默认是终端图标。要显示门户图标，在宿主以管理员本人身份（不要 sudo）运行：
+
+```sh
+bash deploy/notifier/make-notifier.sh
+```
+
+它把 terminal-notifier.app 复制成 `~/Applications/AgentPortalNotifier.app`（独立 bundle id `com.weidwonder.agent-portal.notifier`、名称「Agent 门户」、图标取 `deploy/notifier/icon.svg`），重新自签名并向系统登记，最后弹一条通知请求授权（选允许；没弹就到「系统设置 → 通知 → Agent 门户」打开）。临时文件放 `~/Library/Caches/agent-portal-notifier-build`。然后把脚本最后打印的路径写进 `notify.notifier_path` 并 SIGHUP 重载。换图标就替换 `icon.svg` 重跑；Homebrew 升级 terminal-notifier 后副本不会跟着更新，也要重跑。terminal-notifier 不在 Homebrew 默认位置时用 `TN_APP=<app 路径>` 指定。
 
 ## 检查与常驻
 
