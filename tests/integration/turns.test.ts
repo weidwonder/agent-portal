@@ -200,7 +200,7 @@ test('回合去重：本会话已交付的回合号不会再次交付，也不�
   assert.equal((await visibleAgent(w, id)).length, 1, 'round 1 已交付过，不重复')
   assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent', '本批没得到回复，不能置 done')
   const t = await w.stores.turn.get(id)
-  assert.equal(t.phase, 'sending', '退回核验与补发'); assert.equal(t.round_before, 1, '起算号抬到已交付号，之后只认新回合')
+  assert.equal(t.phase, 'sending', '退回核验与补发'); assert.equal(t.round_before, 1, '起算号取会话报告的回合号，之后只认新回合')
   assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'round_already_delivered' && e.link_id === id))
   assert.ok((await w.stores.events.read(id)).some((e) => e.kind === 'alert:round_already_delivered'))
   await w.engine.tick(id)
@@ -229,13 +229,13 @@ test('已交付回合的结果、补发后会话仍不跑新回合：告警 send
   assert.equal((await visibleAgent(w, id)).length, 1)
 }))
 
-test('已交付回合的结果但该回合在本次发话之后才结束（已交付号记错了会话）：按本批回复交付并告警', async () => withWorld(async (w) => {
+test('已交付回合的结果但该回合在本次发话之后才结束（回合号等于已交付号，已交付号记错了会话）：按本批回复交付并告警', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   w.runner.reply('本批的回复', { afterMs: 5000 })
   await say(w, id, '你好')
-  // 已交付号被记成本会话的第 3 回合（如旧 turn.json 判定失误）；会话为本批跑完的是第 1 回合
+  // 已交付号被记成本会话的第 1 回合（如旧 turn.json 判定失误）；会话为本批跑完的也是第 1 回合，结束时间晚于发话
   const running = await w.stores.turn.get(id)
-  await w.stores.turn.save(id, { ...running, delivered_round: 3, delivered_session: 'fake-1' })
+  await w.stores.turn.save(id, { ...running, round_before: 0, delivered_round: 1, delivered_session: 'fake-1' })
   const poll = w.runner.poll.bind(w.runner)
   w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' ? { ...s, ended_at: Math.floor(w.clock.now().getTime() / 1000) } : s }
   await w.drive(id, 6)
@@ -869,4 +869,34 @@ test('已交付回合的结果：回合号小于本会话已交付号（已交�
   await w.drive(id, 6)
   assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['本批的回复'])
   assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'round_already_delivered'))
+}))
+
+test('已交付回合的结果：回合号小于已交付号但结束于本次发话前 3 秒，不判为本批，退回核验', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('', { afterMs: 2000 }); await say(w, id, '问1'); await w.drive(id, 3)
+  await w.clock.advance(30_000)
+  const item = await w.enqueue(id, '问2')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = 'b_z' })
+  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_z', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 3, delivered_session: 'fake-1' })
+  const ended = Math.floor((w.clock.now().getTime() - 3000) / 1000)
+  const poll = w.runner.poll.bind(w.runner)
+  w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' && s.round === 1 ? { ...s, ended_at: ended, reply: '更早一回合的旧回复' } : s }
+  await w.engine.tick(id)
+  assert.equal((await visibleAgent(w, id)).length, 0)
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'sending'); assert.equal(t.round_before, 1)
+}))
+
+test('已交付回合的结果：回合号小于已交付号、结束时间缺省，但存档里已有当前会话这一回合的回复，不重复交付，退回核验', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('回复1'); await say(w, id, '问1'); await w.drive(id, 1)
+  const item = await w.enqueue(id, '问2')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = 'b_w' })
+  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_w', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 3, delivered_session: 'fake-1' })
+  await w.engine.tick(id)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['回复1'])
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'sending'); assert.equal(t.round_before, 1, '起算号取会话报告的回合号')
 }))

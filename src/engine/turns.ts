@@ -50,6 +50,7 @@ const VERIFY_MS = 20_000
 const RETRY_DELAYS_MS = [5_000, 30_000, 120_000]
 const STALE_DETAIL = '会话没有跑新回合：结果的结束时间早于本次发话（多为使用位登录过期，会话恢复失败）'
 const ENDED_AT_SKEW_MS = 10_000 // 运行器 ended_at 与发话时刻允许的时钟误差
+const ENDED_AT_PRECISION_MS = 1000 // 运行器 ended_at 精度为秒
 const MAX_REPLY_BYTES = 64 * 1024
 const REPLY_HEAD_CHARS = 2000
 const GATE = '__turn-gate__'
@@ -334,16 +335,16 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
    * 会话报告结束的回合号不超过本会话已交付号（已交付回合的结果）。发话时起算号不低于已交付号，新格式的回合状态走不到这里，
    * 走到即是升级前写下的回合状态（起算号可能为 0）或已交付号记错了会话；到期删除旧格式判定后仍保留作防线。
    * 结束时间早于发话 10 秒以上的已在 staleResult 按运行器失败处置，到不了这里。告警后分两种：
-   * - 本批的回复：存档里没有当前会话这一回合的回复，并且回合号小于已交付号（同一会话的回合号只增不减，已交付号必然记错了会话）
-   *   或结束时间晚于本次发话（多留 1 秒，ended_at 精度为秒）。按本批的回复交付；
-   * - 其余（已交付过的回合，或结束时间缺省、无从判断）：回合退回 sending、起算号取会话报告的回合号，走核验与补发：
-   *   会话跑起新回合照常收尾，补发后仍不跑则告警 send_unverified、置 runner_failed，管理员可重试。
-   * 两种都不能把本批条目当已处理置 done——那会吞掉对方这一批消息。
+   * - 本批的回复：存档里没有当前会话这一回合的回复，并且结束时间晚于本次发话（多留 ended_at 的精度 1 秒）；结束时间缺省时，
+   *   回合号小于已交付号也算（同一会话的回合号只增不减，已交付号必然记错了会话）。按本批的回复交付，已交付号随之改成这一回合号；
+   * - 其余（已交付过的回合、在本次发话之前结束的回合、结束时间缺省而回合号等于已交付号）：回合退回 sending、起算号取会话报告的回合号，
+   *   走核验与补发：会话跑起新回合照常收尾，补发后仍不跑则告警 send_unverified、置 runner_failed，管理员可重试。
+   * 都不在没有交付回复的情况下把本批条目置 done——那会吞掉对方这一批消息。
    */
   async function deliveredRoundResult(link: LinkRecord, t: TurnState, s: TurnSnapshot, delivered: number): Promise<StepResult> {
     const sentMs = t.sent_at ? Date.parse(t.sent_at) : undefined
-    const afterSent = s.ended_at !== undefined && sentMs !== undefined && s.ended_at * 1000 > sentMs + 1000
-    const fresh = !(await archivedReply(link, s.round)) && (s.round < delivered || afterSent)
+    const afterSent = s.ended_at !== undefined && sentMs !== undefined && s.ended_at * 1000 > sentMs + ENDED_AT_PRECISION_MS
+    const fresh = !(await archivedReply(link, s.round)) && (afterSent || (s.ended_at === undefined && s.round < delivered))
     const facts = '会话 ' + (link.agent.session_name ?? '') + ' 报告第 ' + s.round + ' 回合已结束（结束时间 ' + (s.ended_at === undefined ? '缺省' : new Date(s.ended_at * 1000).toISOString())
       + '，本次发话 ' + (t.sent_at ?? '无') + '，起算号 ' + t.round_before + '），本会话已交付到第 ' + delivered + ' 回合（'
       + (t.delivered_session !== undefined ? '回合状态记的会话 ' + t.delivered_session : '旧回合状态按起会话时间推断') + '）：'
@@ -370,7 +371,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     await stores.queue.add(link.id, { id: d.ids.generic('q'), ts: iso(), kind: 'external_event', text, file_ids: [], deliver_reply: true, status: 'pending', solo: 'resend' })
   }
 
-  /** 回合完成（回合号已确认大于本会话已交付号）：脱敏、交付或只存档、条目置 done、计数；接管等待则转 manual。 */
+  /** 回合完成（回合号大于本会话已交付号，或已由 deliveredRoundResult 判为本批的回复，这时已交付号改小为这一回合号）：脱敏、交付或只存档、条目置 done、计数；接管等待则转 manual。 */
   async function finish(link: LinkRecord, t: TurnState, s: TurnSnapshot): Promise<void> {
     const session = link.agent.session_name!
     const reply = s.reply ?? ''
