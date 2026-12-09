@@ -49,6 +49,7 @@ class ClaudeRunner implements Runner {
   private turn(s: Session, text: string): void {
     const argv = [this.cfg.command, '-p', text, '--output-format', 'json', '--append-system-prompt-file', s.spec.guard_file]
     for (const d of s.spec.confine_rw) argv.push('--add-dir', d)
+    if (s.spec.model) argv.push('--model', s.spec.model)
     if (s.sessionId) argv.push('--resume', s.sessionId)
     s.state = 'running'
     s.running = (async () => {
