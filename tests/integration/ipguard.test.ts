@@ -128,3 +128,14 @@ test('有效令牌的请求不计入限流计数', async () => {
     assert.deepEqual(await guard.resolveClient('BAD', '10.8.8.8', false), { error: 401 })
   } finally { await tmp.cleanup() }
 })
+
+test('预览密钥解析：自测链接来源不是本机标 self_test（T11），自测链接 IP 锁不符不标（T02）', async () => {
+  const { tmp, guard } = await open({ self_test: true, preview_key: 'PK', ip_lock: { locked: true, ip: '127.0.0.1' }, client: { ip: '127.0.0.1', ips_seen: ['127.0.0.1'] } })
+  try {
+    assert.deepEqual(await guard.resolvePreview('PK', '10.0.0.9'), { error: 403, self_test: true })
+    assert.deepEqual(await guard.resolvePreview('PK', '192.168.50.20'), { error: 403 }, '本机网卡地址但不是锁定的地址')
+    const ok = await guard.resolvePreview('PK', '127.0.0.1')
+    assert.ok('link' in ok && ok.link.id === 'lk_00000001')
+    assert.deepEqual(await guard.resolvePreview('NOPE', '127.0.0.1'), { error: 404 })
+  } finally { await tmp.cleanup() }
+})

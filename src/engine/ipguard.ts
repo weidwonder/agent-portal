@@ -25,7 +25,6 @@ export interface IpGuardDeps {
   localAddresses?: () => string[]
 }
 
-
 function systemLocalAddresses(): string[] {
   const out = ['127.0.0.1', '::1']
   for (const list of Object.values(networkInterfaces())) for (const a of list ?? []) out.push(a.address)
@@ -62,15 +61,16 @@ export function createIpGuard(deps: IpGuardDeps) {
   }
 
   /** 状态之外的共用门禁：已过有效期转到期 410；自测链接来源不是本机 403；IP 锁已锁且来源不符告警并 403。 */
-  async function gate(link: LinkRecord, ip: string): Promise<403 | 410 | null> {
-    if (Date.parse(link.expires_at) <= nowMs()) { await deps.expire?.(link); return 410 }
-    if (link.self_test && !local().has(ip)) return 403
+  async function gate(link: LinkRecord, ip: string): Promise<'expired' | 'not_local' | 'ip_lock' | null> {
+    if (Date.parse(link.expires_at) <= nowMs()) { await deps.expire?.(link); return 'expired' }
+    if (link.self_test && !local().has(ip)) return 'not_local'
     if (link.ip_lock.locked && link.ip_lock.ip !== undefined && normalizeIp(link.ip_lock.ip) !== ip) {
       await alertOnce(link.id + '|' + ip, link, A.ipMismatch(link.label, ip))
-      return 403
+      return 'ip_lock'
     }
     return null
   }
+  const deniedStatus = (why: 'expired' | 'not_local' | 'ip_lock'): 403 | 410 => (why === 'expired' ? 410 : 403)
 
   async function resolveClient(token: Token, rawIp: string, entry: boolean): Promise<ResolveResult> {
     const ip = normalizeIp(rawIp)
@@ -82,7 +82,7 @@ export function createIpGuard(deps: IpGuardDeps) {
     if (link.status === 'expired' || link.status === 'revoked' || link.status === 'cleaned') return { error: 410 }
     if (link.status === 'preparing' || link.status === 'prepare_failed') return { error: 503 }
     const denied = await gate(link, ip)
-    if (denied) return { error: denied }
+    if (denied) return { error: deniedStatus(denied) }
     if (entry || link.client.ips_seen.includes(ip)) return { link }
 
     // 业务请求来自没见过的 IP：登记，并在已有别的来源且未锁定时通知（不拦截）。
@@ -109,7 +109,7 @@ export function createIpGuard(deps: IpGuardDeps) {
     if (!link) return { error: recordFailure(ip) > FAIL_LIMIT ? 429 : 404 }
     if (link.status !== 'active') return { error: 410 }
     const denied = await gate(link, ip)
-    if (denied) return { error: denied, ...(denied === 403 && link.self_test ? { self_test: true } : {}) }
+    if (denied) return { error: deniedStatus(denied), ...(denied === 'not_local' ? { self_test: true } : {}) }
     return { link }
   }
 
