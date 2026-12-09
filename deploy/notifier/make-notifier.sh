@@ -3,7 +3,9 @@
 # 在宿主以管理员本人身份运行（不要 sudo）；Homebrew 升级 terminal-notifier 后重跑。
 # 完成后把打印的路径填进 config.json 的 notify.notifier_path，再 SIGHUP 重载。
 set -euo pipefail
-SRC_APP="${TN_APP:-$(brew --prefix terminal-notifier 2>/dev/null)/terminal-notifier.app}"
+case "$HOME" in /Users/*/.dwclaude/*|"") echo "HOME 不是真实家目录（$HOME）：请在宿主终端以本人身份运行，不要在座位或代理会话里运行"; exit 1;; esac
+TN_PREFIX="$(brew --prefix terminal-notifier 2>/dev/null || true)"
+SRC_APP="${TN_APP:-$TN_PREFIX/terminal-notifier.app}"
 [ -d "$SRC_APP" ] || { echo "找不到 terminal-notifier.app，先 brew install terminal-notifier，或用 TN_APP=<app 路径> 指定"; exit 1; }
 DIR="$(cd "$(dirname "$0")" && pwd)"
 DEST_APP="$HOME/Applications/AgentPortalNotifier.app"
@@ -33,9 +35,9 @@ PL="$DEST_APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" "$PL"
 
 # 3. 重新自签名并登记
-codesign --force --deep --sign - "$DEST_APP"
+codesign --force --sign - "$DEST_APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST_APP"
 
 # 4. 用「打开应用」方式发一条，触发通知授权询问
-open -n "$DEST_APP" --args -title "Agent 门户" -message "请点允许，之后门户通知用这个图标" -open http://127.0.0.1:7301/admin/
+open -n "$DEST_APP" --args -title "Agent 门户" -message "请点允许，之后门户通知用这个图标"
 echo "完成：$DEST_APP/Contents/MacOS/terminal-notifier"

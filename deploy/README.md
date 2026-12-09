@@ -89,11 +89,11 @@ open -n "$(brew --prefix terminal-notifier)/terminal-notifier.app" --args -title
 | 与某条链接有关的其他告警（新 IP、回合超时、运行器失败、代理提醒等） | 该链接的管理台详情（`…/admin/#/links/<链接编号>`） |
 | 其他告警、管理台「发一条测试通知」 | 管理台首页 |
 
-点击分流以核心 eng-spec FR-014 为准，上表是它的摘要。浏览器没登录管理台时先显示登录页，登录后停在同一页面。同一条链接的求助通知（含超时）、同一条链接的其他告警、同一类不属于链接的告警各只留最新一条，旧的被替换。terminal-notifier 起不来或非零退出时这一条改用 `osascript` 发出，原因写进 `<data_dir>/events.log`（类型 `system_notify_failed`）。通知权限被关时 terminal-notifier 可能照样正常退出、通知静默丢失，不会回落；收不到时到「系统设置 → 通知」里检查它的权限。
+点击分流以核心 eng-spec FR-014 为准，上表是它的摘要。浏览器没登录管理台时先显示登录页，登录后停在同一页面。同一条链接的求助通知（含超时）、同一条链接的其他告警、同一类不属于链接的告警各只留最新一条，旧的被替换。terminal-notifier 起不来或非零退出时这一条改用 `osascript` 发出，原因写进 `<data_dir>/events.log`（类型 `system_notify_failed`）。没有通知权限时 terminal-notifier 以退出码 3 退出、门户改用 `osascript` 发出这一条（2026-12-09 在宿主实测）；收不到或点开仍是脚本编辑器时，到「系统设置 → 通知」里检查它的权限。
 
 ### 通知图标（可选）
 
-通知左侧的图标只取发送程序自己的图标，terminal-notifier 没有按条更换的参数，所以默认是终端图标。要显示门户图标，在宿主以管理员本人身份（不要 sudo）运行：
+通知左侧的图标只取发送程序自己的图标，terminal-notifier 没有按条更换的参数，所以默认是终端图标。要显示门户图标，在宿主终端以管理员本人身份运行（不要 sudo，也不要在座位或代理会话里运行，那里的 HOME 不是真实家目录，脚本会拒绝）：
 
 ```sh
 bash deploy/notifier/make-notifier.sh
