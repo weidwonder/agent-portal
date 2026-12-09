@@ -49,6 +49,7 @@ authority_refs:
 
 ## 过稿记录
 - 2026-12-09｜已定稿（业务内容即 PRD 与原型）｜拍板人 weidwonder｜PRD 与原型过稿、6 个拍板问题按推荐执行；本页的技术部分未另行过目。
+- 2026-12-09｜代码评审门通过｜对象面 P，轴 {A 规范, B 忠实, C 残留, D 文档}，基线 f4b714d｜首轮 P0 0、P1 5（推送断言恒绿、重试时间断言漂移、文档 3 处）已修，P2 已修；复跑 P0 0、P1 0，P2 9 处已修；存疑 1 条未改：回合完成走「已交付轮次」分支时不清零重试次数，可能显示「重试中」而不是「排队中」，待 fix/seat-repick 合入后复看。
 
 ## 替换清单（本次淘汰了什么）
 
@@ -73,7 +74,7 @@ authority_refs:
 - [x] `npm test`（unit + integration）全过：`tests/unit/status.test.ts`、`tests/integration/turns.test.ts`、`tests/integration/portal-lifecycle.test.ts` 的新增用例
 - [x] `npm run test:e2e` 全过：`tests/e2e/admin-smoke.test.ts` 的新增与改写用例
 - [x] `npx tsc --noEmit`
-- [ ] **代码评审门**：见过稿记录下方的评审结论
+- [x] **代码评审门**：见过稿记录第 2 行
 
 ## 回滚方式
 revert 本分支的合并提交；无数据迁移，链接记录与事件日志格式不变。
