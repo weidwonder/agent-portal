@@ -55,7 +55,7 @@ flowchart TD
 
 | 输入 / 状态 | 条件 | 走向 / 处置 | 结果 |
 |---|---|---|---|
-| 客户端消息到达 | 无会话 | 入队 → `runner.start` | 首条消息进任务书 |
+| 客户端消息或管理员插话到达 | 无会话 | 入队 → `runner.start` | 这一批消息进任务书 |
 | 客户端消息到达 | 会话空闲、mode=auto | 入队 → 下一次 tick `send` | 单条或合并 |
 | 客户端消息到达 | 回合在跑 | 仅入队 | 本轮结束后合并发 |
 | 客户端消息到达 | mode=manual | 不入队，记为接管期往来 | 管理员页面显示 |
@@ -1023,7 +1023,7 @@ deriveAgentStatus(link, asks, turn, pending, live, now):   # 顺序即优先级
   any ask pending                           -> help
   mode == manual                            -> manual
   mode == takeover_pending                  -> takeover_pending
-  live.queued and turn idle and not live.starting -> queued      # 只有下次重试时间已到才会进排队
+  live.queued and turn idle and not live.starting -> queued      # 有重试待发的链接，只在下次重试时间已到、占不到名额时才进排队
   turn idle and not live.starting and pending and agent.start_failures > 0
     and (live.retry_at 缺省 or now < live.retry_at) -> retry   # 重试次数 > 0 本身不算
   live.starting or turn sending or (turn idle and pending) -> starting
@@ -1247,7 +1247,7 @@ Invariant 8: 对方不能冒充管理员或系统
 
 ## 9. AI 契约补充
 
-核心不调用模型。模型相关物料只有：守则、任务书通用说明、场景 instruction、求助等待语模板、客户端说明模板——它们的措辞即行为，改动 MUST 有行为验证（联调时用要求越权的任务书验证守则不被覆盖，AC-044；用假运行器脚本验证信封与命令协议，AC-043）。代理回合的成本由会话承载（席位额度），核心只做并发上限与「首条消息才起会话」两项控制。
+核心不调用模型。模型相关物料只有：守则、任务书通用说明、场景 instruction、求助等待语模板、客户端说明模板——它们的措辞即行为，改动 MUST 有行为验证（联调时用要求越权的任务书验证守则不被覆盖，AC-044；用假运行器脚本验证信封与命令协议，AC-043）。代理回合的成本由会话承载（席位额度），核心只做并发上限与「首条消息（对方消息或管理员插话）才起会话」两项控制。
 
 ## 10. 状态机
 
