@@ -20,6 +20,8 @@ interface Session {
   stopped?: boolean
   /** 启动即失败、没有会话 id：之后不能续聊。 */
   neverStarted?: boolean
+  /** 拿到会话 id 后随即失败（如席位额度用尽）：续聊 send 成功，但会话又以同一原因失败。 */
+  failsWith?: string
   running: Promise<void>
 }
 
@@ -42,7 +44,9 @@ export class FakeRunner implements Runner {
   private dropNext = false
   private failStarts = 0
   private startFailedSessions = 0
+  private failingSessions: { n: number; detail: string } = { n: 0, detail: '' }
   private failStops = 0
+  private failPolls = 0
   private refusal: RunnerRefusedCode | null = null
   private counter = 0
 
@@ -62,6 +66,15 @@ export class FakeRunner implements Runner {
   failStart(n: number): this { this.failStarts = n; return this }
   /** 接下来 n 次 start 返回会话名，但会话启动失败（poll 为 failed/failed_to_start；之后 send 抛错）：与真实 dwc 起会话后未拿到会话 id 一致。 */
   failToStart(n: number): this { this.startFailedSessions = n; return this }
+  /** 接下来 n 次 start 起的会话拿到会话 id 后随即失败（poll 为 failed、detail 为给定原因）；之后向它续聊仍以同一原因失败。与 dwc 在额度用尽的席位上起会话一致。 */
+  failSessions(n: number, detail: string): this { this.failingSessions = { n, detail }; return this }
+  /** 正在跑回合的会话失败（poll 为 failed）；之后可续聊。 */
+  failRunning(detail: string): this {
+    for (const s of this.sessions.values()) if (s.state === 'running') { s.state = 'failed'; s.detail = detail }
+    return this
+  }
+  /** 接下来 n 次 poll 抛错（会话保持原状）：与 dwc result 命令本身出错一致。 */
+  failPoll(n: number): this { this.failPolls = n; return this }
   /** 接下来 n 次 stop 抛错（会话保持原状）。 */
   failStop(n: number): this { this.failStops = n; return this }
   refuse(code: RunnerRefusedCode): this { this.refusal = code; return this }
@@ -91,6 +104,7 @@ export class FakeRunner implements Runner {
     this.sessions.set(ref.name, s)
     this.received.push({ kind: 'start', text: spec.task_text, spec, dropped: false })
     if (this.startFailedSessions > 0) { this.startFailedSessions--; s.state = 'failed'; s.detail = 'failed_to_start'; s.neverStarted = true; return ref }
+    if (this.failingSessions.n > 0) { this.failingSessions.n--; s.failsWith = this.failingSessions.detail; s.state = 'failed'; s.detail = s.failsWith; return ref }
     this.runTurn(s, spec.task_text)
     return ref
   }
@@ -104,10 +118,12 @@ export class FakeRunner implements Runner {
     const dropped = this.dropNext
     this.dropNext = false
     this.received.push({ kind: 'send', text, dropped })
+    if (s.failsWith !== undefined) { s.state = 'failed'; s.detail = s.failsWith; return }
     if (!dropped) this.runTurn(s, text)
   }
 
   async poll(ref: RunnerRef): Promise<TurnSnapshot> {
+    if (this.failPolls > 0) { this.failPolls--; throw new Error('fake runner: poll failed') }
     const s = this.sessions.get(ref.name)
     if (!s) return { state: 'gone', round: 0, reply: null }
     return { state: s.state, round: s.round, reply: s.reply, detail: s.detail }

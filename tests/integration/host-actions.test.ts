@@ -119,6 +119,7 @@ test('宿主动作：最小环境、参数不经 shell、工作目录为工作�
     const detail = (await s.e.api('GET', '/links/' + l.id)).json
     assert.equal(detail.action_log.length, 1)
     assert.equal(detail.action_log[0].input, JSON.stringify({ 甲: 'x', n: 1 }))
+    assert.ok(JSON.parse(await readFile(join(s.e.cfg.data_dir, 'links', l.id, 'link.json'), 'utf8')).agent.acted_at, '首个回合完成前跑宿主动作记下 acted_at')
   } finally { await s.clean() }
 })
 
