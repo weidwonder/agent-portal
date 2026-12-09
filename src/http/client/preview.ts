@@ -10,8 +10,9 @@ export const PREVIEW_MAX_BODY = 32 * 1024 * 1024
 const UPSTREAM_IDLE_MS = 60_000
 
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'])
-/** 不转给预览服务的请求头：来源相关的转发头与凭据（预览服务用不到）；referer 另行改写。 */
-const DROP_REQUEST = new Set(['x-real-ip', 'x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host', 'forwarded', 'cookie', 'authorization', 'referer'])
+/** 不转给预览服务的请求头：来源相关的转发头（另有全部 x-forwarded-*）与凭据（预览服务用不到）；referer 另行改写。 */
+const DROP_REQUEST = new Set(['x-real-ip', 'forwarded', 'cookie', 'authorization', 'referer'])
+const dropRequest = (k: string): boolean => DROP_REQUEST.has(k) || k.startsWith('x-forwarded-')
 /** 不转回对方的响应头：预览页与对话页同源，预览服务不得替门户的站点写 cookie、扩大 Service Worker 作用域或清站点数据。 */
 const DROP_RESPONSE = new Set(['set-cookie', 'service-worker-allowed', 'clear-site-data'])
 
@@ -66,7 +67,7 @@ export function forwardPreview(port: number, req: RouteRequest, path: string, pr
   if (Number.isFinite(declared) && declared > PREVIEW_MAX_BODY) { req.body.resume(); return Promise.resolve(TOO_LARGE) }
   const drop = connectionTokens(req.headers.connection)
   const headers: Record<string, string> = {}
-  for (const [k, v] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(k) && !drop.has(k) && !DROP_REQUEST.has(k)) headers[k] = v
+  for (const [k, v] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(k) && !drop.has(k) && !dropRequest(k)) headers[k] = v
   const ref = previewReferer(req.headers.referer, req.headers.host, prefix)
   if (ref) headers.referer = ref
 

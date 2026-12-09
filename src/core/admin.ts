@@ -213,10 +213,10 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
         .map((e) => ({ ts: e.ts, ...(e.data as Omit<ActionLogEntry, 'ts'>) }))
       // 经门户转发预览时，预览地址按当前配置与预览密钥现算（登记时存下的可能是端口地址）。
       const cfg = core.cfg()
-      const shown = cfg.preview_proxy && l.preview_key ? artifacts.map((a) => (a.kind === 'preview' ? { ...a, url: previewUrl(cfg, l, a.path_rel), via_portal: true as const } : a)) : artifacts
+      const shown = cfg.preview_proxy && l.preview_key ? artifacts.map((a) => (a.kind === 'preview' ? { ...a, url: previewUrl(cfg, l, a.path_rel) } : a)) : artifacts
       const detail: LinkDetail = {
         action_log: actionLog,
-        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, url: r.url, artifacts: shown, files, files_dir: l.workspace?.transfer?.dir ?? stores.paths.filesDir(id), asks, actions,
+        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, url: r.url, artifacts: shown, ...(cfg.preview_proxy ? { preview_via_portal: true as const } : {}), files, files_dir: l.workspace?.transfer?.dir ?? stores.paths.filesDir(id), asks, actions,
         session: {
           ...(l.agent.session_name ? { name: l.agent.session_name } : {}), ...(l.agent.started_at ? { started_at: l.agent.started_at } : {}),
           turns: l.agent.turns, resumes: l.agent.resumes, running_ms: l.agent.running_ms, runner_failed: l.agent.runner_failed,

@@ -133,9 +133,8 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
   // 预览页与 /l/ 同源：/l/ 的响应不带 Referer 出去，预览页拿不到对话页地址里的令牌。
   const noReferrer = (r: RouteResponse): RouteResponse => (opts.previewProxy ? { ...r, headers: { ...r.headers, 'referrer-policy': 'no-referrer' } } : r)
   const table = [entryRoute, hello, say, wait, upload('PUT'), upload('POST'), messages, files, chat('/chat'), chat('/chat/*file'), chat('/shared/*file')]
-    .map((r) => ({ ...r, handler: async (req: RouteRequest) => noReferrer(await r.handler(req)) }))
   // 请求体异常统一在路由层映射：超限 413，其余交给 serve 的 500。
-  return [...table, ...previewTable].map((r) => ({
+  const mapped = (r: Route): Route => ({
     ...r,
     handler: async (req: RouteRequest) => {
       try { return await r.handler(req) } catch (e) {
@@ -145,5 +144,9 @@ export function buildClientRoutes(f: ClientFacade, opts: ClientRouteOptions = {}
         throw e
       }
     },
-  }))
+  })
+  return [
+    ...table.map((r) => { const m = mapped(r); return { ...m, handler: async (req: RouteRequest) => noReferrer(await m.handler(req)) } }),
+    ...previewTable.map(mapped),
+  ]
 }

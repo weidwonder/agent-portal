@@ -169,14 +169,16 @@ export async function renderDetail(app, id) {
     }
     const artFile = (fid) => { const f = d.files.find((x) => x.id === fid); return f ? fileBtn(f) : fid }
     const arts = h('div', { class: 'ap-card' }, h('div', { class: 'ap-ct' }, '代理登记的产物'),
-      h('div', { class: 'ap-muted ap-xs', id: 'ap-vis' }, '预览地址对网段内可见，不受 IP 锁约束，链接收回/到期即停止；地址不带令牌，只放可以给对方看的内容。'),
+      h('div', { class: 'ap-muted ap-xs', id: 'ap-vis' }, d.preview_via_portal
+        ? '预览地址经门户转发，含预览密钥：持有地址的人可以打开并写回，受 IP 锁约束，链接收回/到期即停止；地址不带令牌，只放可以给对方看的内容。'
+        : '预览地址对网段内可见，不受 IP 锁约束，链接收回/到期即停止；地址不带令牌，只放可以给对方看的内容。'),
       d.artifacts.length === 0 ? h('div', { class: 'ap-noprod' }, '代理还没登记产物')
         : h('div', { class: 'ap-prods' }, d.artifacts.map((a) => h('div', { class: 'ap-item ap-prod', 'data-art': a.id },
           icon(a.kind === 'preview' ? 'eye' : 'file'),
           h('div', {}, h('b', {}, a.title), h('div', { class: 'ap-muted ap-xs' }, a.note),
             h('div', { class: 'ap-muted ap-xs', 'data-reg': a.id }, '登记于 ' + fmtDayTime(a.registered_at) + (a.kind === 'preview' ? ' · 端口 ' + a.port + ' 由服务分配给这条链接' : '')),
             a.kind === 'preview' ? [h('div', { class: 'ap-muted ap-xs ap-mono' }, a.url || ('端口 ' + a.port)),
-              h('div', { class: 'ap-xs ' + (a.reachable === false ? 'ap-warn' : 'ap-ok') }, a.via_portal ? (a.reachable === false ? '预览服务暂时连不上' : '持有这个地址即可访问（经门户转发，受 IP 锁约束）') : (a.reachable === false ? '局域网内暂时连不上' : '局域网内可访问'))]
+              h('div', { class: 'ap-xs ' + (a.reachable === false ? 'ap-warn' : 'ap-ok') }, d.preview_via_portal ? (a.reachable === false ? '预览服务暂时连不上' : '预览服务在线') : (a.reachable === false ? '局域网内暂时连不上' : '局域网内可访问'))]
               : a.file_id ? h('div', { class: 'ap-xs' }, artFile(a.file_id)) : null),
           artifactActions(a)))))
 

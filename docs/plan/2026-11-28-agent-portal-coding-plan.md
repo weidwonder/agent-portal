@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-29'
+last_confirmed: '2026-12-08'
 authority_refs:
   - '实现切片的划分、依赖与合并顺序'
   - '各切片的对外接口签名、测试与验收命令'

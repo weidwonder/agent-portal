@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { request } from 'node:http'
+import { createServer, request } from 'node:http'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cp, rm } from 'node:fs/promises'
@@ -84,7 +84,7 @@ test('preview_proxy 开启：预览地址、GET/HEAD/POST save 转发、末尾�
     assert.equal(registered, e.client + root + '/', 'register 返回 /pv/ 地址')
     const detail = (await e.api('GET', '/links/' + l.id)).json
     assert.equal(detail.artifacts[0].url, e.client + root + '/', '管理台详情同一地址')
-    assert.equal(detail.artifacts[0].via_portal, true, '管理台据此写可见范围')
+    assert.equal(detail.preview_via_portal, true, '管理台据此写可见范围')
     // 预览根：带斜杠转发，不带斜杠 302 到带斜杠
     const home = await http(e.client, 'GET', root + '/')
     assert.equal(home.status, 200); assert.match(home.text, /原型首页/)
@@ -189,15 +189,68 @@ test('preview_proxy 开启：端口池不必装进防火墙，派发不带入站
   } finally { await e.close() }
 })
 
+test('preview_proxy 开启：转发的请求头与响应头过滤、路径与查询串原样、Host 原样；自测链接经代理 403', { timeout: 90_000 }, async () => {
+  const e = await makeEnv({ config: { preview_proxy: true, trusted_proxies: ['127.0.0.1'], allow_unconfined: true } })
+  const seen: { url?: string; headers?: Record<string, unknown> } = {}
+  let echo: ReturnType<typeof createServer> | undefined
+  try {
+    const l = await newLink(e)
+    await ready(e, l)
+    const key: string = (await disk(e, l.id)).preview_key
+    // 代替预览服务：记下收到的请求，回一组该被过滤与该被保留的响应头
+    echo = createServer((q, s) => {
+      seen.url = q.url; seen.headers = q.headers
+      s.setHeader('set-cookie', 'a=1'); s.setHeader('service-worker-allowed', '/'); s.setHeader('clear-site-data', '"*"')
+      s.setHeader('x-proto-version', 'abc'); s.setHeader('referrer-policy', 'unsafe-url')
+      s.end('ok')
+    })
+    await new Promise<void>((r) => echo!.listen(l.port, '127.0.0.1', r))
+    const r = await http(e.client, 'GET', '/pv/' + key + '/sub/page.html?x=1&y=%E4%B8%AD', { headers: {
+      cookie: 'c=1', authorization: 'Bearer t', 'x-forwarded-port': '443', 'x-forwarded-for': '1.2.3.4', 'x-real-ip': '203.0.113.5', forwarded: 'for=1.2.3.4',
+      referer: e.client + '/l/' + l.token + '/chat', 'x-keep': 'yes',
+    } })
+    assert.equal(r.status, 200); assert.equal(r.text, 'ok')
+    assert.equal(seen.url, '/sub/page.html?x=1&y=%E4%B8%AD')
+    for (const h of ['cookie', 'authorization', 'x-forwarded-port', 'x-forwarded-for', 'x-real-ip', 'forwarded', 'referer']) assert.equal(seen.headers?.[h], undefined, h)
+    assert.equal(seen.headers?.['x-keep'], 'yes')
+    assert.equal(seen.headers?.host, new URL(e.client).host, 'Host 原样')
+    for (const h of ['set-cookie', 'service-worker-allowed', 'clear-site-data']) assert.equal(r.headers.get(h), null, h)
+    assert.equal(r.headers.get('x-proto-version'), 'abc')
+    assert.equal(r.headers.get('referrer-policy'), 'same-origin', '门户的策略盖过预览服务的')
+    // 同源且在本预览下的 Referer 去掉前缀后转
+    await http(e.client, 'GET', '/pv/' + key + '/a.css', { headers: { referer: e.client + '/pv/' + key + '/sub/page.html' } })
+    assert.equal(seen.headers?.referer, e.client + '/sub/page.html')
+    // 自测链接：本机直连可看，经代理（带转发头）403 T11
+    const st = await newLink(e, { self_test: true })
+    await ready(e, st)
+    const stKey: string = (await disk(e, st.id)).preview_key
+    const via = await http(e.client, 'GET', '/pv/' + stKey + '/', { headers: from('127.0.0.1') })
+    assert.equal(via.status, 403); assert.equal(via.text, T.T11)
+  } finally { await new Promise<void>((r) => { if (echo) echo.close(() => { r() }); else r() }); await e.close() }
+})
+
+test('trusted_proxies 重载即生效：加入名单后同一对端的 X-Real-IP 被采用', { timeout: 60_000 }, async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    await ready(e, l)
+    const path = join(e.tmp.dir, 'config.json')
+    await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), trusted_proxies: ['127.0.0.0/8'] }))
+    assert.equal((await e.portal.reload()).ok, true)
+    assert.equal((await http(e.client, 'POST', l.base + '/hello', { headers: from('203.0.113.5'), body: 'host=pc' })).status, 204)
+    assert.deepEqual((await disk(e, l.id)).client.ips_seen, ['203.0.113.5'])
+  } finally { await e.close() }
+})
+
 test('preview_proxy 关闭（缺省）：没有 /pv/ 路由，预览地址仍是端口地址，/l/ 不加 Referrer-Policy', { timeout: 90_000 }, async () => {
   const e = await makeEnv({ portal: { hosted: FAST } })
   try {
     const { l, key, registered } = await withPreview(e)
     assert.match(key, /^[A-Za-z0-9_-]{32}$/, '新链接照样生成预览密钥')
     assert.equal(registered, 'http://127.0.0.1:' + l.port + '/')
-    const art = (await e.api('GET', '/links/' + l.id)).json.artifacts[0]
-    assert.equal(art.url, 'http://127.0.0.1:' + l.port + '/')
-    assert.equal(art.via_portal, undefined)
+    const det = (await e.api('GET', '/links/' + l.id)).json
+    assert.equal(det.artifacts[0].url, 'http://127.0.0.1:' + l.port + '/')
+    assert.equal(det.preview_via_portal, undefined)
     const r = await http(e.client, 'GET', '/pv/' + key + '/')
     assert.equal(r.status, 404); assert.deepEqual(r.json, { error: 'not_found' })
     assert.equal((await http(e.client, 'GET', l.base + '/messages')).headers.get('referrer-policy'), null)

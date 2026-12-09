@@ -4,6 +4,7 @@ import type { LinksStore } from '../store/links.js'
 import type { LinkRecord, Token } from '../types/link.js'
 import type { Clock } from '../util/clock.js'
 import { withLink } from '../util/mutex.js'
+import { normalizeIp } from '../util/ids.js'
 
 const FAIL_LIMIT = 20          // 不存在的令牌：每个来源 IP 每分钟最多这么多次
 const FAIL_WINDOW_MS = 60_000
@@ -24,8 +25,6 @@ export interface IpGuardDeps {
   localAddresses?: () => string[]
 }
 
-/** 去掉 IPv4 映射前缀，使 ::ffff:1.2.3.4 与 1.2.3.4 等同。 */
-export const normalizeIp = (ip: string): string => ip.replace(/^::ffff:/i, '')
 
 function systemLocalAddresses(): string[] {
   const out = ['127.0.0.1', '::1']
@@ -62,6 +61,17 @@ export function createIpGuard(deps: IpGuardDeps) {
     await deps.alert('ip_mismatch', link, text)
   }
 
+  /** 状态之外的共用门禁：已过有效期转到期 410；自测链接来源不是本机 403；IP 锁已锁且来源不符告警并 403。 */
+  async function gate(link: LinkRecord, ip: string): Promise<403 | 410 | null> {
+    if (Date.parse(link.expires_at) <= nowMs()) { await deps.expire?.(link); return 410 }
+    if (link.self_test && !local().has(ip)) return 403
+    if (link.ip_lock.locked && link.ip_lock.ip !== undefined && normalizeIp(link.ip_lock.ip) !== ip) {
+      await alertOnce(link.id + '|' + ip, link, A.ipMismatch(link.label, ip))
+      return 403
+    }
+    return null
+  }
+
   async function resolveClient(token: Token, rawIp: string, entry: boolean): Promise<ResolveResult> {
     const ip = normalizeIp(rawIp)
     const link = await deps.links.findByToken(token)
@@ -71,12 +81,8 @@ export function createIpGuard(deps: IpGuardDeps) {
     }
     if (link.status === 'expired' || link.status === 'revoked' || link.status === 'cleaned') return { error: 410 }
     if (link.status === 'preparing' || link.status === 'prepare_failed') return { error: 503 }
-    if (Date.parse(link.expires_at) <= nowMs()) { await deps.expire?.(link); return { error: 410 } }
-    if (link.self_test && !local().has(ip)) return { error: 403 }
-    if (link.ip_lock.locked && link.ip_lock.ip !== undefined && normalizeIp(link.ip_lock.ip) !== ip) {
-      await alertOnce(link.id + '|' + ip, link, A.ipMismatch(link.label, ip))
-      return { error: 403 }
-    }
+    const denied = await gate(link, ip)
+    if (denied) return { error: denied }
     if (entry || link.client.ips_seen.includes(ip)) return { link }
 
     // 业务请求来自没见过的 IP：登记，并在已有别的来源且未锁定时通知（不拦截）。
@@ -102,12 +108,8 @@ export function createIpGuard(deps: IpGuardDeps) {
     const link = await deps.links.findByPreviewKey(key)
     if (!link) return { error: recordFailure(ip) > FAIL_LIMIT ? 429 : 404 }
     if (link.status !== 'active') return { error: 410 }
-    if (Date.parse(link.expires_at) <= nowMs()) { await deps.expire?.(link); return { error: 410 } }
-    if (link.self_test && !local().has(ip)) return { error: 403, self_test: true }
-    if (link.ip_lock.locked && link.ip_lock.ip !== undefined && normalizeIp(link.ip_lock.ip) !== ip) {
-      await alertOnce(link.id + '|' + ip, link, A.ipMismatch(link.label, ip))
-      return { error: 403 }
-    }
+    const denied = await gate(link, ip)
+    if (denied) return { error: denied, ...(denied === 403 && link.self_test ? { self_test: true } : {}) }
     return { link }
   }
 

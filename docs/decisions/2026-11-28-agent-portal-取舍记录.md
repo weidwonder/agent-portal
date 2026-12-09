@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-29'
+last_confirmed: '2026-12-08'
 authority_refs:
   - '设计定稿中由 AI 替用户决定的取舍及其否决方案'
   - '需求评审门（双轴）43 条的处置与已接受的残余风险'

@@ -92,11 +92,15 @@ test('预览密钥：24 字节随机的 base64url（192 位），与令牌各自
   const k = ids.previewKey()
   assert.match(k, /^[A-Za-z0-9_-]{32}$/)
   assert.notEqual(ids.previewKey(), k)
-  // 固定随机源下也不等于、不含令牌：两者各取一次随机数
-  let n = 0
-  const fixed = createIds((bytes) => Buffer.alloc(bytes, ++n))
-  const token = fixed.token(); const key = fixed.previewKey()
-  assert.ok(!key.includes(token) && key !== token)
+  // 预览密钥单独取一次 24 字节随机数，原样编码：不经令牌推出
+  const draws: Buffer[] = []
+  const spy = createIds((bytes) => { const b = Buffer.alloc(bytes, draws.length + 1); draws.push(b); return b })
+  spy.token()
+  const before = draws.length
+  const key = spy.previewKey()
+  assert.equal(draws.length, before + 1)
+  assert.equal(draws[before].length, 24)
+  assert.equal(key, draws[before].toString('base64url'))
 })
 
 const link = (over: Partial<LinkRecord> = {}): LinkRecord =>

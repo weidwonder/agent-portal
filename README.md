@@ -53,7 +53,7 @@ sequenceDiagram
 
 - macOS，Node 22 以上（`node -v`）。常驻靠 launchd，系统通知靠 `osascript`。
 - 已安装 dwclaude 的 `dwc`，当前用户能执行 `dwc sub run --help`；代理会话只经 dwc 启动。
-- 要让对方打开原型，需要按 [deploy/README.md](deploy/README.md) 用 dwc 的 pf 锚点放行预览端口池。
+- 要让对方打开原型，需要按 [deploy/README.md](deploy/README.md) 用 dwc 的 pf 锚点放行预览端口池（开启 `preview_proxy`、预览经门户转发时不需要）。
 
 ## 快速上手
 
