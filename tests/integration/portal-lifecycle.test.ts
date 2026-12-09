@@ -327,7 +327,7 @@ test('AC-028 / AC-056 dwc 运行器经装配启动：选座、限定参数与入
     const run = stub.callsOf('run').find((c) => !c.includes('--help'))!
     const flag = (name: string): string[] => run.flatMap((a, i) => (a === name ? [run[i + 1]] : []))
     assert.deepEqual(flag('--seat'), ['seatA'], '优先池里取 5 小时与周剩余都足够的席位')
-    assert.deepEqual(flag('--model'), ['sonnet'])
+    assert.deepEqual(flag('--model'), ['opus'])
     assert.deepEqual(flag('--cwd'), [join(l.root, 'repo')])
     assert.deepEqual(flag('--confine-rw'), [l.root])
     assert.ok(flag('--confine-ro').includes(e.cfg.skills_dir) && flag('--confine-ro').some((p) => p.endsWith('/agent-cli')) && flag('--confine-ro').some((p) => p.endsWith('/scenarios/prd/tools')))
