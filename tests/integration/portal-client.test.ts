@@ -64,7 +64,7 @@ test('AC-006 上传与错误码：重复提示、可执行扩展名拒收、超�
     const big = await up('big.bin', new Uint8Array(1024 * 1024 + 1))
     assert.equal(big.status, 413)
     const detail = (await e.api('GET', '/links/' + l.id)).json
-    assert.equal(detail.link.paused.reason, 'file_size'); assert.equal(detail.display_status, 'help')
+    assert.equal(detail.link.paused.reason, 'file_size'); assert.equal(detail.agent_status, 'paused')
     assert.equal((await e.api('GET', '/asks?status=pending')).json[0].origin, 'system')
     assert.equal((await http(e.client, 'GET', '/l/WRONGTOKENWRONG/messages')).status, 401)
     assert.ok(!(await readdir(join(e.cfg.data_dir, 'links', l.id, 'files'))).some((n) => n.endsWith('.part')))

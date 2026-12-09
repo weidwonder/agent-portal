@@ -83,12 +83,14 @@ authority_refs:
 | `tests/helpers/portalEnv.ts` | 默认把 prd 复制进临时场景目录，另写入没有目录参数的 `plain` 场景（往来文件回落 `data/` 的夹具）；`git ls-files scenarios` 只含 prd 由合并前人工核对 | AC-069 |
 | `tests/unit/public-proxy.test.ts`、`tests/integration/public-proxy.test.ts`、`tests/integration/deploy.test.ts`（`check-firewall`）、`tests/unit/guard-files.test.ts`（核心文本） | 受信代理名单的校验与匹配、来源 IP 判定（受信 / 不受信对端 × 有 / 无 / 非法 `X-Real-IP`）、IP 锁与失败限流按真实来源、自测链接经代理 403；预览密钥、预览地址与模板变量（开 / 关、`preview_public_base`）、Host 分流判定、请求体上限与 `serve.mjs` 同值；经真实 `serve.mjs` 的子目录原型页：发出的页面带 `../`、从中切出的 `anno.js` 算出 `/pv/<密钥>/` 前缀与相对页面名、按它 status、sync 写回、跨站拒绝、`save` 410、`ask` 事件到达门户；预览独立主机的 Host 分流与重载、本机直连可走 `/pv/`（自测链接的预览）而经受信代理或伪造的回环 Host 仍 404；尾斜杠 302、404 计入限流、410、403、502、413、Referrer-Policy；开启时端口池免检与派发无入站放行、老链接启动补密钥；关闭时无 `/pv/` 且地址不变；公网预览一节的接入位置、开关两态的任务书、缺文件拒绝启动 | AC-079 AC-080 AC-081 AC-082 AC-083 |
 | `tests/integration/portal-admin.test.ts`（自测链接） | 端口池未装时自测链接仍可建，普通链接仍 409 | AC-030 AC-054 |
+| `tests/unit/status.test.ts`、`tests/integration/turns.test.ts`（管理台读得到的运行期信息）、`tests/integration/portal-lifecycle.test.ts`（两项状态）、`tests/e2e/admin-smoke.test.ts`（重试简写与两组筛选、没起来横幅与求助重取、接管与排队不单挂标） | 对话状态与代理状态的推导与优先级（含重试次数大于 0 不算重试中、门户重启后即将重试、排队优先于重试）；写入顺序（转入重试先记下次时间与重试记录再加次数、用尽与核验失败先写告警再置没起来、回合完成先清零再写空闲）；起会话失败时一览的重试进度、下次时间、失败原因与推送，用尽后没起来带原因、对话状态不变、管理员重试后恢复；运行期信息与推送时机；一览两列与两组筛选联动、筛空清除；详情两枚带名称徽章、两行状态与附带说明、横幅 | AC-038 |
 | `tests/integration/portal-admin.test.ts`（对方地址）、`tests/e2e/admin-smoke.test.ts`（复制链接） | 一览行与详情的 `url` 等于建链接返回的地址，对方消息接口不含 `url`；复制按钮的显隐、写剪贴板、不跳转、手动复制文本框 | AC-038 |
 
 ## 5. 关键用例说明
 
 ### 5.1 回合调度与恢复（AC-008 AC-009 AC-010）
 
+- 建链接后无会话；对方还没打开链接时管理员插话：断言起一次会话、代理回复对方可见、对话状态仍是等待对方打开（`tests/integration/portal-lifecycle.test.ts`「FR-006：…」）。
 - 连发三条消息、回合在跑：断言本轮结束后恰有一次 `send`，文本含三条且顺序正确；队列状态 `sent→done` 逐条核对。
 - `dropNextSend`：假时钟推进 20 秒后断言重发一次且文本带 `[批次 …]`；再丢一次则断言 `send_unverified` 告警、条目保持 `sent`、`runner_failed` 为真。
 - 旧结果：续聊时用 dwc 命令行替身回放 round 加一、`ended_at` 一小时前、`result` 为旧值的输出，连发三句；断言不追加 agent 消息、`start_failures` 计数、三次重试用尽后 `runner_failed` 与告警、对方只收到 T12、三条仍为 `pending`；替身改回新回合输出并管理员重试后三条一起送出、交付新回复。另断言 `ended_at` 不早于发话、缺省、早于发话 3 秒（容差内）三种情形照常交付。
