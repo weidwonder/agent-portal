@@ -133,7 +133,7 @@ flowchart TD
 | FR-043 | 多台电脑同时在线：不限制同一链接的并发客户端；各客户端各自维护游标；回复对所有客户端可见；他机发话以 `peer` 角色出现；代理收到的信封只标「对方」。「不同电脑」按来源 IP 区分；同一台电脑上的多个 AI 窗口来源 IP 相同，互相看不到对方的发话，该情形不在支持范围内。 |
 | FR-044 | 端口池与防火墙自检：启动与建链接前核对 `preview_ports` 池内全部端口对 `inbound.cidrs` 全部网段已装进防火墙锚点；未装则禁止建链接并提示管理员一次性执行安装（§8.4）；运行中派发被 dwc 以「放行未装入」拒绝时置同样状态。`preview_proxy` 开启时不自检、不置该状态（FR-061）。 |
 | FR-045 | 对方可见固定文字集中在 §3.6 一张表，实现只引用该表的编号，不得散落自拟。 |
-| FR-046 | 选座：起会话前（链接还没有席位时）按设计 §3.3 的选座规则从 `runner.dwc.seats` 选定席位并记入链接，续聊沿用；运行器报告会话已结束（failed / gone）而链接从未完成过回合时，席位随会话名一起丢弃，重试时重新选座；场景固定席位或座位列表只有一个座位时跳过选座（不读额度、不告警）；额度读不到时取座位列表第一个并告警，同一原因 1 小时内只告警一次。 |
+| FR-046 | 选座：起会话前（链接还没有席位时）按设计 §3.3 的选座规则从 `runner.dwc.seats` 选定席位并记入链接，续聊沿用；运行器报告会话已结束（failed / gone）、链接从未完成过回合且代理没对外做过事（`agent.acted_at` 为空）时，席位随会话名一起丢弃，重试时重新选座（§4.1「首个回合前会话结束」）；场景固定席位或座位列表只有一个座位时跳过选座（不读额度、不告警）；额度读不到时取座位列表第一个并告警，同一原因 1 小时内只告警一次。 |
 | FR-047 | 管理口令修改：设置页填当前口令与两遍新口令即可改（接口见 §3.3 `POST /password`）；新口令规则同 `init-admin`（至少 8 位），不得与当前口令相同；当前口令错误按登录同一套失败延迟、全局失败计数与锁定处理；新散列原子写回配置文件的 `admin.password_hash` 并让运行中的服务立即换用，除当前会话外的管理会话全部失效；留痕 `admin_password_changed`，不含口令与散列。 |
 | FR-048 | 托管服务：场景在 `scenario.json` 声明 `hosted_service` 时，门户在宿主侧起停该服务（prd 的原型预览即是），不挂在代理会话的进程树下，回合结束后对方仍能打开；起服务前核对预览目录真实位置在工作区内；意外退出退避重启，超限告警；启停时机、环境变量、日志与冷却见 §4.13。 |
 | FR-049 | 新建链接防重：管理台每个新建弹层带一个 `request_id`，同一编号并发或 10 分钟内重发只建一条链接并返回同一份结果，失败不占用编号；界面在等待期间显示「创建中」并禁用按钮。 |
@@ -238,13 +238,13 @@ export interface LinkRecord {
   created_at: IsoTime; expires_at: IsoTime;
   ended_at?: IsoTime; ended_reason?: 'expired' | 'revoked'; cleanup_at?: IsoTime;
   status: LinkStatus; mode: Mode;
-  runner: RunnerKind; self_test: boolean; seat?: string;   // seat：起会话前选定，续聊沿用；从未完成过回合的会话结束时随会话名一起丢弃
+  runner: RunnerKind; self_test: boolean; seat?: string;   // seat：起会话前选定，续聊沿用；首个回合前会话结束且可丢弃时随会话名一起丢弃（§4.1）
   paused?: { reason: 'daily_turns' | 'disk' | 'file_size' | 'exchange_total'; at: IsoTime; ask_id: string };
   preview_port: number;
   preview_key?: string;              // 预览密钥（FR-061）；建链接时生成，本字段出现之前建的链接在开启 preview_proxy 的门户启动时补上
   workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string; source?: string; source_kind?: 'git' | 'copy'; transfer?: { root: string; dir: string; in: string; out: string; git_unignored?: boolean } };   // source：来源目录的真实路径；source_kind 缺省（旧记录）按 git；transfer：往来文件目录（root 是 transfer_dir 的 realpath，dir 是本链接目录，in/out 是「收到」「发出」），缺省表示往来文件在 data/；git_unignored：root 是 git 仓库且没忽略 .tmp/transfer
   agent: { session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number;
-           last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean;
+           last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean; acted_at?: IsoTime;   // acted_at：首个回合完成前代理第一次对外动作的时刻（§4.1）
            log_path?: string };                  // 运行器会话日志路径，详情页日志抽屉读它的尾部
   client: { first_seen?: IsoTime; last_seen?: IsoTime; ip?: string; host_name?: string; user_agent?: string; ips_seen: string[] };   // ip：第一次业务请求的来源；ips_seen 最近 20 个不同来源
   ip_lock: { locked: boolean; ip?: string; at?: IsoTime };
@@ -779,13 +779,13 @@ finish(link, t, s):
   tick(link)                                          # 队列里可能又有新条目
 ```
 
-- 起会话失败：`RunnerRefused` 不重试，直接置 `runner_failed` 并告警（fail-closed）；选不出席位（无可用席位）按「其他错误」同样重试并告警 `no_seat`；其他错误按 5 秒、30 秒、2 分钟重试，三次后置 `runner_failed`，对方侧交付 T12（一次）。管理员在详情页「重试」清除 `runner_failed` 后恢复调度。
-- 首个回合前会话结束：poll 得到 `failed` 或 `gone`（运行器报告会话已结束，不含 poll 本身出错）且 `link.agent.turns == 0` 时，丢弃 `session_name`、`started_at`、`log_path` 与 `link.seat`，之后的重试（自动退避与管理员重试）按当时额度重新选座并新起会话，不续聊原会话：原会话没交付过回复，任务书与退回的条目会重新发出，工作区文件保留；在原会话续聊会一直撞上同一原因（如席位额度用尽）。场景固定席位时选座原样返回固定席位。完成过回合的会话照旧续聊原席位，换席位会丢上下文。poll 本身出错、旧结果、补发失败不丢弃：会话可能仍在跑。
+- 起会话失败：`RunnerRefused` 不重试，直接置 `runner_failed` 并告警（fail-closed）；选不出席位（无可用席位）按「其他错误」同样重试并告警 `no_seat`；其他错误按 5 秒、30 秒、2 分钟重试，三次后置 `runner_failed`，对方侧交付 T12（一次）。管理员在详情页「重试」清除 `runner_failed` 后恢复调度。重试计数（`start_failures`）只在回合完成与管理员重试时清零，新会话起成功与续聊发送成功都不清零，持续的旧结果与起了就失败的会话因此会用尽重试而不是无限重试。
+- 首个回合前会话结束：poll 得到 `failed` 或 `gone`（运行器报告会话已结束，不含 poll 本身出错）、`link.agent.turns == 0` 且 `link.agent.acted_at` 为空时，记链接事件 `session_discarded`（带旧会话名、席位、日志路径），丢弃 `session_name`、`started_at`、`log_path` 与 `link.seat`，之后的重试（自动退避与管理员重试）按当时额度重新选座并新起会话，不续聊原会话：对方没看到这个会话的任何东西，任务书与退回的条目会重新发出，工作区文件保留；在原会话续聊会一直撞上同一原因（如席位额度用尽）。场景固定席位时选座原样返回固定席位。`acted_at` 是首个回合完成前代理第一次经代理接口发话、发文件、求助或跑宿主动作（开跑即算）的时刻，有它时照旧续聊：新会话不知道已发出的话与文件，求助答复与求助期间折叠的对方消息也到不了新会话；产物登记不算，重复登记只更新原记录。完成过回合的会话照旧续聊原席位，换席位会丢上下文。poll 本身出错、旧结果、补发失败不丢弃：会话可能仍在跑。
 - 合并规则：一次发送包含队列里全部 pending 条目（有带 `solo` 标记的条目时只发那一条，其余留在队列，下一回合照常合并发出），按时间顺序，条目间空行分隔；`deliver_reply` 取「任一条目为 true」；批次里同时有 `sync` 与别的条目时，整批 `deliver_reply=true`。
 - 回合在跑时到达的消息只入队，MUST NOT 直接调用 `send`（D8）。
 - 求助期间到达的条目：`awaitAsk` 返回 `answered` 时，把此刻全部 pending 的 `chat` 条目随答复返回并置 `folded`（代理已收到，之后不再发送）；回合结束时若这些条目已 folded，不再重复发送。
 - 并发上限：`limits.max_active_turns` 非空时，当前 `phase≠idle` 的链接数达到上限则不启动新的 idle→sending，并在链接上标 `queued` 供管理台显示。
-- 旧结果：`staleResult(t, s)` 为 `s.state=='idle' and s.round > t.round_before and s.ended_at（Unix 秒）存在 and t.sent_at 存在 and s.ended_at 早于 t.sent_at 超过 10 秒`。上一回合恰好在发话前 10 秒内结束时按容差放行，这是已接受的残余窗口。dwc 在使用位登录过期等情形下恢复会话失败，`result` 仍报 `done`、`round` 照涨，`result` 与 `ended_at` 是上一次真正跑完那轮的旧值；此时本回合没有跑，MUST NOT 把 `reply` 当本回合回复交付，按「运行器失败」处置：本批条目退回 `pending`、回合回到 `idle`、按 5 秒、30 秒、2 分钟重试，用尽后置 `runner_failed`、告警并向对方交付 T12；恢复后同一批条目重新发送。重试计数（`start_failures`）只在回合完成与管理员重试时清零，新会话起成功与续聊发送成功都不清零，持续的旧结果与起了就失败的会话因此会用尽重试而不是无限重试。`ended_at` 缺省（旧版 dwc、其他运行器）时不判。
+- 旧结果：`staleResult(t, s)` 为 `s.state=='idle' and s.round > t.round_before and s.ended_at（Unix 秒）存在 and t.sent_at 存在 and s.ended_at 早于 t.sent_at 超过 10 秒`。上一回合恰好在发话前 10 秒内结束时按容差放行，这是已接受的残余窗口。dwc 在使用位登录过期等情形下恢复会话失败，`result` 仍报 `done`、`round` 照涨，`result` 与 `ended_at` 是上一次真正跑完那轮的旧值；此时本回合没有跑，MUST NOT 把 `reply` 当本回合回复交付，按「运行器失败」处置：本批条目退回 `pending`、回合回到 `idle`、按 5 秒、30 秒、2 分钟重试，用尽后置 `runner_failed`、告警并向对方交付 T12；恢复后同一批条目重新发送；重试计数的清零时机见上「起会话失败」。`ended_at` 缺省（旧版 dwc、其他运行器）时不判。
 - `round` 的权威来源是运行器 `poll` 的 `round`；dwc 解析器从 `result` 输出取轮次，取不到时 MUST 以「日志大小或最后一轮全文变化」为二次判据并在夹具里固化（D2）。
 
 ### 4.2 信封与任务书
@@ -1304,7 +1304,7 @@ stateDiagram-v2
 | AC-053 | 保留与删除：不提供单独删除对话存档的接口（链接整体彻底删除除外，见 AC-076）；往来文件删除后总量计数下降；清理工作区不删除 files/、transfer 目录里的往来文件、messages.jsonl、asks.json。 | FR-042 |
 | AC-054 | 端口池自检：锚点文件缺少池内任一端口或任一网段的放行条时，服务启动成功但建链接 409 并带安装步骤，events.log 一行；补齐后重载配置恢复；锚点文件读不到按未装处理。 | FR-044 |
 | AC-055 | 固定文字：对方可见的非代理文字全部来自 §3.6 的编号；扫描实现里客户端可见字符串字面量，除该表与代理回复外没有其他中文固定句。 | FR-045 |
-| AC-056 | 选座：夹具额度输出下，优先池（5 小时剩余 >80% 且周剩余 >8%，排除建议切换与不可用）按周重置时间早者优先、未知或无效重置时间排后、平局按席位名字典序；优先池为空按 5 小时剩余从多到少；周读数未知不进优先池；额度读不到取座位列表第一个并告警（同一原因 1 小时内只告警一次）；场景固定席位或只配置一个座位时跳过选座，不读额度、不告警；完成过回合的链接续聊沿用选定的席位；从未完成过回合的会话结束后重试按当时额度重新选座、新起会话，场景固定席位时仍用固定席位。 | FR-046 |
+| AC-056 | 选座：夹具额度输出下，优先池（5 小时剩余 >80% 且周剩余 >8%，排除建议切换与不可用）按周重置时间早者优先、未知或无效重置时间排后、平局按席位名字典序；优先池为空按 5 小时剩余从多到少；周读数未知不进优先池；额度读不到取座位列表第一个并告警（同一原因 1 小时内只告警一次）；场景固定席位或只配置一个座位时跳过选座，不读额度、不告警；完成过回合的链接续聊沿用选定的席位；从未完成过回合、代理也没对外做过事的会话结束后，重试按当时额度重新选座、新起会话，场景固定席位时仍用固定席位；代理已发话的照旧续聊原会话。 | FR-046 |
 | undefined | 路径遮蔽：代理回复含数据目录、工作区根、源项目路径、用户家目录的绝对路径时，对方收到的文本里这些路径被遮蔽为末段、其余文字不变；信封里的附件路径是相对路径。 | FR-025 |
 | undefined | 转发提醒：见 AC-012；另断言入口页的预览机器人请求（Accept: text/html 的 GET）不会占用对方 IP、不触发新 IP 通知。 | FR-009、FR-008 |
 | AC-059 | 登录防暴力：连续失败的响应延迟按 1、2、4…30 秒递增（假时钟）；10 分钟内 20 次失败后锁定 10 分钟（429）并告警 login_flood；锁定期间正确口令也被拒；来源 IP 全是回环时同样生效。 | FR-026 |

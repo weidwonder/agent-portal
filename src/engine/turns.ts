@@ -227,7 +227,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     const s = await safePoll(link)
     if (staleResult(t, s)) { await handleRunnerFailure(link, t, STALE_DETAIL); return 'stop' }
     if (s.state === 'running' || s.round > t.round_before) { await setTurn(link.id, { ...t, phase: 'running' }); return 'again' }
-    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail, !s.pollError); return 'stop' }
+    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail, { ended: !s.pollError }); return 'stop' }
     if (t.verify_deadline && now().getTime() <= Date.parse(t.verify_deadline)) return 'stop'
     if (!t.resend_done) {
       const items = (await stores.queue.read(link.id)).filter((q) => t.item_ids.includes(q.id))
@@ -245,15 +245,21 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
 
   /**
    * 回合中会话失败或消失：本批条目退回 pending、回合回到空闲，再按起会话失败的计数与退避处理。
-   * ended：运行器报告会话已结束（poll 得到 failed / gone）；poll 出错、旧结果、补发失败都不算。
-   * 已结束的会话从未完成过回合时，丢掉会话名与席位，重试（自动退避与管理员重试）按当时额度重新选座起新会话：
-   * 它没交付过回复，任务书连同退回的条目会重新发出，工作区文件留在原处；在原会话续聊会一直撞上同一原因（如席位额度用尽）。
-   * 场景固定席位由选座原样返回。完成过回合的会话照旧续聊原席位：换席位会丢上下文。
+   * o.ended：运行器报告会话已结束（poll 得到 failed / gone）；poll 出错、旧结果、补发失败都不算，这时会话可能仍在跑。
+   * 已结束的会话「干净」——从未完成过回合（turns === 0）且代理没做过外部可见动作（没有 acted_at，见 core/agent.ts#noteActed）——时，
+   * 丢掉会话名与席位并记事件，重试（自动退避与管理员重试）按当时额度重新选座起新会话：任务书连同退回的条目重新发出，工作区文件留在原处；
+   * 在原会话续聊会一直撞上同一原因（如席位额度用尽）。场景固定席位由选座原样返回。
+   * 不干净的照旧续聊原会话：完成过回合的换席位会丢上下文；做过动作的，新会话不知道已发出的话与文件，求助答复与求助期间折叠的对方消息也到不了新会话。
    */
-  async function handleRunnerFailure(link: LinkRecord, t: TurnState, detail?: string, ended = false): Promise<void> {
+  async function handleRunnerFailure(link: LinkRecord, t: TurnState, detail?: string, o: { ended?: boolean } = {}): Promise<void> {
     await markItems(link.id, t.item_ids, ['sent'], { status: 'pending' }, ['batch_id'])
     await setTurn(link.id, { ...idleTurn(), delivered_round: t.delivered_round })
-    if (ended && link.agent.turns === 0) {
+    const cur = o.ended ? await stores.links.get(link.id) : null // 重读：代理接口在回合中途可能刚写下 acted_at
+    if (cur && cur.agent.turns === 0 && !cur.agent.acted_at && cur.agent.session_name) {
+      await stores.events.append(link.id, {
+        kind: 'session_discarded', text: '会话 ' + cur.agent.session_name + '（席位 ' + (cur.seat ?? '无') + '）未完成首个回合即结束，丢弃后重新选座：' + (detail ?? ''),
+        data: { session_name: cur.agent.session_name, ...(cur.seat ? { seat: cur.seat } : {}), ...(cur.agent.log_path ? { log_path: cur.agent.log_path } : {}) },
+      })
       link = await stores.links.update(link.id, (l) => { delete l.agent.session_name; delete l.agent.started_at; delete l.agent.log_path; delete l.seat })
     }
     await onFailure(link, new Error(detail ?? 'session failed'))
@@ -263,7 +269,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     const s = await safePoll(link)
     if (staleResult(t, s)) { await handleRunnerFailure(link, t, STALE_DETAIL); return 'stop' }
     if (s.state === 'idle' && s.round > t.round_before) { await finish(link, t, s); return 'stop' }
-    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail, !s.pollError); return 'stop' }
+    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail, { ended: !s.pollError }); return 'stop' }
     const key = link.id + ':' + t.batch_id
     const limitMin = d.turnMinutes?.(link) ?? d.config.limits.turn_minutes
     if (t.sent_at && !timedOut.has(key) && now().getTime() - Date.parse(t.sent_at) > limitMin * 60_000) {

@@ -178,7 +178,7 @@ test('选不出席位：告警 no_seat，按起会话失败重试；有席位后
   assert.equal(w.runner.received[0].spec!.seat, 'seatB')
 }))
 
-test('续聊沿用首次选定的席位：不再选座', async () => withWorld(async (w) => {
+test('完成过回合后续聊沿用已选席位：不再选座', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   await say(w, id, '一'); await w.drive(id, 1)
   w.seatResult.value = null
@@ -469,8 +469,14 @@ test('会话在回合中消失：条目回到 pending，回合回到 idle，按�
   await w.engine.tick(id)
   assert.equal((await w.stores.queue.read(id))[0].status, 'pending')
   assert.equal((await w.stores.turn.get(id)).phase, 'idle')
-  assert.equal((await w.link(id)).agent.start_failures, 1)
+  const link = await w.link(id)
+  assert.equal(link.agent.start_failures, 1)
+  assert.equal(link.agent.session_name, undefined, '从未完成过回合的会话消失（gone）：丢弃会话名'); assert.equal(link.seat, undefined)
   assert.equal((await visibleAgent(w, id)).length, 0)
+  assert.ok((await w.stores.events.read(id)).some((ev) => ev.kind === 'session_discarded' && ev.data?.session_name === 'fake-1'), '丢弃时记事件')
+  w.runner.reply('好', { afterMs: 0 })
+  await w.drive(id, 6)
+  assert.equal(w.startCalls, 2, '重试新起会话'); assert.equal(w.sendCalls, 0)
 }))
 
 test('非 active 链接不调度', async () => withWorld(async (w) => {

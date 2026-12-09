@@ -10,7 +10,7 @@ type State = 'running' | 'done' | 'stopped' | 'failed'
 interface Sess { state: State; round: number; reply: string | null; seat?: string }
 
 /**
- * dwc 命令行替身：按 `<前缀> run|send|result|stop|quota` 的输出形态（tests/fixtures/dwc）应答，
+ * dwc 命令行替身：按 `<前缀> run|send|result|stop` 与额度命令 `dwc quota`（不带前缀，按 argv[1] 认）的输出形态（tests/fixtures/dwc）应答，
  * 不起任何进程。calls 按顺序记录每次收到的 argv，供断言命令行。
  */
 export class DwcStub {
@@ -35,6 +35,10 @@ export class DwcStub {
     for (const s of this.sessions.values()) if (s.state === 'running') { s.state = 'done'; s.round++; s.reply = this.nextReply }
   }
   /** quota 按 `dwc quota` 认（额度命令不带 sub 前缀），其余动词按 `<前缀> <动词>` 认。 */
+  /** 让所有在跑的回合失败（result 报 failed）；之后 send 可续聊。 */
+  failRunning(): void {
+    for (const s of this.sessions.values()) if (s.state === 'running') s.state = 'failed'
+  }
   callsOf(verb: string): string[][] { return this.calls.filter((c) => c[this.prefixLen] === verb || (verb === 'quota' && c[1] === 'quota')) }
 
   readonly exec: Exec = async (argv: string[], _opts?: ExecOptions): Promise<ExecResult> => {
@@ -46,8 +50,8 @@ export class DwcStub {
       if (argv.includes('--help')) return out(this.helpText)
       if (this.failRun) { const f = this.failRun; this.failRun = null; return f }
       const name = 'dwc-sub-stub-' + ++this.counter
-      const seat = argv[argv.indexOf('--seat') + 1]
-      this.sessions.set(name, { state: this.exhaustedSeats.has(seat) ? 'failed' : 'running', round: 0, reply: null, seat })
+      const seat = argv.includes('--seat') ? argv[argv.indexOf('--seat') + 1] : undefined
+      this.sessions.set(name, { state: seat !== undefined && this.exhaustedSeats.has(seat) ? 'failed' : 'running', round: 0, reply: null, seat })
       return out({ ...fixtureJson('run-ok.json'), name, ...this.runOverride })
     }
     const name = argv[this.prefixLen + 1]

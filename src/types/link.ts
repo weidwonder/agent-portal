@@ -43,6 +43,8 @@ export interface LinkRecord {
     session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number
     last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean
     log_path?: string // 运行器会话日志路径（详情页日志抽屉读它的尾部）
+    /** 首个回合完成前代理第一次发话、发文件、求助或跑宿主动作的时刻；有它时首个回合前失败的会话不丢弃（engine/turns.ts#handleRunnerFailure）。 */
+    acted_at?: IsoTime
   }
   /** ip：第一次业务请求的来源；ips_seen 最近 20 个不同来源。 */
   client: { first_seen?: IsoTime; last_seen?: IsoTime; ip?: string; host_name?: string; user_agent?: string; ips_seen: string[] }

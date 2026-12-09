@@ -59,6 +59,16 @@ export function createAgentFacade(core: Core): AgentFacade {
   const setRewritePending = (id: string, on: boolean): Promise<LinkRecord> =>
     withLink(id, () => stores.links.update(id, (l) => { if (on) l.rewrite_pending = true; else delete l.rewrite_pending }))
 
+  /**
+   * 代理在首个回合完成前做了对方或管理员可见、重做会重复的动作（发话、发文件、求助、宿主动作）：记 agent.acted_at。
+   * 回合引擎据此不丢弃首个回合前失败的会话，照旧续聊（src/engine/turns.ts#handleRunnerFailure）：新会话不知道这些动作，会重复发话、求助答复与求助期间折叠的对方消息也到不了新会话。
+   * 产物登记不算：同一预览或文件重复登记只更新原记录。
+   */
+  async function noteActed(link: LinkRecord): Promise<void> {
+    if (link.agent.turns > 0 || link.agent.acted_at) return
+    await withLink(link.id, () => stores.links.update(link.id, (l) => { l.agent.acted_at ??= core.clock.now().toISOString() }))
+  }
+
   /** 把一条对方可见的代理文字写进存档（出站脱敏之后）；持链接锁保证 seq 连续。scanned 为真表示调用方已做过出站脱敏。 */
   async function deliver(link: LinkRecord, text: string, fileIds: string[], kind: 'chat' | 'file', scanned = false): Promise<number> {
     const safe = scanned ? text : await core.scanText(link, text)
@@ -67,6 +77,7 @@ export function createAgentFacade(core: Core): AgentFacade {
       return (await stores.messages.append(link.id, { role: 'agent', kind, text: safe, file_ids: fileIds, client_visible: true, takeover: false })).seq
     })
     core.emit({ type: 'message', link_id: link.id })
+    await noteActed(link)
     return seq
   }
 
@@ -77,7 +88,11 @@ export function createAgentFacade(core: Core): AgentFacade {
       return link
     },
 
-    ask: (link, req) => core.asks.create(link, req),
+    async ask(link, req) {
+      const r = await core.asks.create(link, req)
+      await noteActed(link)
+      return r
+    },
     awaitAsk: (link, askId, waitMs, signal) => core.asks.await(link, askId, waitMs, signal),
 
     /**
@@ -127,6 +142,7 @@ export function createAgentFacade(core: Core): AgentFacade {
         await stores.messages.append(cur.id, { role: 'agent', kind: 'file', text: safeNote, file_ids: [id], client_visible: true, takeover: false })
       })
       core.emit({ type: 'message', link_id: cur.id })
+      await noteActed(cur)
       return { id, bytes: w.bytes, sha256: w.sha256 }
     },
 
@@ -166,7 +182,10 @@ export function createAgentFacade(core: Core): AgentFacade {
 
     postEvent: (link, ev) => core.external.post(link, ev),
 
-    runAction: (link, name, input, signal) => core.actions.run(link, name, input, signal),
+    async runAction(link, name, input, signal) {
+      await noteActed(link) // 动作一旦开跑就可能有宿主侧副作用，失败也算
+      return core.actions.run(link, name, input, signal)
+    },
 
     async setStatus(link, raw) {
       const lines = raw.flatMap((s) => s.split(/\r\n|[\r\n\u0085\u2028\u2029]/))
