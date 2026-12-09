@@ -117,11 +117,12 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     d.emit({ type: 'message', link_id: link.id })
   }
 
-  async function setRunnerFailed(link: LinkRecord, code: 'runner_failed', text: string, notifyClient: boolean): Promise<void> {
+  /** also：与置 runner_failed 同一次写入的其他字段（重试用尽时的计数）。 */
+  async function setRunnerFailed(link: LinkRecord, code: 'runner_failed', text: string, notifyClient: boolean, also?: (l: LinkRecord) => void): Promise<void> {
     retryAt.delete(link.id)
     // 先记告警再标没起来：管理台读到没起来时失败原因（alert 事件）已在
     await d.alert(code, link.id, text)
-    await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
+    await stores.links.update(link.id, (l) => { also?.(l); l.agent.runner_failed = true })
     if (notifyClient) await sendVisible(link, T.T12)
     d.emit({ type: 'link_updated', link_id: link.id })
   }
@@ -135,8 +136,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     }
     const n = link.agent.start_failures + 1
     if (n > RETRY_DELAYS_MS.length) {
-      await stores.links.update(link.id, (l) => { l.agent.start_failures = n })
-      await setRunnerFailed(link, 'runner_failed', '起会话重试 ' + RETRY_DELAYS_MS.length + ' 次仍失败：' + msg, true)
+      await setRunnerFailed(link, 'runner_failed', '起会话重试 ' + RETRY_DELAYS_MS.length + ' 次仍失败：' + msg, true, (l) => { l.agent.start_failures = n })
       return
     }
     const delay = RETRY_DELAYS_MS[n - 1]
@@ -369,7 +369,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     await setTurn(link.id, { ...idleTurn(), delivered_round: s.round })
     const elapsed = t.sent_at ? Math.max(0, now().getTime() - Date.parse(t.sent_at)) : 0
     await stores.links.update(link.id, (l) => {
-      l.agent.turns += 1; l.agent.running_ms += elapsed; l.agent.last_turn_at = iso(); l.agent.start_failures = 0
+      l.agent.turns += 1; l.agent.running_ms += elapsed; l.agent.last_turn_at = iso()
       if (l.mode === 'takeover_pending') l.mode = 'manual'
       if (l.mode === 'manual') delete l.rewrite_pending
     })

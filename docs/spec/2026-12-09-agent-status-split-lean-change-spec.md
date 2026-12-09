@@ -9,7 +9,7 @@ authority_refs:
 
 # Lean Change Spec（一页）— 管理台对话状态与代理状态分开显示
 
-- **Issue / 链接**：N/A（拍板人 weidwonder 经派发任务书给出）；业务口径现行在设计 §7.1「两项状态」（过稿的 `docs/spec/2026-12-09-agent-status-split-PRD.md` 已归并、归档），界面是同名原型
+- **Issue / 链接**：N/A（拍板人 weidwonder 经派发任务书给出）；业务口径现行在设计 §7.1「两项状态」（过稿的 `docs/spec/2026-12-09-agent-status-split-PRD.md` 已归并、归档），界面是 `docs/spec/2026-12-09-agent-status-split-prototype.html`
 - **Owner**：solo
 - **写作进度**：Done（实现完成，验证已跑）
 - **Triage 复核**：AI/LLM 行为？否　鉴权/安全/设备？否　跨服务/迁移/不可逆？否　指标/规则/对外承诺？否
@@ -21,7 +21,7 @@ authority_refs:
 期望：一览与详情分两项显示对话状态与代理状态，按两类分开筛选，代理状态带重试进度与失败原因，状态变化推送重绘。
 
 - FR-001 — 管理接口一览行与详情删除 `display_status`（连同只为单挂标而设的一览行 `mode`、`paused` 与详情 `queued`），新增 `chat_status`、`agent_status`、`agent_info`，取值与推导按 core-eng-spec §4.11。
-- FR-002 — 回合调度提供 `agentLive(id) = {starting, queued, retry_at?}`（不限并发时同样记下 `starting`）与 `retryLimit`；`setTurn` 每次写入、失败转入重试、占到名额进入起会话、管理员重试都发 `link_updated`；写入顺序让任一时刻读到的状态与附带信息一致（先记重试时间与重试记录再加计数，先写告警再置没起来，回合完成先清零计数再写空闲）。
+- FR-002 — 回合调度提供 `agentLive(id) = {starting, queued, retry_at?}`（不限并发时同样记下 `starting`）与 `retryLimit`；`setTurn` 每次写入、失败转入重试、占到名额进入起会话、管理员重试都发 `link_updated`；写入顺序先写原因与时间、后改状态（先记重试时间与重试记录再加计数，先写告警再置没起来、用尽时次数与没起来同一次写入，回合完成先清零计数再写空闲），细则见 eng-spec §4.11。
 - FR-003 — 一览「对话」「代理」两列、两组筛选（取交集，计数按另一组当前选择）、筛空可清除；重试中徽章后跟「第 n/m 次 · 时间」，重试中与没起来悬停显示失败原因；接管、排队、暂停不再单挂标。
 - FR-004 — 详情标题栏两枚带名称的徽章，「代理与会话」卡对话状态与代理状态两行（代理状态带附带说明），没起来时对话列顶部横幅带原因与「重试起会话」；详情在求助新增、答复、取消时重新取数。
 - FR-005 — `GET /links?status=all` 只表示连同已隐藏的已结束链接一起返回，不再按状态筛选。
@@ -40,7 +40,7 @@ authority_refs:
 ## 影响范围 / 不做什么
 - 影响：管理接口两个响应的字段、管理台一览与详情、回合调度的推送次数（每次回合状态写入多一条 `link_updated`）。
 - **不做**：不改重试次数、间隔、排队、暂停、求助、接管的规则；不改对方看到的任何文字；「待接管时这一轮失败会一直停在待接管」只改附带说明，规则本身进 `docs/TODO.md`。
-- 既有系统清单：`src/engine/status.ts#deriveDisplayStatus`（被取代）；`src/engine/turns.ts` 的 `retryAt`、`starting`、`queued`（只读暴露）、`onFailure`、`setTurn`；`src/engine/lifecycle.ts#retryRunner`（写 `runner_retry`「管理员重试起会话」，失败原因要排除它）；`src/engine/asks.ts#raiseAlert`（告警同时写链接事件 `alert:<码>`）；`src/core/admin.ts#row`、`listLinks`、`linkDetail`；`src/http/admin/routes.ts:152`；`web/admin/views/purge.mjs:27`（依赖 `status=all`）；`web/admin/views/{util,list,detail}.mjs`；core-eng-spec §2.2 类型、§3.3 管理接口、§4.11、FR-029、AC-038；设计 §3.2、§3.3（排队数）、§7.1。并行分支 fix/seat-repick 改了 `turns.ts` 的计数清零与丢弃会话，本次改动不碰它的段落。
+- 既有系统清单：`src/engine/status.ts#deriveDisplayStatus`（被取代）；`src/engine/turns.ts` 的 `retryAt`、`starting`、`queued`（只读暴露）、`onFailure`、`setTurn`；`src/engine/lifecycle.ts#retryRunner`（写 `runner_retry`「管理员重试起会话」，失败原因要排除它）；`src/engine/asks.ts#raiseAlert`（告警同时写链接事件 `alert:<码>`）；`src/core/admin.ts#row`、`listLinks`、`linkDetail`；`src/http/admin/routes.ts:152`；`web/admin/views/purge.mjs:27`（依赖 `status=all`）；`web/admin/views/{util,list,detail}.mjs`；core-eng-spec §2.2 类型、§3.3 管理接口、§4.11、FR-029、AC-038；设计 §3.2、§3.3（排队数）、§7.1。`onFailure`、`finish` 的计数规则与丢弃会话见 `docs/spec/2026-12-09-seat-repick-lean-change-spec.md`，本页只定写入顺序。
 - 本次补的卡片：`engineering-context/cards/agent-portal/管理台状态.md`（新域卡）与 registry 一行。
 
 ## 兼容取舍（用户拍板，定稿前必填）
@@ -50,7 +50,7 @@ authority_refs:
 ## 过稿记录
 - 2026-12-09｜已定稿（业务内容即 PRD 与原型）｜拍板人 weidwonder｜PRD 与原型过稿、6 个拍板问题按推荐执行；本页的技术部分未另行过目。
 - 2026-12-09｜拍板人 weidwonder 确认：复核中当场定的三处细节（最后活动含代理与系统消息、重启后计数保留并显示即将重试、原因未记录）同意；本页技术部分不必单独过目；待接管中断另开任务；PRD 归并进设计 §7.1。
-- 2026-12-09｜代码评审门通过｜对象面 P，轴 {A 规范, B 忠实, C 残留, D 文档}，基线 f4b714d｜首轮 P0 0、P1 5（推送断言恒绿、重试时间断言漂移、文档 3 处）已修，P2 已修；复跑 P0 0、P1 0，P2 9 处已修；存疑 1 条未改：回合完成走「已交付轮次」分支时不清零重试次数，可能显示「重试中」而不是「排队中」，待 fix/seat-repick 合入后复看（已复看，见下一行）。
+- 2026-12-09｜代码评审门通过｜对象面 P，轴 {A 规范, B 忠实, C 残留, D 文档}，基线 f4b714d｜首轮 P0 0、P1 5（推送断言恒绿、重试时间断言漂移、文档 3 处）已修，P2 已修；复跑 P0 0、P1 0，P2 9 处已修；存疑 1 条未改：回合完成走「已交付轮次」分支时不清零重试次数，可能显示「重试中」而不是「排队中」，待 fix/seat-repick 合入后复看（复看结论见下一行）。
 
 ## 替换清单（本次淘汰了什么）
 
@@ -63,7 +63,7 @@ authority_refs:
 | 管理台 `STATUS`、`badge`、`modeTag`、`queueTag`、单组 `FILTERS`、「代理没有起来」小字 | 前端 | `CHAT`、`AGENT`、`chatBadge`、`agentBadge`、两组筛选、横幅 | 删除 | — |
 
 ## 验收标准
-验收项见 PRD §验收标准；对应 core-eng-spec AC-038（已改写）。
+验收项见 core-eng-spec AC-038 与设计 §7.1「两项状态」。
 - [x] AC-001 两项状态推导与优先级（含「重试次数大于 0 本身不算重试中」「门户重启后即将重试」）—— 满足：FR-001
 - [x] AC-002 起会话失败：一览 `agent_status=retry`、`agent_info.retry` 第 1/3 次与下次时间、失败原因；有推送；用尽后 `failed` 带原因；对话状态一直是对话中；管理员重试后启动中 / 干活中再到空闲 —— 满足：FR-001、FR-002
 - [x] AC-003 `agentLive` 给出 `retry_at`；进入起会话、发出、开始干活各有推送 —— 满足：FR-002
@@ -75,7 +75,7 @@ authority_refs:
 - [x] `npm test`（unit + integration）全过：`tests/unit/status.test.ts`、`tests/integration/turns.test.ts`、`tests/integration/portal-lifecycle.test.ts` 的新增用例
 - [x] `npm run test:e2e` 全过：`tests/e2e/admin-smoke.test.ts` 的新增与改写用例
 - [x] `npx tsc --noEmit`
-- [x] **代码评审门**：见过稿记录第 2 行
+- [x] **代码评审门**：见过稿记录「代码评审门」两行
 
 ## 回滚方式
 revert 本分支的合并提交；无数据迁移，链接记录与事件日志格式不变。

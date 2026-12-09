@@ -94,7 +94,7 @@ flowchart TD
 | FR-003 | 链接入口 `/l/<令牌>` 按请求头区分人与 AI：Accept 含 text/html 或 Sec-Fetch-Dest=document → 极简提示页（含可复制提示词与底部退路小字）；其余 → 纯 Markdown 纯文本；`?format=md|html` 强制。 |
 | FR-004 | 服务逐次记录对链接入口的请求头（去掉 Cookie、Authorization），管理台日志抽屉的「访问记录」页签可查。 |
 | FR-005 | 客户端接口：hello、say、wait（长轮询，单次最长 25 秒）、upload、messages、files 下载；错误码统一（401/403/410/413/429/503）；回复按回合去重交付，客户端游标丢失不影响正确性；同一链接多台电脑同时在线共用同一会话，每条回复对所有在线客户端可见，另一台电脑的发话以「同伴发话」角色呈现（FR-043）。 |
-| FR-006 | 首条客户端消息到达才起代理；此后所有消息（对方、插话、系统）先入持久队列，代理回合结束后合并成一条发出；发送后 20 秒内核验，不成功重发一次，仍失败告警；起会话失败按 5 秒、30 秒、2 分钟重试 3 次后置 runner_failed。 |
+| FR-006 | 首条对方消息或管理员插话到达才起代理；此后所有消息（对方、插话、系统）先入持久队列，代理回合结束后合并成一条发出；发送后 20 秒内核验，不成功重发一次，仍失败告警；起会话失败按 5 秒、30 秒、2 分钟重试 3 次后置 runner_failed。 |
 | FR-007 | 对话全量存档（按链接、seq 连续、追加写）；隔天用同一令牌回来，消息进入同一代理会话。 |
 | FR-008 | 对方 IP（服务端观察）取自第一次业务请求（只访问入口页的请求不算），电脑名（客户端上报）随 hello 记录，管理台列表与详情显示；缺电脑名不影响使用。 |
 | FR-009 | IP 锁：管理员点锁后只允许该 IP 访问此链接；其他 IP 得到 403「这个链接已绑定到另一台电脑」并通知管理员（同 IP 10 分钟内不重复）；可解锁；无 IP 的链接不显示锁。链接未锁时，首个 IP 之外出现新的业务请求 IP，通知管理员（每个新 IP 一次，不拦截）。 |
@@ -1035,7 +1035,7 @@ pending = 队列里有 pending 条目；live = turns.agentLive(id) = {starting, 
 - `live` 只在门户运行期间可知：`starting` 是已占到名额、正在选座与起会话；`retry_at` 是下一次自动重试的时刻，门户重启后丢失（此时 `retry` 显示「即将重试」，重启恢复随即重试）。
 - `agent_info` 只给当前取值用得上的项：`retry {attempt = start_failures, total = 重试次数上限, next_at?}` 与 `error`（重试中取该链接事件日志里最近一条自动重试记录 `runner_retry` 的失败说明，不含管理员重试那条）；`failed` 的 `error` 取最近一条 `alert:runner_failed` 或 `alert:send_unverified`；`turn_sent_at`（working）、`last_turn_at`（idle）、`pending_asks`（help）、`paused_reason`（paused）、`takeover_since`（manual、takeover_pending）、`takeover_interrupted`（takeover_pending 且回合已回到空闲）。
 - 推送：回合状态每次写入（`setTurn`）、失败转入重试、占到名额进入起会话（不限并发时同样记下 `starting`）、管理员重试都发 `link_updated`；详情页另在求助新增、答复、取消时重新取数。
-- 写入顺序保证任一时刻读到的两项状态与附带信息一致：转入重试先记 `retry_at` 与 `runner_retry` 再加 `start_failures`；转为没起来先写告警（`alert:runner_failed`、`alert:send_unverified`）再置 `runner_failed`；回合完成先清零 `start_failures` 再写空闲回合。
+- 写入顺序（管理台随时会读，先写原因与时间、后改状态）：转入重试先记 `retry_at` 与 `runner_retry` 再加 `start_failures`；转为没起来先写告警（`alert:runner_failed`、`alert:send_unverified`）再置 `runner_failed`，重试用尽时次数与 `runner_failed` 同一次写入；回合完成先清零 `start_failures` 再写空闲回合。链接记录、事件日志与回合状态分开存放，回合中失败时「写空闲回合」与「转入重试」之间的一次推送仍可能读到过渡值，下一次推送纠正。
 
 ### 4.12 用量上限与兜底定时器（`engine/usage.ts`、`engine/escalation.ts`）
 
@@ -1282,7 +1282,7 @@ stateDiagram-v2
 | AC-005 | 每次入口请求的头被记录，不含 Cookie 与 Authorization；日志抽屉「访问记录」页签可见最近记录。 | FR-004 |
 | AC-006 | say、wait（有回复 200、无回复 204）、upload（超限 413、可执行扩展名拒收、重复文件提示 dup_of）、messages、files 全部可用；带 BOM 的 UTF-8 请求体被正确读取；令牌错 401、过期与收回 410。 | FR-005 |
 | AC-007 | 客户端游标丢失或过旧：wait 与 messages 仍不丢不重地补发；同一回合回复只交付一次。 | FR-005、FR-034 |
-| AC-008 | 首条消息才起代理（建链接后无会话）；会话在跑时连发 3 条消息，本轮结束后只发出一条合并消息，顺序与内容完整；假运行器模拟 send 丢失时 20 秒内重发一次，最终每条恰好被处理一次。 | FR-006 |
+| AC-008 | 首条消息才起代理（建链接后无会话；对方还没打开链接时管理员插话同样起会话，代理回复对方可见）；会话在跑时连发 3 条消息，本轮结束后只发出一条合并消息，顺序与内容完整；假运行器模拟 send 丢失时 20 秒内重发一次，最终每条恰好被处理一次。 | FR-006 |
 | AC-009 | 起会话失败三次（5 秒、30 秒、2 分钟，测试用假时钟）后置 runner_failed、events.log 一行、对方收到「稍等，我这边处理一下」；消息仍在队列，管理员重试后恢复。续聊时运行器报 round 加一但 ended_at 早于发话（旧结果）同样按此处置，旧回复不交付；ended_at 缺省或不早于发话则照常交付。 | FR-006 |
 | AC-010 | 服务重启后链接状态、队列、已交付进度全部恢复；sent 未回复的批次先 result 核对再决定是否重发；隔天用同一令牌续聊进入同一会话名，存档 seq 连续。 | FR-007、FR-034 |
 | AC-011 | 对方 IP 取自第一次业务请求（只访问入口页的请求不记 IP、不更新最后活动）；hello 上报电脑名；列表显示 IP、悬停显示电脑名；不上报电脑名也能正常对话。 | FR-008 |

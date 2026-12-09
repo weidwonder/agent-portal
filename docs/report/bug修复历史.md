@@ -137,3 +137,10 @@ authority_refs:
 - 修复版本：未发布（分支 fix/seat-repick）
 - 回归测试：tests/integration/seat-alerts.test.ts「选座：首个回合前会话因席位额度用尽失败，重试按当时额度重新选座…（lk_2ea8cd2e）」「选座：场景固定了席位时…」；tests/integration/turns.test.ts「首个回合前会话失败（failed，非 failed_to_start）…」「首个回合中取结果本身出错…」「完成过回合的会话失败：重试在原席位续聊原会话…」「会话在回合中消失…」；tests/integration/seat-alerts.test.ts「选座：首个回合里代理已经对对方发过话…」
 - 测试样本：tests/fixtures/dwc/result-failed-5h-limit.json（错误摘要取自现场 events.jsonl，其余字段按真实 result 结构合成）
+
+### [2026-12-09] 管理台代理状态瞬时读到「没起来」却无原因、排队中显示成「重试中 · 即将重试」
+- 根因：两处。其一，转为没起来时先置 `runner_failed` 后写 `alert:runner_failed`（核验失败同样先置后写），转入重试时先加 `start_failures` 后记下次时间与 `runner_retry`，管理台在两步之间取数就读到没有原因或没有时间的状态，集成用例在并发负载下偶发失败。其二，起会话与续聊成功会清掉下次重试时间而计数要到回合完成才清零，推导里重试判在排队之前，等名额的链接显示成「重试中 · 即将重试」；回合完成先写空闲回合（即推送）后清零计数，有待发消息时闪一下重试中。
+- 处理方案：先写原因与时间、后改状态（重试用尽时次数与 `runner_failed` 同一次写入）；排队判在重试之前；回合完成先清零计数再写空闲回合。清零规则本身不变。
+- 修复版本：未发布（分支 agent-status）
+- 回归测试：tests/integration/turns.test.ts「写入顺序：加重试次数时…」「写入顺序：发出后两次核验…」「回合完成写空闲之前已清零重试次数…」；tests/unit/status.test.ts「代理状态：顺序即优先级…」（重试时间已到、等名额 → 排队中）；tests/integration/portal-lifecycle.test.ts「两项状态：起会话失败时…」
+- 测试样本：无（合入 fix/seat-repick 后全量测试偶发失败发现）

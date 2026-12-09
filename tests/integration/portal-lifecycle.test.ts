@@ -432,6 +432,22 @@ test('两项状态：起会话失败时管理台显示重试中（第几次、�
   } finally { await e.close() }
 })
 
+test('FR-006：对方还没打开链接时管理员插话也起会话，代理回复对方可见；对话状态仍是等待对方打开', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    assert.equal((await disk(e, l.id)).agent.session_name, undefined, '建链接后无会话')
+    e.fake.reply('收到，我先看看项目')
+    assert.equal((await e.api('POST', '/links/' + l.id + '/say', { text: '先熟悉一下项目' })).status, 200)
+    // 不经对方接口取消息：对方接口的请求本身就算来访
+    const agentSaid = async (): Promise<boolean> => (await e.portal.core.stores.messages.readAll(l.id)).some((m) => m.role === 'agent' && m.client_visible && m.text === '收到，我先看看项目')
+    await drive(e, agentSaid, { what: '插话后的回合' })
+    assert.deepEqual(e.fake.received.map((r) => r.kind), ['start'])
+    const row = (await e.api('GET', '/links')).json.find((r: { id: string }) => r.id === l.id)
+    assert.equal(row.chat_status, 'wait')
+  } finally { await e.close() }
+})
+
 test('两项状态：已接管时管理员点重试起会话，调度不起会话，但仍推送一次链接有变化，代理状态离开没起来', async () => {
   const e = await makeEnv()
   try {
