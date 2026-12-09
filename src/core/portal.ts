@@ -287,7 +287,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
         cwd: ws.repo ?? ws.root, confine_rw: rw, confine_ro: [...ro], guard_file: guard.guardFile, global_file: guard.globalFile,
         // 自测链接与经门户转发预览时都不对外开放预览端口
         allow_inbound: link.self_test || c.preview_proxy ? [] : c.inbound.cidrs.map((cidr) => link.preview_port + '@' + cidr),
-        seat: a.seat, model: m.runner?.model ?? 'sonnet', ...(m.runner?.effort ? { effort: m.runner.effort } : {}),
+        seat: a.seat, model: m.runner?.model ?? 'opus', ...(m.runner?.effort ? { effort: m.runner.effort } : {}),
         ...(unconfined ? { unconfined: true } : {}),
       }
     },

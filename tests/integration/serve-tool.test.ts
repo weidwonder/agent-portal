@@ -565,7 +565,7 @@ describe('prd 场景目录', () => {
     assert.equal(m.summary, '产品经理和代理对话，写出 PRD 与可点击原型')
     assert.deepEqual(m.params.map((p) => [p.key, p.type, p.depends_on]), [['project', 'dir', undefined], ['branch', 'branch', 'project']])
     assert.deepEqual(m.workspace, { kind: 'git-clone', project_param: 'project', branch_param: 'branch' })
-    assert.deepEqual(m.runner, { model: 'sonnet' })
+    assert.deepEqual(m.runner, { model: 'opus' })
     assert.deepEqual(m.access, { ro: ['{scenario_dir}/tools'] })
     for (const f of ['scenario.json', 'instruction.md', 'client.md']) {
       const unknown = variablesIn(await read(f)).filter((v) => !allowed(v))

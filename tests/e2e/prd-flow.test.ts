@@ -68,7 +68,7 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     assert.deepEqual(spec.confine_rw, [root]); assert.equal(spec.cwd, join(root, 'repo'))
     assert.ok(spec.confine_ro.includes(e.cfg.skills_dir) && spec.confine_ro.some((p) => p.endsWith('/agent-cli')) && spec.confine_ro.some((p) => p.endsWith('/scenarios/prd/tools')))
     assert.deepEqual(spec.allow_inbound, e.cfg.inbound.cidrs.map((c) => previewPort + '@' + c))
-    assert.equal(spec.model, 'sonnet'); assert.ok(spec.seat)
+    assert.equal(spec.model, 'opus'); assert.ok(spec.seat)
     assert.equal(spec.guard_file, join(e.cfg.data_dir, 'guard', 'guard.md')); assert.equal(spec.global_file, join(e.cfg.data_dir, 'guard', 'global.md'))
     assert.equal(await readFile(spec.task_file, 'utf8'), start.text, '任务书落盘副本与发送文本一致')
     assert.equal((await disk()).client.ip, '127.0.0.1'); assert.equal((await disk()).client.host_name, 'PC-ZHANG')
