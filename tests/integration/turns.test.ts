@@ -5,6 +5,7 @@ import { renderT13 } from '../../src/guard/texts.js'
 import { createDwcRunner } from '../../src/runner/dwc.js'
 import { retryRunner, recoverActiveLinks } from '../../src/engine/lifecycle.js'
 import type { MessageRecord } from '../../src/types/message.js'
+import type { LinkRecord } from '../../src/types/link.js'
 import { makeWorld, type World } from './turn-harness.js'
 
 // 对方可见固定文字（eng-spec §3.6）：测试里写死字面量，不引用实现里的常量。
@@ -563,4 +564,98 @@ test('旧结果在 sending 阶段就被识别：发话当次 tick 即退回 pend
   assert.equal(t.phase, 'idle'); assert.equal(t.blocked, undefined)
   assert.equal((await w.stores.queue.read(id))[1].status, 'pending')
   assert.equal((await visibleAgent(w, id)).length, 1)
+}))
+
+test('管理台读得到的运行期信息：重试等待中给出下次重试时间与共几次；失败转入重试、进入起会话、发出与开始干活都推送链接有变化', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.failStart(1)
+  w.runner.reply('好的', { afterMs: 3000 })
+  const updates = (): number => w.events.filter((e) => e.type === 'link_updated' && e.link_id === id).length
+  const t0 = w.clock.now().getTime()
+  await say(w, id, '你好')
+  assert.deepEqual(w.engine.agentLive(id), { starting: false, queued: false, retry_at: t0 + 5000 })
+  assert.equal(w.engine.retryLimit, 3)
+  assert.equal(updates(), 2, '进入起会话一次、失败转入重试一次')
+  await w.drive(id, 5)
+  assert.equal((await w.stores.turn.get(id)).phase, 'running')
+  assert.equal(w.engine.agentLive(id).retry_at, undefined, '起会话成功后不再有下次重试时间')
+  assert.equal(updates(), 5, '再次进入起会话、发出、开始干活各一次')
+}))
+
+test('回合完成写空闲之前已清零重试次数：写空闲的推送里，有待发消息的链接不会被看成重试中', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.failStart(1)
+  w.runner.reply('好的', { afterMs: 3000 })
+  const atIdle: number[] = []
+  const save = w.stores.turn.save.bind(w.stores.turn)
+  w.stores.turn.save = async (lid, t) => { if (lid === id && t.phase === 'idle') atIdle.push((await w.link(id)).agent.start_failures); return save(lid, t) }
+  await say(w, id, '你好')
+  await w.drive(id, 5)
+  assert.equal((await w.stores.turn.get(id)).phase, 'running')
+  assert.equal((await w.link(id)).agent.start_failures, 1, '起会话成功不清零')
+  await w.enqueue(id, '再问一句')
+  await w.drive(id, 3)
+  assert.ok(atIdle.length > 0 && atIdle.every((n) => n === 0), '写空闲时的重试次数：' + atIdle.join(','))
+}))
+
+/** 包住链接写入：每次写入落盘后、回到调度之前调用 check(前, 后)，用来断言写入顺序。 */
+function watchLinkWrites(w: World, id: string, check: (before: LinkRecord, after: LinkRecord) => Promise<void>): void {
+  const update = w.stores.links.update.bind(w.stores.links)
+  w.stores.links.update = async (lid, fn) => {
+    const before = lid === id ? structuredClone(await w.link(id)) : undefined
+    const after = await update(lid, fn)
+    if (before) await check(before, after)
+    return after
+  }
+}
+
+test('写入顺序：加重试次数时下次时间与重试记录已在；用尽时告警已在、次数与没起来同一次写入', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.failStart(4)
+  const seen: string[] = []
+  watchLinkWrites(w, id, async (b, a) => {
+    if (a.agent.start_failures <= b.agent.start_failures) return
+    const ev = await w.stores.events.read(id)
+    const n = a.agent.start_failures
+    if (n <= w.engine.retryLimit) {
+      assert.ok(w.engine.agentLive(id).retry_at !== undefined, '第 ' + n + ' 次：下次时间已记')
+      assert.equal(ev.filter((e) => e.kind === 'runner_retry' && e.text.startsWith('第 ')).length, n, '第 ' + n + ' 次：重试记录已写')
+      seen.push('retry' + n)
+    } else {
+      assert.equal(a.agent.runner_failed, true, '用尽：次数与没起来同一次写入')
+      assert.ok(ev.some((e) => e.kind === 'alert:runner_failed'), '用尽：告警已写')
+      seen.push('failed')
+    }
+  })
+  await say(w, id, '你好')
+  await w.drive(id, 200)
+  assert.deepEqual(seen, ['retry1', 'retry2', 'retry3', 'failed'])
+}))
+
+test('写入顺序：发出后两次核验都看不到代理在跑，置没起来时 send_unverified 告警已在', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await say(w, id, '先起会话'); await w.drive(id, 1)
+  let checked = 0
+  watchLinkWrites(w, id, async (b, a) => {
+    if (b.agent.runner_failed || !a.agent.runner_failed) return
+    assert.ok((await w.stores.events.read(id)).some((e) => e.kind === 'alert:send_unverified'), '置没起来时告警已写')
+    checked++
+  })
+  w.runner.dropNextSend()
+  await say(w, id, '会丢两次')
+  w.runner.dropNextSend()
+  await w.drive(id, 42)
+  assert.equal((await w.link(id)).agent.runner_failed, true)
+  assert.equal(checked, 1)
+}))
+
+test('并发不限时也记下「正在起会话」：起会话命令执行期间 agentLive.starting 为真，结束后复位', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  const seen: boolean[] = []
+  const orig = w.runner.start.bind(w.runner)
+  w.runner.start = async (spec) => { seen.push(w.engine.agentLive(id).starting); return orig(spec) }
+  w.runner.reply('好的', { afterMs: 3000 })
+  await say(w, id, '你好')
+  assert.deepEqual(seen, [true])
+  assert.equal(w.engine.agentLive(id).starting, false)
 }))

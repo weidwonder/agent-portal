@@ -88,7 +88,7 @@ test('AC-048 用量暂停：超限暂停并建系统求助；对方发话得 T09
     await say(e, l, '第一句')
     await drive(e, async () => (await disk(e, l.id)).paused !== undefined, { what: '暂停' })
     const d = (await e.api('GET', '/links/' + l.id)).json
-    assert.equal(d.display_status, 'help'); assert.equal(d.link.paused.reason, 'daily_turns'); assert.equal(d.actions.unpause, true)
+    assert.equal(d.agent_status, 'paused'); assert.deepEqual(d.agent_info, { paused_reason: 'daily_turns' }); assert.equal(d.link.paused.reason, 'daily_turns'); assert.equal(d.actions.unpause, true)
     const ask = (await e.api('GET', '/asks?status=pending')).json[0]
     assert.equal(ask.origin, 'system'); assert.deepEqual(ask.system_action, { kind: 'usage_pause', link_id: l.id, limit: 'daily_turns' })
     await say(e, l, '第二句'); await say(e, l, '第三句')
@@ -254,10 +254,11 @@ test('AC-037 并发上限：超出的首条消息排队收 T08，名额空出后
     await say(e, b, '乙后说')
     await drive(e, async () => (await replies(e, b)).includes(T.T08), { what: '乙收到排队语' })
     assert.equal(e.fake.received.length, 1)
-    const rows = (await e.api('GET', '/links')).json as { id: string; queued: boolean }[]
+    const rows = (await e.api('GET', '/links')).json as { id: string; queued: boolean; agent_status: string }[]
     assert.equal(rows.find((r) => r.id === b.id)!.queued, true, '管理台一览标出排队中')
     assert.equal(rows.find((r) => r.id === a.id)!.queued, false)
-    assert.equal((await e.api('GET', '/links/' + b.id)).json.queued, true)
+    assert.equal((await e.api('GET', '/links/' + b.id)).json.agent_status, 'queued', '详情的代理状态为排队中')
+    assert.equal(rows.find((r) => r.id === b.id)!.agent_status, 'queued')
     await drive(e, async () => (await replies(e, b)).includes('乙的回复'), { stepMs: 5_000, what: '名额空出' })
     assert.equal((await replies(e, a)).includes('甲的回复'), true)
     assert.equal(((await e.api('GET', '/links')).json as { queued: boolean }[]).every((r) => !r.queued), true, '名额空出后不再排队')
@@ -399,5 +400,66 @@ test('AC-029 / AC-050 守则文件缺失：拒绝起会话，链接停在 runner
     assert.equal(e.fake.received.length, 0)
     assert.match(await readFile(join(e.cfg.data_dir, 'events.log'), 'utf8'), /runner_failed.*guard_unavailable/)
     assert.deepEqual(await replies(e, l), [T.T12])
+  } finally { await e.close() }
+})
+
+test('两项状态：起会话失败时管理台显示重试中（第几次、下次时间、失败原因）并推送，用尽后没起来、带原因；对话状态不跟着变；管理员重试后恢复', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    e.fake.failStart(4)
+    await say(e, l, '你好')
+    const row = async (): Promise<any> => (await e.api('GET', '/links')).json.find((r: { id: string }) => r.id === l.id)
+    // 不推进假时钟：首次起会话不等时钟，下次重试时间与失败事件的时刻就同出一个时刻
+    await drive(e, async () => (await row()).agent_status === 'retry', { stepMs: 0, what: '重试中' })
+    let r = await row()
+    assert.equal(r.chat_status, 'talk', '对方已来访，对话状态不随代理起落')
+    assert.equal(r.agent_info.retry.attempt, 1); assert.equal(r.agent_info.retry.total, 3)
+    const failedAt = (await e.portal.core.stores.events.read(l.id)).find((x) => x.kind === 'runner_retry')!.ts
+    assert.equal(Date.parse(r.agent_info.retry.next_at) - Date.parse(failedAt), 5000, '下次重试 = 失败时刻 + 5 秒')
+    assert.equal(r.agent_info.error.text, 'fake runner: start failed')
+    assert.equal(r.display_status, undefined, '旧的合并状态已删除')
+    await drive(e, async () => (await row()).agent_status === 'failed', { what: '没起来' })
+    r = await row()
+    assert.equal(r.chat_status, 'talk')
+    assert.match(r.agent_info.error.text, /^起会话重试 3 次仍失败：fake runner: start failed/)
+    const d = (await e.api('GET', '/links/' + l.id)).json
+    assert.equal(d.agent_status, 'failed'); assert.deepEqual(d.agent_info, r.agent_info)
+    e.fake.reply('重试成功', { afterMs: 5000 })
+    assert.equal((await e.api('POST', '/links/' + l.id + '/retry-prepare')).status, 200)
+    assert.ok(['starting', 'working'].includes((await row()).agent_status), (await row()).agent_status)
+    await drive(e, async () => { const x = await row(); return x.agent_status === 'idle' && !!x.agent_info.last_turn_at }, { what: '空闲并带上一轮结束时间' })
+  } finally { await e.close() }
+})
+
+test('FR-006：对方还没打开链接时管理员插话也起会话，代理回复对方可见；对话状态仍是等待对方打开', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    assert.equal((await disk(e, l.id)).agent.session_name, undefined, '建链接后无会话')
+    e.fake.reply('收到，我先看看项目')
+    assert.equal((await e.api('POST', '/links/' + l.id + '/say', { text: '先熟悉一下项目' })).status, 200)
+    // 不经对方接口取消息：对方接口的请求本身就算来访
+    const agentSaid = async (): Promise<boolean> => (await e.portal.core.stores.messages.readAll(l.id)).some((m) => m.role === 'agent' && m.client_visible && m.text === '收到，我先看看项目')
+    await drive(e, agentSaid, { what: '插话后的回合' })
+    assert.deepEqual(e.fake.received.map((r) => r.kind), ['start'])
+    const row = (await e.api('GET', '/links')).json.find((r: { id: string }) => r.id === l.id)
+    assert.equal(row.chat_status, 'wait')
+  } finally { await e.close() }
+})
+
+test('两项状态：已接管时管理员点重试起会话，调度不起会话，但仍推送一次链接有变化，代理状态离开没起来', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    e.fake.refuse('confine_unavailable')
+    await say(e, l, '你好')
+    await drive(e, async () => (await disk(e, l.id)).agent.runner_failed === true, { what: '没起来' })
+    assert.equal((await e.api('POST', '/links/' + l.id + '/takeover', {})).status, 200)
+    const events: PortalEvent[] = []
+    e.portal.core.subscribe((x) => events.push(x))
+    assert.equal((await e.api('POST', '/links/' + l.id + '/retry-prepare')).status, 200)
+    assert.equal(events.filter((x) => x.type === 'link_updated' && x.link_id === l.id).length, 1)
+    assert.equal((await e.api('GET', '/links/' + l.id)).json.agent_status, 'manual')
   } finally { await e.close() }
 })

@@ -99,7 +99,7 @@ export interface PortAllocator { allocate(id: LinkId): number; release(id: LinkI
 export function composeBatch(link: LinkRecord, items: QueueItem[]): { text: string; batch_id: string; deliver_reply: boolean };   // §4.2 信封与防伪改写
 export function composeTask(link: LinkRecord, m: ScenarioManifest, firstBatch: string, texts: { preamble: string }): string;
 export interface TurnEngine { tick(id: LinkId): Promise<void>; onClientMessage(id: LinkId): Promise<void> }
-export function deriveDisplayStatus(link: LinkRecord, asks: AskRecord[], turn: TurnState, now: Date): DisplayStatus;
+export function deriveDisplayStatus(link: LinkRecord, asks: AskRecord[], turn: TurnState, now: Date): DisplayStatus; // 当时口径；现行为 deriveChatStatus / deriveAgentStatus（AgentLive 输入），见 eng-spec §4.11
 export interface UsageGuard { afterTurn(link: LinkRecord): Promise<void>; checkUpload(link: LinkRecord, bytes: number): Promise<'ok' | 'file_size' | 'exchange_total'> }
 ```
 

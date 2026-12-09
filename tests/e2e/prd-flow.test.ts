@@ -78,7 +78,7 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     const detail1 = (await e.api('GET', '/links/' + id)).json
     assert.equal(detail1.artifacts[0].url, 'http://127.0.0.1:' + previewPort + '/')
     assert.equal(detail1.artifacts[0].reachable, true)
-    assert.equal(detail1.display_status, 'work')
+    assert.equal(detail1.chat_status, 'talk'); assert.equal(detail1.agent_status, 'working'); assert.ok(detail1.agent_info.turn_sent_at)
     assert.equal(detail1.files.length, 1); assert.equal(detail1.files[0].direction, 'agent_to_client')
     assert.equal((await http(e.client, 'POST', '/l/' + token + '/say', { body: '再加一句：按钮放右上角' })).status, 200)
     const ev = await http(e.agentBase, 'POST', '/agent/events', { headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ title: '页面批注', text: '原型有新的页面写回', dedupe_key: 'annot' }) })
@@ -109,7 +109,7 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     assert.ok(merged.text.includes('[对方·' + tag) && merged.text.includes('按钮放右上角'))
     assert.ok(merged.text.includes('[系统·' + tag + ' · 外部事件 · 页面批注] 又有新批注'), merged.text)
     assert.equal(merged.text.split('外部事件').length - 1, 1, '同去重键的事件合并为一条')
-    await drive(e, async () => (await e.api('GET', '/links/' + id)).json.display_status === 'talk', { what: '第二回合结束' })
+    await drive(e, async () => (await e.api('GET', '/links/' + id)).json.agent_status === 'idle', { what: '第二回合结束' })
 
     // ── 4 求助：等待语、管理员答复、代理拿到答案与等待期间对方的新话
     let askOut = { stdout: '', stderr: '', code: -1 }
@@ -133,7 +133,7 @@ test('AC-043 PRD 链接全流程', { timeout: 120_000 }, async () => {
     await drive(e, () => askOut.code === 0, { what: 'ask 命令返回' })
     assert.ok(askOut.stdout.includes('需要登录'), askOut.stdout)
     assert.ok(askOut.stdout.includes('等你们确认'), '答复带上等待期间对方的新消息')
-    await drive(e, async () => (await e.api('GET', '/links/' + id)).json.display_status === 'talk', { what: '求助回合结束' })
+    await drive(e, async () => (await e.api('GET', '/links/' + id)).json.agent_status === 'idle', { what: '求助回合结束' })
     assert.equal((await e.api('GET', '/asks?status=history')).json.length, 1)
 
     // ── 5 接管与交还

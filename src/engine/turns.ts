@@ -18,6 +18,7 @@ import type { Ids } from '../util/ids.js'
 import { withLink } from '../util/mutex.js'
 import type { Alerter } from './lifecycle.js'
 import type { UsageGuard } from './usage.js'
+import type { AgentLive } from './status.js'
 
 
 export interface TurnDeps {
@@ -55,7 +56,7 @@ const GATE = '__turn-gate__'
 
 type StepResult = 'again' | 'stop'
 
-export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; isQueued(id: LinkId): boolean; dispose(): void; whenIdle(): Promise<void> } {
+export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; isQueued(id: LinkId): boolean; agentLive(id: LinkId): AgentLive; retryLimit: number; dispose(): void; whenIdle(): Promise<void> } {
   const { stores } = d
   const now = (): Date => d.clock.now()
   const iso = (): string => now().toISOString()
@@ -86,7 +87,11 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     ...(link.workspace?.inbox ? { inbox_dir: link.workspace.inbox } : {}),
   })
 
-  async function setTurn(id: LinkId, t: TurnState): Promise<void> { await stores.turn.save(id, t) }
+  /** 回合状态的每次变化都推送一次：管理台的代理状态（启动中、干活中、空闲）随它变。 */
+  async function setTurn(id: LinkId, t: TurnState): Promise<void> {
+    await stores.turn.save(id, t)
+    d.emit({ type: 'link_updated', link_id: id })
+  }
 
   async function pendingItems(id: LinkId): Promise<QueueItem[]> {
     return (await stores.queue.read(id)).filter((q) => q.status === 'pending')
@@ -112,10 +117,12 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     d.emit({ type: 'message', link_id: link.id })
   }
 
-  async function setRunnerFailed(link: LinkRecord, code: 'runner_failed', text: string, notifyClient: boolean): Promise<void> {
+  /** also：与置 runner_failed 同一次写入的其他字段（重试用尽时的计数）。 */
+  async function setRunnerFailed(link: LinkRecord, code: 'runner_failed', text: string, notifyClient: boolean, also?: (l: LinkRecord) => void): Promise<void> {
     retryAt.delete(link.id)
-    await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
+    // 先记告警再标没起来：管理台读到没起来时失败原因（alert 事件）已在
     await d.alert(code, link.id, text)
+    await stores.links.update(link.id, (l) => { also?.(l); l.agent.runner_failed = true })
     if (notifyClient) await sendVisible(link, T.T12)
     d.emit({ type: 'link_updated', link_id: link.id })
   }
@@ -128,15 +135,17 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       return
     }
     const n = link.agent.start_failures + 1
-    await stores.links.update(link.id, (l) => { l.agent.start_failures = n })
     if (n > RETRY_DELAYS_MS.length) {
-      await setRunnerFailed(link, 'runner_failed', '起会话重试 ' + RETRY_DELAYS_MS.length + ' 次仍失败：' + msg, true)
+      await setRunnerFailed(link, 'runner_failed', '起会话重试 ' + RETRY_DELAYS_MS.length + ' 次仍失败：' + msg, true, (l) => { l.agent.start_failures = n })
       return
     }
     const delay = RETRY_DELAYS_MS[n - 1]
+    // 先记下次时间与重试记录再加计数：管理台读到重试中时，次数、下次时间与失败原因已齐
     retryAt.set(link.id, now().getTime() + delay)
     await stores.events.append(link.id, { kind: 'runner_retry', text: '第 ' + n + ' 次失败，' + delay / 1000 + ' 秒后重试：' + msg })
+    await stores.links.update(link.id, (l) => { l.agent.start_failures = n })
     schedule(link.id, delay)
+    d.emit({ type: 'link_updated', link_id: link.id })
   }
 
   /** round 涨了但 ended_at 早于本次发话：会话没有真正跑起来，result 还是上一次跑完的旧值。ended_at 缺省不判。 */
@@ -155,7 +164,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
   /** 并发闸门：在 max_active_turns 之内占一个名额。占到返回 true；占不到把链接记进排队集合。 */
   async function acquireSlot(id: LinkId): Promise<boolean> {
     const max = d.config.limits.max_active_turns
-    if (max === null) return true
+    if (max === null) { starting.add(id); return true } // 不限并发也记下「正在起会话」，管理台据此显示启动中
     return withLink(GATE, async () => {
       let busy = starting.size
       for (const l of await stores.links.list()) {
@@ -182,6 +191,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       return 'stop'
     }
     queued.delete(link.id)
+    d.emit({ type: 'link_updated', link_id: link.id }) // 进入起会话（含离开排队）：管理台显示启动中
     try {
       const batch = await batchOf(link, items)
       let roundBefore = 0
@@ -237,10 +247,9 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       await setTurn(link.id, { ...t, resend_done: true, verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString() })
       return 'stop'
     }
+    await d.alert('send_unverified', link.id, '批次 ' + t.batch_id + ' 发送后两次核验都没有看到会话在跑') // 先记告警再标没起来，理由同 setRunnerFailed
     await stores.links.update(link.id, (l) => { l.agent.runner_failed = true })
-    await d.alert('send_unverified', link.id, '批次 ' + t.batch_id + ' 发送后两次核验都没有看到会话在跑')
-    await setTurn(link.id, { ...t, phase: 'idle', blocked: 'runner_failed' }) // 条目保持 sent
-    d.emit({ type: 'link_updated', link_id: link.id })
+    await setTurn(link.id, { ...t, phase: 'idle', blocked: 'runner_failed' }) // 条目保持 sent；setTurn 已推送
     return 'stop'
   }
 
@@ -355,10 +364,12 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       await stores.links.update(link.id, (l) => { delete l.rewrite_pending })
     }
     await markItems(link.id, t.item_ids, ['sent'], { status: 'done' })
+    // 先清零重试次数再写空闲：写空闲即推送，这时还带着本轮的重试次数，管理台会把有待发消息的链接错看成「重试中」
+    if (link.agent.start_failures > 0) await stores.links.update(link.id, (l) => { l.agent.start_failures = 0 })
     await setTurn(link.id, { ...idleTurn(), delivered_round: s.round })
     const elapsed = t.sent_at ? Math.max(0, now().getTime() - Date.parse(t.sent_at)) : 0
     await stores.links.update(link.id, (l) => {
-      l.agent.turns += 1; l.agent.running_ms += elapsed; l.agent.last_turn_at = iso(); l.agent.start_failures = 0
+      l.agent.turns += 1; l.agent.running_ms += elapsed; l.agent.last_turn_at = iso()
       if (l.mode === 'takeover_pending') l.mode = 'manual'
       if (l.mode === 'manual') delete l.rewrite_pending
     })
@@ -422,6 +433,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     },
     queuedCount: () => queued.size,
     isQueued: (id) => queued.has(id),
+    agentLive: (id) => ({ starting: starting.has(id), queued: queued.has(id), ...(retryAt.has(id) ? { retry_at: retryAt.get(id)! } : {}) }),
+    retryLimit: RETRY_DELAYS_MS.length,
     dispose() { disposed = true; for (const c of timers.values()) c(); timers.clear() },
     async whenIdle() { while (background.size > 0) await Promise.all([...background]) },
   }
