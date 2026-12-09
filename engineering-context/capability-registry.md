@@ -21,6 +21,9 @@
 | 告警与 events.log 追加 | src/engine/asks.ts#raiseAlert | 直接调用 stores.events.log 写告警行 |
 | 场景宿主动作执行 | src/core/actions.ts#createHostActions | 在场景工具或代理会话里自己 spawn 带凭据的命令 |
 | 场景出站违禁词 | src/engine/forbidden.ts#forbiddenHits | 在门面里各自做词表匹配，绕过机密优先顺序 |
+| 客户端来源 IP（受信反向代理） | src/http/router.ts#clientIp | 在门面或引擎里自己读 X-Forwarded-For / X-Real-IP |
+| 预览地址 | src/core/vars.ts#previewUrl | 在 register、管理台或模板变量里各自拼端口地址或 /pv/ 地址 |
+| 预览经门户转发 | src/http/client/preview.ts#forwardPreview | 给 /pv/ 设 Referrer-Policy: no-referrer（写回找不到页面） |
 
 ## 能力表（完整形态）
 

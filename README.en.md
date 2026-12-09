@@ -75,10 +75,12 @@ See [config.example.json](config.example.json) for a complete `config.json`. The
 
 | Key | Meaning | Example / default |
 |---|---|---|
-| `public_base` | Link prefix sent to others (LAN or EasyTier address) | `http://192.168.50.20:7300` |
+| `public_base` | Link prefix sent to others (LAN or EasyTier address; the proxy's https address when behind a reverse proxy) | `http://192.168.50.20:7300` |
 | `listen.client` / `admin` / `agent` | Public client port; the admin and agent interfaces must listen on loopback or startup is refused | `0.0.0.0:7300` / `127.0.0.1:7301` / `127.0.0.1:7302` |
 | `preview_ports` | Prototype preview port pool, one port per link | `7310`–`7349` |
 | `inbound.cidrs` | Networks allowed to view previews and write back annotations | `192.168.0.0/16`, `10.20.0.0/24` |
+| `trusted_proxies` | Trusted reverse proxies in front of the client port (IPs or CIDRs); requests from them take their source from `X-Real-IP` | `[]` |
+| `preview_proxy` | Serve previews through the client port at `/pv/<preview key>/` (turn on when deployed behind a public reverse proxy; needs a restart) | `false` |
 | `projects` | Projects that older scenarios (`type: project` params) can create links for (name → git repository path); new scenarios declare a `type: dir` param with `roots` and `git` in `scenario.json` | `{"Example": {"path": "/path/to/git/repo"}}` |
 | `skills_dir` | Skills directory handed to the agent read-only | `/path/to/skills` |
 | `runner.dwc.seats` | dwc seats that may host agent sessions; with several seats, one is picked by remaining quota | `["seatA", "2nd"]` |
@@ -115,7 +117,7 @@ Inside its session the agent calls the portal through `{agent_cli}` with these c
 
 - Everyone using a link is treated as an outside user. Every agent session gets the safety guard in [core-text/guard.md](core-text/guard.md) injected; scenarios can neither override nor disable it.
 - The agent reads and writes only inside its link's workspace. Hard isolation comes from dwc's directory confinement; the prompt is only the first line of defense.
-- The admin interface accepts only loopback `Host` values. A reverse proxy in front of the client port is not supported (IP locking and per-source rate limits are keyed on the connection's source address).
+- The admin interface accepts only loopback `Host` values. A reverse proxy may sit in front of the client port, but its address must be listed in `trusted_proxies` and it must overwrite `X-Real-IP`; otherwise IP locking and per-source rate limits are keyed on the proxy's address (see [deploy/README.md](deploy/README.md)).
 - Merging happens in a temporary repository owned by the portal, never by running git inside the agent-writable clone; sensitive files and extra excluded directories never enter the commit.
 
 ## Development

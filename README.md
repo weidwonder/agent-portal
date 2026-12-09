@@ -75,10 +75,12 @@ npm start                                # 前台试跑；常驻部署见 deploy
 
 | 键 | 说明 | 样例默认值 |
 |---|---|---|
-| `public_base` | 发给对方的链接前缀（局域网或 EasyTier 地址） | `http://192.168.50.20:7300` |
+| `public_base` | 发给对方的链接前缀（局域网或 EasyTier 地址；经反向代理时是代理的 https 地址） | `http://192.168.50.20:7300` |
 | `listen.client` / `admin` / `agent` | 对外客户端口；管理与代理接口必须是回环地址，否则拒绝启动 | `0.0.0.0:7300` / `127.0.0.1:7301` / `127.0.0.1:7302` |
 | `preview_ports` | 原型预览端口池，每条链接分一个 | `7310`–`7349` |
 | `inbound.cidrs` | 允许访问预览与写回批注的网段 | `192.168.0.0/16`、`10.20.0.0/24` |
+| `trusted_proxies` | 客户端口前的受信反向代理地址（IP 或 CIDR）；来自它们的请求按 `X-Real-IP` 认来源 | `[]` |
+| `preview_proxy` | 预览改由客户端口 `/pv/<预览密钥>/` 转发（经公网反向代理部署时打开；需重启） | `false` |
 | `projects` | 旧场景（`type: project` 参数）可以建链接的项目（名字 → git 仓库路径）；新场景用 `type: dir` 参数在 `scenario.json` 里声明 `roots` 与 `git` | `{"Example": {"path": "/path/to/git/repo"}}` |
 | `skills_dir` | 交给代理只读使用的技能目录 | `/path/to/skills` |
 | `runner.dwc.seats` | 可派发代理会话的 dwc 座位；多个座位时按额度挑选 | `["seatA", "2nd"]` |
@@ -115,7 +117,7 @@ npm start                                # 前台试跑；常驻部署见 deploy
 
 - 使用链接的人一律按外部用户对待。每个代理会话都注入 [core-text/guard.md](core-text/guard.md) 的安全守则，场景不能覆盖或关闭。
 - 代理只在本链接的工作区里读写；硬隔离靠 dwc 的目录限定，提示词只是第一道防线。
-- 管理接口只认回环地址的 `Host`；客户端口不支持前置反向代理（IP 锁与来源限流按连接来源计）。
+- 管理接口只认回环地址的 `Host`；客户端口前可以放反向代理，但必须把代理地址配进 `trusted_proxies`、代理用覆盖方式写 `X-Real-IP`，否则 IP 锁与来源限流都按代理地址计（见 [deploy/README.md](deploy/README.md)）。
 - 合回在门户自己的临时仓库里完成，不在代理可写的克隆里跑 git；敏感文件与追加排除的目录不会进入提交。
 
 ## 开发

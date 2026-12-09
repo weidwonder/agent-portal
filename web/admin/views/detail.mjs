@@ -176,7 +176,7 @@ export async function renderDetail(app, id) {
           h('div', {}, h('b', {}, a.title), h('div', { class: 'ap-muted ap-xs' }, a.note),
             h('div', { class: 'ap-muted ap-xs', 'data-reg': a.id }, '登记于 ' + fmtDayTime(a.registered_at) + (a.kind === 'preview' ? ' · 端口 ' + a.port + ' 由服务分配给这条链接' : '')),
             a.kind === 'preview' ? [h('div', { class: 'ap-muted ap-xs ap-mono' }, a.url || ('端口 ' + a.port)),
-              h('div', { class: 'ap-xs ' + (a.reachable === false ? 'ap-warn' : 'ap-ok') }, a.reachable === false ? '局域网内暂时连不上' : '局域网内可访问')]
+              h('div', { class: 'ap-xs ' + (a.reachable === false ? 'ap-warn' : 'ap-ok') }, a.via_portal ? (a.reachable === false ? '预览服务暂时连不上' : '持有这个地址即可访问（经门户转发，受 IP 锁约束）') : (a.reachable === false ? '局域网内暂时连不上' : '局域网内可访问'))]
               : a.file_id ? h('div', { class: 'ap-xs' }, artFile(a.file_id)) : null),
           artifactActions(a)))))
 

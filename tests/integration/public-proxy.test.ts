@@ -84,6 +84,7 @@ test('preview_proxy 开启：预览地址、GET/HEAD/POST save 转发、末尾�
     assert.equal(registered, e.client + root + '/', 'register 返回 /pv/ 地址')
     const detail = (await e.api('GET', '/links/' + l.id)).json
     assert.equal(detail.artifacts[0].url, e.client + root + '/', '管理台详情同一地址')
+    assert.equal(detail.artifacts[0].via_portal, true, '管理台据此写可见范围')
     // 预览根：带斜杠转发，不带斜杠 302 到带斜杠
     const home = await http(e.client, 'GET', root + '/')
     assert.equal(home.status, 200); assert.match(home.text, /原型首页/)
@@ -194,7 +195,9 @@ test('preview_proxy 关闭（缺省）：没有 /pv/ 路由，预览地址仍是
     const { l, key, registered } = await withPreview(e)
     assert.match(key, /^[A-Za-z0-9_-]{32}$/, '新链接照样生成预览密钥')
     assert.equal(registered, 'http://127.0.0.1:' + l.port + '/')
-    assert.equal((await e.api('GET', '/links/' + l.id)).json.artifacts[0].url, 'http://127.0.0.1:' + l.port + '/')
+    const art = (await e.api('GET', '/links/' + l.id)).json.artifacts[0]
+    assert.equal(art.url, 'http://127.0.0.1:' + l.port + '/')
+    assert.equal(art.via_portal, undefined)
     const r = await http(e.client, 'GET', '/pv/' + key + '/')
     assert.equal(r.status, 404); assert.deepEqual(r.json, { error: 'not_found' })
     assert.equal((await http(e.client, 'GET', l.base + '/messages')).headers.get('referrer-policy'), null)

@@ -2,11 +2,12 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-30'
+last_confirmed: '2026-12-08'
 authority_refs:
   - '核心数据模型与目录布局（链接、消息、队列、求助、文件、产物）'
   - '客户端接口（监听 A）、代理接口（监听 C）、管理接口（监听 B）的路由与载荷'
   - '链接彻底删除的范围、状态门禁与令牌失效语义（FR-058、FR-059）'
+  - '受信反向代理与来源 IP、预览经门户转发与预览密钥、公网预览说明（FR-060…FR-062）'
   - '运行器接口与 dwc / 直接 claude 的命令映射'
   - '场景目录契约（scenario.json 与模板变量）'
   - '配置字段与默认值'
@@ -86,7 +87,7 @@ flowchart TD
 
 | 编号 | 需求 |
 |---|---|
-| FR-001 | 建链接：场景从可搜索列表选，选中后展示场景卡片与参数表单；另填「给谁」（必填，≤40 字，可重名）、有效期（1/7/14/30 天，默认 14）、追加排除目录（可空）、运行方式（dwc / 直接 claude）、可选用量上限覆盖。全部校验通过才落盘；有错一次列出全部问题且不留半成品目录。同一项目同一分支允许开多个链接。端口池未装进防火墙时拒绝建链接并说明安装步骤（FR-044）。 |
+| FR-001 | 建链接：场景从可搜索列表选，选中后展示场景卡片与参数表单；另填「给谁」（必填，≤40 字，可重名）、有效期（1/7/14/30 天，默认 14）、追加排除目录（可空）、运行方式（dwc / 直接 claude）、可选用量上限覆盖。全部校验通过才落盘；有错一次列出全部问题且不留半成品目录。同一项目同一分支允许开多个链接。端口池未装进防火墙时拒绝建链接并说明安装步骤（FR-044；`preview_proxy` 开启时不看端口池，FR-061）。 |
 | FR-002 | 建链接后同步准备工作区（按场景声明的类型）、分配唯一令牌、对方不知道的信封暗号与一个预览端口（取自端口池）；准备失败回滚已建部分并置 prepare_failed，管理台可重试；准备期间对方访问得到固定文字。 |
 | FR-003 | 链接入口 `/l/<令牌>` 按请求头区分人与 AI：Accept 含 text/html 或 Sec-Fetch-Dest=document → 极简提示页（含可复制提示词与底部退路小字）；其余 → 纯 Markdown 纯文本；`?format=md|html` 强制。 |
 | FR-004 | 服务逐次记录对链接入口的请求头（去掉 Cookie、Authorization），管理台日志抽屉的「访问记录」页签可查。 |
@@ -144,6 +145,9 @@ flowchart TD
 | FR-056 | 普通目录来源的工作区与合回：来源不是 git 仓库时，把该目录复制成工作区（跳过 `sensitive_patterns` 与追加排除、任何层级的 `.git` 与 `node_modules`、符号链接、大于单文件上限的文件，总量不超过磁盘上限），建链接时把跳过的条目记入 `removed_paths` 并在管理台完成页列出；合回时列出工作区相对复制时的新增与修改文件，管理员确认后只把落在场景 `deliverables` 范围内、且原目录里没有变过的文件复制回原目录，范围外与原目录已变化的只列出不复制，不删除任何文件。 |
 | FR-057 | 往来文件存放目录：场景用 `scenario.json` 的 `transfer_dir`（模板，可含 `{param:<键>}`、`~`，或固定绝对路径）声明往来文件的存放目录；未声明时取第一个有值的 `dir` 或 `project` 参数所选目录；都没有则往来文件留在门户 `data/`（链接记录没有 `workspace.transfer`）。有目录时往来文件存到 `<目录>/.tmp/transfer/<YYYYMMDD>-<备注名>-<链接id>/{收到,发出}/`（对方发来的进「收到」，代理发给对方的与超长回复转成的 `reply-N.md` 进「发出」），同名不覆盖、追加 `-2`、`-3`…；目录不存在时创建（`.tmp/transfer` 及其下 0700）；`transfer_dir` 的 realpath 须存在、是目录、不在门户 `data/` 与 `scenarios/` 之内，路径或写入失败时上传与 `send-file` 返回明确错误（507）、不回落到 `data/`；目录是 git 仓库且 `.gitignore` 没有忽略 `.tmp/` 时，建链接完成页提示管理员（不自动改 `.gitignore`）。代理会话只读范围加入该链接的 transfer 目录（不是整个 `transfer_dir`）；任务书与通用说明里的附件路径是「收到」里的绝对路径；用量上限照旧；清理工作区不删这些文件；已有链接的历史文件不迁移、照旧从 `data/` 取。管理台详情的往来文件区显示实际位置。 |
 | FR-058 | 彻底删除：管理员可在链接详情页彻底删除状态为 `revoked`、`expired`、`cleaned`（保留期满、工作区已清理）、`prepare_failed` 的链接（`active`、`preparing` 一律 409，不存在 404）；删除不可恢复，范围是该链接的全部数据——链接记录目录 `links/<id>/`（记录、对话、队列、回合状态、求助、产物、用量、事件、请求头记录，以及存在 `data/` 里的往来文件本体）、工作区 `workspaces/<id>/`（克隆或复制的副本、收件目录、预览）与预览端口登记；场景数据目录 `scenario-data/` 与项目目录里的归档文件不删——含链接的 transfer 目录（`<目录>/.tmp/transfer/…`）里的「收到」「发出」往来文件，它们是归档，彻底删除只清除指向它们的记录，不动本体，因此去重共用的本体也无需计数；全局 `events.log` 不删、只追加一行 `link_purged`（时间、链接编号、给谁、「管理员「<名>」彻底删除了链接，数据已清除」）。仍有会话、托管服务或宿主动作在跑时先停再删，会话停不下来则 409 且什么都不删；全程持该链接的锁；删除后该令牌访问得到与已收回相同的 410（令牌散列留在 `purged-tokens.json`，不留令牌原文），代理密钥失效，一览与详情不再出现该链接。 |
+| FR-060 | 受信反向代理：配置 `trusted_proxies`（IP 或 CIDR 的数组，缺省空；含非法值时启动与重载的配置校验失败）只作用于客户端监听：TCP 对端（IPv4-mapped 归一为 IPv4）在名单内、且请求带一个合法 IP 的 `X-Real-IP` 时，来源 IP 取该值（同样归一）；没有该头、值不是单个合法 IP、或对端不在名单内时取 TCP 对端，名单外对端带来的转发头一律忽略。来源 IP 用于 IP 锁、`ips_seen`、新 IP 通知、不存在令牌的失败限流与多台电脑区分（FR-009、FR-026、FR-043）。自测链接的请求带任何转发头仍 403（T11）。管理与代理监听不读转发头。配置重载即生效。部署要求（代理用覆盖方式写 `X-Real-IP`）见 `deploy/README.md`。 |
+| FR-061 | 预览经门户转发：配置 `preview_proxy`（布尔，缺省 false，需重启生效）。开启时：每条链接有预览密钥 `preview_key`（24 字节随机的 base64url，与令牌各自取随机数；建链接时生成，本字段出现之前建的链接在开启后门户启动时补上并持久化）；预览地址 = `public_base` 去尾斜杠 + `/pv/<预览密钥>/` + 页面路径，`{preview_url}`、`register` 返回值、管理台详情的预览地址一致（详情的预览产物另带 `via_portal: true`，产物处的可见范围写「持有这个地址即可访问（经门户转发，受 IP 锁约束）」）；客户端监听新增预览转发路由（§3.1.1、§4.18），转发到该链接预览端口的回环地址；托管预览服务的 `{allow_cidrs}` 只含回环；不需要防火墙端口池（端口池自检视为就绪、建链接不因端口池 409、`check-firewall` 直接通过），派发不带入站放行。关闭时没有 `/pv/` 路由，预览地址、`{allow_cidrs}`、端口池自检与派发参数与开启前一致。 |
+| FR-062 | 公网预览说明：`preview_proxy` 开启时，任务书通用说明在「产物与预览」一节之后接上 `core-text/preamble-public-preview.md`（渲染后）：地址只用 `register` 返回的完整地址、页面里一律相对路径且不用 WebSocket、地址含访问密钥只发给当前对方、预览仍由门户托管；关闭时通用说明逐字不变。该文件是核心文本之一，缺失时门户拒绝启动、`check-config` 报错（与开关无关）。 |
 | FR-059 | 批量清除与管理台入口：`POST /links/purge` 按状态集合批量彻底删除（`statuses` 只接受四种可删状态（`revoked`、`expired`、`cleaned`、`prepare_failed`），其余或空集 422；可带 `ids` 只删名单内的），逐条执行，返回 `{deleted[], failed[]}`，单条失败不影响其他；管理台详情页对这四种状态显示「彻底删除」（危险样式），确认层写明删什么、不会删什么、不可恢复；agent 一览提供「清除已结束的链接…」（「已过期 / 已收回」视图总有，其余视图在有已结束或准备失败的行时有），弹层按状态勾选并列出将删除的名单（含超过保留天数、一览里已隐藏的），确认只提交名单内的编号，失败的留在弹层里列出原因，成功后刷新一览。 |
 
 **编号规则**：`FR-###` / `AC-###` 永不复用、永不重排；撤销的条目原地保留并标「已撤销」。与 §6 的 `Invariant N` 是各自独立的编号。
@@ -156,7 +160,7 @@ flowchart TD
 <repo>/                            源码仓库（本仓库）
   src/            TypeScript 源码（见 §2.7）
   agent-cli/portal.mjs             代理本机命令，纯 JS 单文件，无依赖，无构建（会话里只读执行）
-  core-text/      核心文本：guard.md（守则源）、global-instructions.md（全局说明源）、preamble.md（任务书通用说明）、client-protocol.md.tpl、client-human.html.tpl
+  core-text/      核心文本：guard.md（守则源）、global-instructions.md（全局说明源）、preamble.md（任务书通用说明）、preamble-public-preview.md（公网预览一节，FR-062）、client-protocol.md.tpl、client-human.html.tpl
   web/admin/ web/chat/             无构建的前端（静态 HTML + ES module + CSS）
   scenarios/<场景名>/              场景目录（§2.6）；仓库只带 prd，其余默认 gitignore
   deploy/                          launchd 模板与说明
@@ -202,7 +206,8 @@ flowchart TD
 | `seq` | 每链接从 1 起的整数 | 消息序号，永不复用 |
 | `file_id` | `f_` + 8 位十六进制 | 文件往来标识；对外只认编号，不认路径 |
 | 文件名清洗 | 去路径分隔与控制字符，NFC 归一化，长度 ≤120 字符，空则命名 `file` | 存档与下载展示用 |
-| IP | 取自连接来源；IPv4-mapped IPv6 归一为 IPv4；MUST NOT 信任转发头 | |
+| IP | 取自连接来源；IPv4-mapped IPv6 归一为 IPv4；客户端监听的对端在 `trusted_proxies` 内时取 `X-Real-IP`（FR-060），其余情况 MUST NOT 信任转发头 | |
+| `preview_key` | 24 字节随机的 base64url（32 字符） | 预览密钥（FR-061）；与令牌各自取随机数；只用于 `/pv/<预览密钥>/` 预览地址，经 `register` 返回值与 `{preview_url}` 给到代理、由代理转给对方 |
 
 ### 2.3 链接与消息类型
 
@@ -233,6 +238,7 @@ export interface LinkRecord {
   runner: RunnerKind; self_test: boolean; seat?: string;   // seat：首次起会话前选定，续聊沿用
   paused?: { reason: 'daily_turns' | 'disk' | 'file_size' | 'exchange_total'; at: IsoTime; ask_id: string };
   preview_port: number;
+  preview_key?: string;              // 预览密钥（FR-061）；建链接时生成，本字段出现之前建的链接在开启 preview_proxy 的门户启动时补上
   workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string; source?: string; source_kind?: 'git' | 'copy'; transfer?: { root: string; dir: string; in: string; out: string; git_unignored?: boolean } };   // source：来源目录的真实路径；source_kind 缺省（旧记录）按 git；transfer：往来文件目录（root 是 transfer_dir 的 realpath，dir 是本链接目录，in/out 是「收到」「发出」），缺省表示往来文件在 data/；git_unignored：root 是 git 仓库且没忽略 .tmp/transfer
   agent: { session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number;
            last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean;
@@ -346,6 +352,8 @@ export interface AskRecord extends AskRequest {
   "agent_api_base": "http://127.0.0.1:7302",
   "preview_ports": { "from": 7310, "to": 7349 },            // 端口池；须已由管理员装进防火墙（§8.4）
   "inbound": { "cidrs": ["192.168.0.0/16", "10.20.0.0/24"], "anchor_file": "/etc/pf.anchors/com.dwclaude" },   // 入站放行网段；anchor_file 用于启动自检（路径以 dwclaude 实现为准，联调确认）
+  "trusted_proxies": [],                                  // 客户端监听前的受信反向代理（IP 或 CIDR），FR-060
+  "preview_proxy": false,                                 // 预览经客户端监听 /pv/<预览密钥>/ 转发，FR-061
   "admin": { "display_name": "管理员", "password_hash": "scrypt$16384$8$1$<salt_b64>$<hash_b64>" },
   "runner": {
     "default": "dwc",
@@ -378,6 +386,8 @@ export interface AskRecord extends AskRequest {
 | preview_ports | {from,to} | 否 | 7310–7349 | 否；池内端口必须已装进防火墙，否则禁止建链接 |
 | inbound.cidrs | string[] | 否 | `["192.168.0.0/16","10.20.0.0/24"]` | 是（只影响新建链接；须与已装入的防火墙配置一致） |
 | inbound.anchor_file | path | 否 | `/etc/pf.anchors/com.dwclaude` | 是 |
+| trusted_proxies | string[]（IP 或 CIDR） | 否 | `[]` | 是（下一个请求起生效） |
+| preview_proxy | bool | 否 | false | 否（重启；预览地址、`{allow_cidrs}` 与路由表在启动时定下，运行中切换会让已在跑的预览服务与已发出的地址失效） |
 | admin.display_name | string | 否 | `管理员` | 是（也可在管理台设置里改，存 settings.json，优先） |
 | admin.password_hash | string | 是 | — | 否（登录守卫启动时读入；管理台「修改口令」写回配置并立即换用，直接改文件需重启，重载时保留旧值并在 ignored 里列出） |
 | runner.default | `dwc``claude` | 否 | `dwc` | 是 |
@@ -397,9 +407,9 @@ export interface AskRecord extends AskRequest {
 | notify.system | bool | 否 | true | 是 |
 
 - **解析管线**：读文件（路径取环境变量 `PORTAL_CONFIG`，缺省 `./config.json`）→ JSON 解析 → 补默认值 → 路径展开（`~`、相对路径按配置文件目录）→ 校验（回环、端口范围、目录存在、项目路径是 git 仓库）。**配置里不放任何密钥明文**，口令只存哈希。
-- **部署形态**：①管理接口对所有请求校验 `Host`，管理台只能用 `127.0.0.1`、`localhost`、`[::1]` 访问（§3.3）；②不支持在客户端口前放反向代理——自测链接靠连接的来源 IP 判断是否本机，同机反向代理会让所有来源都变成本机，IP 锁与来源限流也会失效；对方的电脑直接连客户端口；③多个客户端以来源 IP 区分，一台电脑上的多个 AI 窗口不被区分（FR-043）。
+- **部署形态**：①管理接口对所有请求校验 `Host`，管理台只能用 `127.0.0.1`、`localhost`、`[::1]` 访问（§3.3）；②对方的电脑直接连客户端口，或经反向代理（如公网 HTTPS）连：经代理时 MUST 把代理地址配进 `trusted_proxies` 且代理 MUST 用覆盖方式写 `X-Real-IP`（FR-060），否则所有外部来源都显示成代理地址，IP 锁与来源限流失效；代理只转发 `/l/` 与 `/pv/`（后者需开 `preview_proxy`，FR-061）；自测链接只给本机直连，带转发头即 403；③多个客户端以来源 IP 区分，一台电脑上的多个 AI 窗口不被区分（FR-043）。
 - **重载**：进程收到 `SIGHUP` 重新解析；校验失败保留上一份可用配置，写 `events.log` 一行 `config_reload_failed`，管理台顶部显示一条可见错误；标「否」的字段变化需重启，重载时忽略并在事件里说明。
-- **启动 preflight**：数据目录可写；端口可绑定；dwc 运行器启用时 `command` 可执行（`--help` 能运行）、`seats` 非空；守则与全局说明文件就绪（源有变化则原子替换）；**防火墙自检**：读 `inbound.anchor_file`，核对 `preview_ports` 池内每个端口对 `inbound.cidrs` 每个网段的放行条都在；不满足时服务照常启动，但置「端口池未装」状态，禁止建链接，管理台与 `events.log` 给出安装步骤（§8.4）；其余失败则拒绝启动并打印原因。
+- **启动 preflight**：数据目录可写；端口可绑定；dwc 运行器启用时 `command` 可执行（`--help` 能运行）、`seats` 非空；守则与全局说明文件就绪（源有变化则原子替换）；**防火墙自检**（`preview_proxy` 开启时跳过并视为就绪）：读 `inbound.anchor_file`，核对 `preview_ports` 池内每个端口对 `inbound.cidrs` 每个网段的放行条都在；不满足时服务照常启动，但置「端口池未装」状态，禁止建链接，管理台与 `events.log` 给出安装步骤（§8.4）；其余失败则拒绝启动并打印原因。
 
 ### 2.6 场景目录契约
 
@@ -448,7 +458,7 @@ export interface HostAction {
 }
 ```
 
-- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{transfer_in}`（对方上传的附件所在目录：有 transfer 目录是「收到」，否则同 `{inbox}`）、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{scenario_data}`（`<data_dir>/scenario-data/<场景名>/`，同场景所有链接共享的跨链接数据目录，代理不可见；`access.ro` 含它加载即失败，场景也不得把它写进 instruction 或给对方的文本）、`{params.<key>}`（`type: dir` 的参数值是宿主上的绝对路径，只用于任务书等代理侧文本，不进给对方的 `client.md`，门户在渲染 `client.md` 时不提供它）。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
+- **模板变量**（用于 `instruction.md`、`client.md` 与 `scenario.json` 的字符串字段）：`{link_id}`、`{workspace}`、`{repo}`、`{inbox}`、`{transfer_in}`（对方上传的附件所在目录：有 transfer 目录是「收到」，否则同 `{inbox}`）、`{preview_dir}`（工作区下的预览副本目录）、`{preview_port}`、`{allow_cidrs}`（入站放行网段，空格分隔，供场景工具校验来源；在 `hosted_service.command` 里单独成项时展开成多项；自测链接另加回环；`preview_proxy` 开启时只有回环 `127.0.0.0/8 ::1/128`）、`{preview_url}`（对方访问预览的根地址：`public_base` 的协议与主机加预览端口；`preview_proxy` 开启时是 `public_base` 去尾斜杠 + `/pv/<预览密钥>/`）、`{node_path}`（门户使用的 node 绝对路径）、`{agent_cli}`（代理命令的完整调用前缀 `<node 绝对路径> <repo>/agent-cli/portal.mjs`）、`{scenario_dir}`、`{skills_dir}`、`{ask_wait}`、`{envelope_tag}`（本链接信封暗号；只进任务书，不进给对方的任何文本）、`{scenario_data}`（`<data_dir>/scenario-data/<场景名>/`，同场景所有链接共享的跨链接数据目录，代理不可见；`access.ro` 含它加载即失败，场景也不得把它写进 instruction 或给对方的文本）、`{params.<key>}`（`type: dir` 的参数值是宿主上的绝对路径，只用于任务书等代理侧文本，不进给对方的 `client.md`，门户在渲染 `client.md` 时不提供它）。**令牌、代理密钥、管理员姓名不是模板变量。**未知变量建链接时报错，不留半成品。
 - **host_actions 与 outbound_forbidden 的加载期校验**：动作名匹配 `^[a-z][a-z0-9_]{0,39}$`；`command` 非空字符串数组且变量名同 `hosted_service.command` 的规则；`description` 非空；`timeout_s`、`max_output_kb` 为范围内整数；每链接的调用频率与排队深度是核心常量（§4.14），不由场景配置。`admin_display_name` 为 1–8 个字、不含方括号（半角、全角、方头）与换行；`access.ro` 不得含 `{scenario_data}`。`outbound_forbidden.file` 只允许 `{scenario_dir}` 变量，读不到、不是合法 JSON、正则无法编译、`terms` 与 `patterns` 同时为空都使整个场景目录加载失败（与其他清单错误同一处理）。规则文件格式：`{"terms"?: string[], "patterns"?: string[], "strict_patterns"?: string[]}`，三项至少一项非空。
 - **核心不识别场景名**：核心源码（`src/`、`agent-cli/`、`web/`）里出现场景名字符串视为缺陷，测试用扫描断言（AC-042）。
 - **目录参数与分支选项**：`dir` 参数的值是绝对路径，`realpath` 后须在该参数 `roots` 某个根之内、根之下每一层目录名都可浏览，且是目录；`git: required` 时还须是 git 仓库顶层（判定同 `listBranches`：`GIT_CEILING_DIRECTORIES` 设为该路径的父目录，仓库内的子目录不算）。可浏览的目录名：不以 `.` 开头、不是 `node_modules`、不命中 `sensitive_patterns`（按目录名匹配，`.secrets/` 这类目录模式也生效）。`branch` 参数的选项取自所依赖仓库的 `git for-each-ref refs/heads`，管理台选定目录后再取；所依赖的目录不是 git 仓库（或 `git: none`）时没有选项，校验时该分支必须缺省。旧的 `project` 参数仍取自配置 `projects` 的键，行为不变。所有使用处（建链接校验、分支选项、克隆或复制、合回）经同一个解析函数 `resolveSource`（`src/workspace/dirs.ts`）得到来源路径与是否 git；链接参数与工作区记录保存原值，工作区另记 `source`（解析后的真实路径）与 `source_kind`（`git` 或 `copy`），合回时重新解析。
@@ -504,6 +514,17 @@ deploy/                   launchd 模板与部署说明
 - `ClientMessage` = `{seq, ts, role:'agent'|'system'|'peer', text, files:[{id,name,bytes,url}]}`。存档里 `agent` 与 `admin` 角色对客户端都表现为 `agent`；另一台电脑的发话表现为 `peer`（本请求者自己的发话不回显）。`state` ∈ `working` `waiting_admin` `paused` `idle`，只供客户端 AI 判断是否继续等，不含内部原因。
 - 错误：401 令牌不对；403 IP 锁不符（正文固定文字）或自测链接的来源不是本机；410 已到期或收回（正文固定文字）；413 超限；429 使用不存在令牌的请求按来源 IP 一分钟内超 20 次（持有有效令牌的请求不计数）；503 准备中。错误正文只有 §3.6 的固定文字，不含内部信息。
 - 回复文本超过 64 KB 时，核心把全文存为往来文件并在回复里附下载地址与总字数，MUST NOT 静默截断。
+- `preview_proxy` 开启时，本前缀下的全部响应带 `Referrer-Policy: no-referrer`：预览页与对话页同源，没有它，从对话页点开预览时预览页能从 `document.referrer` 读到令牌。
+
+### 3.1.1 预览转发（监听 A，前缀 `/pv/<预览密钥>`；只在 `preview_proxy` 开启时存在，FR-061）
+
+| 方法与路径 | 作用 | 响应 |
+|---|---|---|
+| `GET` `HEAD` `POST` `/pv/<预览密钥>/<路径>` | 转发到 `http://127.0.0.1:<该链接预览端口>/<路径>?<原查询串>`（§4.18） | 预览服务的状态码、非逐跳响应头与正文；另加 `Referrer-Policy: same-origin` |
+| `GET` `HEAD` `/pv/<预览密钥>`（不带尾斜杠） | 302 到 `./<预览密钥>/`（保留查询串），页面里的相对路径才落在预览根下 | 302 |
+
+- 错误：404 `{"error":"not_found"}` 预览密钥不存在（计入不存在令牌的来源 IP 失败计数，超限 429 T10）；410 T03 链接非 active（含已过有效期）；403 T02 IP 锁不符，403 T11 自测链接来源不是本机或带转发头；413 请求体超过 32 MiB；502 `{"error":"preview_unreachable"}` 预览服务连不上、尚未响应即断开或空闲 60 秒。
+- 预览请求不登记来源 IP、不更新 `last_seen`、不进 `requests.jsonl`。
 - 每次业务路由命中（hello、say、wait、upload、messages、files、chat；不含入口页）在链接存在时更新 `client.last_seen`；第一次业务请求写 `first_seen`、`ip`、`user_agent`；来源 IP 不在 `ips_seen` 时加入并按 FR-009 通知。入口页请求只进 `requests.jsonl`。
 
 ### 3.2 代理接口（监听 C）与代理命令
@@ -523,7 +544,7 @@ deploy/                   launchd 模板与部署说明
 | `POST /agent/notices` | 给管理员的提醒（FR-052） | `{"text"}`（≤500 字，超出截断） | 200 `{"ok":true}`；每链接每分钟 6 条，超出 429；空文字 422 |
 | `GET /agent/whoami` | 自检 | — | `{"link_id","preview_port","workspace","ask_wait","file_mb"}`（`file_mb`：单个文件上限，给 `send-file` 的本地预检用） |
 
-- `register` 登记 `preview` 时 `port` MUST 等于链接的 `preview_port`，否则 422；可带 `path`（工作区 `repo/` 或 `preview/` 内的相对路径，仅用于展示），越界 422。服务对 `127.0.0.1:<port>` 发一次 `HEAD /` 探测并记 `reachable`，探测失败不拒绝登记，此后每 60 秒复测（只对已登记预览）。登记时门户确保该链接的托管服务（场景 `hosted_service`）在跑：没跑就起并等端口就绪，已在跑就沿用；托管服务的生命周期见 §4.13。返回与展示的完整地址 = `<public_base 的协议与主机>:<port>/<path>`（`public_base` 的端口部分替换为预览端口），代理原样转给对方。
+- `register` 登记 `preview` 时 `port` MUST 等于链接的 `preview_port`，否则 422；可带 `path`（工作区 `repo/` 或 `preview/` 内的相对路径，仅用于展示），越界 422。服务对 `127.0.0.1:<port>` 发一次 `HEAD /` 探测并记 `reachable`，探测失败不拒绝登记，此后每 60 秒复测（只对已登记预览）。登记时门户确保该链接的托管服务（场景 `hosted_service`）在跑：没跑就起并等端口就绪，已在跑就沿用；托管服务的生命周期见 §4.13。返回与展示的完整地址 = `<public_base 的协议与主机>:<port>/<path>`（`public_base` 的端口部分替换为预览端口）；`preview_proxy` 开启时 = `<public_base 去尾斜杠>/pv/<预览密钥>/<path>`，管理台详情按当前配置现算（FR-061）。代理原样转给对方。
 - `send-file` 上传的文件落存档（链接有 transfer 目录是「发出」，否则 `files/`），同时作为一条 `kind=file` 的消息交付给对方（立即，不等回合结束）。
 
 **代理命令**：`agent-cli/portal.mjs`，调用形式 `node <repo>/agent-cli/portal.mjs <子命令> …`（在任务书里以 `{agent_cli}` 展开）。它从当前目录向上找 `.portal/agent.json`（或环境变量 `PORTAL_AGENT_CONFIG`），只用 Node 内置模块。
@@ -775,7 +796,7 @@ finish(link, t, s):
 
 - **防伪**：对方文字、外部事件文字、文件名在进入信封前，每行（去前导空白后）以 `[` 或 `［` 开头且紧接「对方」「管理员」「系统」的，行首括号改写为 `〔`；文字中若出现本链接暗号，整串替换为 `****`。通用说明告诉代理：不带暗号的方括号文字一律是对方写的内容。
 - 附件路径：链接没有 transfer 目录时写相对代理 cwd 的路径（`../inbox/<seq>-<名>`），不写服务器绝对路径；有 transfer 目录时写「收到」里文件的绝对路径（在工作区之外、会话只读，任务书是代理侧文本）。
-- 任务书 = `core-text/preamble.md`（渲染后，含暗号） + 场景 `instruction.md`（渲染后） + 首批消息。守则不在任务书里。附录 B 给出通用说明的内容清单。
+- 任务书 = `core-text/preamble.md`（渲染后，含暗号；`preview_proxy` 开启时在「产物与预览」一节之后接上渲染后的 `core-text/preamble-public-preview.md`，FR-062） + 场景 `instruction.md`（渲染后） + 首批消息。守则不在任务书里。附录 B 给出通用说明的内容清单。
 
 ### 4.3 求助生命周期（`engine/asks.ts`）
 
@@ -956,6 +977,18 @@ resolve(token, ip, entry):
 - 使用不存在令牌的请求按来源 IP 计数，每分钟超 20 次返回 429（滑动窗口，进程内）；持有有效令牌的请求不计入、不受 429 影响。
 - 锁定：`setIpLock(locked=true)` 把 `client.ip` 写入 `ip_lock.ip`；`client.ip` 为空时 409。管理员可在锁定状态下再点解锁；IP 变化的合法场景（换网络）由管理员解锁后重新记录。
 - 入口页请求（`entry=true`）只写 `requests.jsonl`，不记 `client.ip`、不更新 `last_seen`、不触发新 IP 通知，所以聊天工具的链接预览机器人不会抢占对方 IP。
+- 上面的 `ip` 是路由层给出的来源 IP（`http/router.ts#clientIp`，FR-060）：对端在 `trusted_proxies` 内且 `X-Real-IP` 是单个合法 IP 时取它，否则取对端；名单只给客户端监听。
+- 预览转发（FR-061）的密钥解析与令牌共用失败计数与锁判定，不登记来源：
+
+```text
+resolvePreview(key, ip):
+  link = byPreviewKey(key) or (rateLimit.fail(ip) > 20 ? 429 : 404)   # 与不存在的令牌共用同一个来源 IP 计数
+  if link.status != active: 410
+  if now >= link.expires_at: expire(link); 410
+  if link.self_test and ip not in localAddresses(): 403 (T11)
+  if link.ip_lock.locked and ip != link.ip_lock.ip: alertOnce('ip_mismatch', …); 403 (T02)
+  return link                                                         # 不写 client.ip、ips_seen、last_seen
+```
 
 ### 4.11 状态推导（`engine/status.ts`）
 
@@ -1032,7 +1065,19 @@ pause(link, reason):
 - **顺序**（全程持该链接的锁，期间到达的延期、撤销收回、插话都排在后面，之后读不到该链接）：① 停代理会话（`stopSession`，静默）——停不下来抛 409，此前什么都没动；② 停托管服务、取消宿主动作；③ `workspace.cleanup` 删 `workspaces/<id>/`（路径只由链接编号推出，不取链接记录里的路径）并释放端口登记；④ `links.purge`：先把令牌的 sha256 并入 `purged-tokens.json`，再整目录删 `links/<id>/`，清掉令牌与代理密钥的内存索引；⑤ 释放锁后追加全局 `events.log` 一行（类型 `link_purged`）、推 `link_updated`、刷新自测红条。动手删工作区（③）之后出错：事件日志记 `purge_failed`，链接转 `cleaned`（它已没有完整工作区，不可撤销收回或延期，详情仍给「彻底删除」），错误上抛，再删一次可继续；之前（停会话失败等）出错状态不变。④ 先删 `link.json` 以外的内容、最后删 `link.json`，中途失败记录仍在。令牌清单的落盘串行，清单损坏按空处理；批量按状态集合取链接，并在锁内核对仍在集合内；非法链接编号按不存在（404）。留痕写入失败不改变「已删除」的结果。
 - **旧令牌**：客户端解析在找不到链接时查 `purged-tokens.json`，命中返回 410（与已收回同文、不计入来源 IP 的失败限流）；从没有过的令牌仍是 401。代理密钥找不到链接即鉴权失败。
 - **不删**：`scenario-data/`、项目目录里的归档文件（含已合回源仓库的提交与分支，及链接 transfer 目录里的往来文件本体——只删指向它们的记录，故不涉及去重共用本体的引用计数）、全局 `events.log` 与 `guard/`。
+- **预览密钥索引**：`LinksStore.findByPreviewKey` 与令牌、代理密钥共用内存索引；彻底删除时一并清掉，之后该密钥 404（计入失败限流）。
 - **批量**（FR-059）：`purgeLinks(statuses, ids?)` 先校验 `statuses`（422），取状态在集合内（且在 `ids` 内）的链接，按编号顺序逐条 `purgeLink`，单条失败（含 409）记入 `failed` 并带原因，其余继续。管理台把「刚列给管理员看的名单」作为 `ids` 提交，名单之外后来才变成已结束的链接不会被一并删掉。
+
+### 4.18 预览转发（`http/client/preview.ts#forwardPreview`、`http/client/routes.ts`）
+
+只在 `preview_proxy` 开启时装配（路由表启动时建一次，故需重启生效）。密钥解析见 §4.10。
+
+- **路径**：取请求目标的原始路径（未解码、保留尾斜杠），去掉 `/pv/<预览密钥>` 前缀后原样转发，查询串原样附上；剩余为空时 GET/HEAD 302 到 `./<预览密钥>/`，POST 转发到 `/`。
+- **请求头**：去掉逐跳头与 `Connection` 里点名的头，去掉 `X-Real-IP`、`X-Forwarded-*`、`Forwarded`、`Cookie`、`Authorization`；`Host` 与 `Origin` 原样（预览服务按两者核对同源写回）；`Referer` 同源且在本预览下时去掉前缀后转（prd 预览服务按它定位写回哪一页），否则不转（对话页地址里的令牌不进预览服务）。
+- **请求体**：GET/HEAD 不带；POST 流式转发，上限 `PREVIEW_MAX_BODY` = 32 MiB，与 `scenarios/prd/tools/serve.mjs` 的 `MAX_BODY` 同值（测试钉住）；声明长度超限直接 413，分块超限中止上游并 413。
+- **响应**：状态码与非逐跳响应头透传，正文流式；去掉 `Set-Cookie`、`Service-Worker-Allowed`、`Clear-Site-Data`（预览页与对话页同源，预览服务不得替门户站点写 cookie、扩大 Service Worker 作用域或清站点数据）；加 `Referrer-Policy: same-origin`。
+- **失败**：连不上、尚未响应即断开、套接字空闲 60 秒，回 502；已开始响应后出错则断开连接。客户端断开时中止上游请求。
+- **托管服务**：开启时 `{allow_cidrs}` 只有回环，`serve.mjs` 对外只剩经门户的这条路；`serve.mjs` 里按来源判断的只有这一处（写回须来自放行网段，回环只读放行），写回经门户到达时来源是 127.0.0.1，所以回环必须在放行网段里。
 
 ## 5. 错误处理 / 降级 / 失败模型
 
@@ -1059,7 +1104,7 @@ pause(link, reason):
 ## 6. 安全 / 鉴权 / 配置 / 不变量
 
 - **信任边界**：对方的文字与附件、预览页面的写回、代理的输出、代理发的文件、克隆里的 git 配置全部不可信；管理员页面与配置文件可信。
-- **密钥处理**：口令只存 scrypt 哈希；令牌不写日志（访问日志以链接编号记录，路径里的令牌替换为 `<token>`）；`agent_key` 只写 `.portal/agent.json`（0600）与存储，不进任何文本；另经环境变量 `PORTAL_AGENT_KEY` 交给门户自己起的托管服务与宿主动作进程（§4.13、§4.14），不进命令行与日志。
+- **密钥处理**：预览密钥（FR-061）同令牌一样不写日志，它会出现在 `{preview_url}`、`register` 返回值与代理发给对方的回复里——这是它的用途，持有它即可看、写该链接的预览，所以它受 IP 锁约束、链接结束即失效；口令只存 scrypt 哈希；令牌不写日志（访问日志以链接编号记录，路径里的令牌替换为 `<token>`）；`agent_key` 只写 `.portal/agent.json`（0600）与存储，不进任何文本；另经环境变量 `PORTAL_AGENT_KEY` 交给门户自己起的托管服务与宿主动作进程（§4.13、§4.14），不进命令行与日志。
 
 ```text
 Invariant 1: dwc 运行器不会无限定启动（除显式自测）
@@ -1086,7 +1131,7 @@ Invariant 6: 对源仓库只做 fetch 新分支，且只在管理员确认后
 - 强制机制：合回操作要求带当前改动清单摘要确认；只在源仓库执行一条 fetch，目标分支名不存在；固定 git 参数，克隆里的 git 配置先重写；代理不使用 git
 - 违反时：不执行并报错
 
-Invariant 7: 预览端口只暴露给放行网段，且生命周期不长于链接
+Invariant 7: 预览端口只暴露给放行网段（preview_proxy 开启时只给回环，对外只经带预览密钥的 /pv/ 转发），且生命周期不长于链接
 - 强制机制：每链接一个端口（池内唯一）、派发带 --allow-inbound <端口>@<CIDR>（网段取配置）；端口池未装入防火墙时禁止建链接；收回、到期、清理时门户停托管服务并确认端口释放（未声明托管服务的场景由 dwc 在 stop 时收割监听进程），服务与会话确认停止后才释放端口
 - 违反时：禁止建链接并告警；清理时 stop 失败不释放端口
 
@@ -1118,6 +1163,7 @@ Invariant 8: 对方不能冒充管理员或系统
 | 往来文件的存放位置：有 `dir` 或 `project` 参数的场景（含 prd），新链接的往来文件改存所选项目目录的 `.tmp/transfer/`，不再放 `data/`；代理收到的附件路径由相对 `../inbox/…` 变为绝对路径；管理台删除往来文件时同时清除项目目录里的那一份 | 用这些场景的管理员与代理（私有场景 ic-regs、guided-testing 不在仓库里，由其作者按需声明 `transfer_dir`） | 不兼容（新链接立即生效；已有链接与没有目录参数的场景照旧存 `data/`、不迁移） | — | 2026-11-30 | weidwonder（任务书拍板） |
 | **兼容结论（其余）：本仓库不改变任何既有可观察行为。** 本仓库不修改 remote-testing、skills-repo；dwclaude 只作为上游依赖其已实现、未合入的新参数（只读使用 spec，本仓库不修改 dwclaude）。dwclaude 自身登记的两项兼容取舍（托管实例追加说明并存判定、带入站放行条目的状态推导与 stop 收割）由其拍板人负责，不属本仓库 | — | 无兼容取舍 | — | — | 2026-11-28 | me |
 | **2026-11-30 彻底删除：新增能力，不改变既有可观察行为。** 已收回、已过期、已清理、准备失败的链接此前只能在一览里按保留天数隐藏、数据一直留在磁盘；现在多了删除入口，不点就与以前一样。新增的可观察变化只有：被彻底删除的链接的旧令牌得到 410（此前没有「被删除」这种状态）；一览行与详情多 `status`、`actions.purge` 字段 | 管理台与管理接口调用方（只有管理员本人） | 无兼容取舍 | — | 2026-11-30 | weidwonder |
+| **2026-12-08 受信反向代理与预览经门户转发：新增能力，不改变既有可观察行为。** 两个新配置键缺省关闭（`trusted_proxies: []`、`preview_proxy: false`），关闭时来源 IP、预览地址、`{allow_cidrs}`、端口池自检、派发参数、路由表与任务书与之前一致（AC-080、AC-081 钉住）。新增的可观察变化只有：新链接的链接记录多 `preview_key`（管理接口的 `link` 对象随之多这个字段）；只有开启 `preview_proxy` 时，老链接在门户启动时补写 `preview_key` | 管理员本人 | 无兼容取舍 | — | 2026-12-08 | weidwonder（任务书） |
 
 ### 8.2 替换清单
 
@@ -1138,12 +1184,16 @@ Invariant 8: 对方不能冒充管理员或系统
 | 通知控件在管理台每页显示 | 管理台界面 | 只在求助收件箱标题栏显示（FR-014） | 已改写 | — |
 | `scenarios/` 整个目录入仓库 | 仓库跟踪范围 | `.gitignore` 只放行 `scenarios/prd/`（FR-054） | 已改写 | — |
 | 测试装配直接读仓库的 `scenarios/` 目录 | 测试夹具（`tests/helpers/portalEnv.ts`） | 把 prd 复制进临时场景目录再装配 | 已改写 | — |
+| `core/vars.ts` 的 `previewBase` 与 `core/agent.ts` 的 `previewUrl`（两处各拼一次端口地址） | 函数 | `core/vars.ts#previewUrl`（模板变量、register、管理台详情共用，FR-061） | 已删除 | — |
+| `http/router.ts` 的 `remoteIp` | 函数 | `http/router.ts#clientIp`（FR-060） | 已删除 | — |
 
 ### 8.3 数据迁移
 
 无。数据目录首次启动时按 §2.1 创建；不迁移 remote-testing 的数据。
 
 ### 8.4 管理员一次性安装（防火墙端口池）
+
+`preview_proxy` 开启时预览不对外开放端口，本节不需要（FR-061）。
 
 预览端口对局域网开放靠 dwc 的 pf 防火墙锚点；放行集合在安装期确定，派发期只校验、不索取管理员权限。步骤（声明 `allow_inbound`、`dwc install --system`、`dwc grant`、自检命令）只在 `deploy/README.md` 的「防火墙端口池」一节展开，本节只定判据：
 
@@ -1260,10 +1310,13 @@ stateDiagram-v2
 | AC-074 | 复制来源合回：清单列新增与修改，范围外（含全部、当场景没声明交付物时）只列不复制；digest 不符 409；确认后只把范围内且原目录未变的文件复制回原目录，原目录已变或同名文件已存在的标出并不覆盖，上级目录是符号链接时不穿过、不写到别处；敏感文件不回写；复制过的不再出现在下一次清单，只剩范围外的，无可复制项 422；管理台合回弹层说明复制回原目录、范围外与原目录已变的条目带标注。 | FR-056 |
 | AC-075 | 往来文件存放目录：`transfer_dir` 声明、缺省（dir 或 project 参数）、回落（无目录参数）三种解析各有断言；对方上传落「收到」、代理 `send-file` 与超长回复落「发出」，同名追加序号不覆盖，同内容重复上传只存一份，`data/` 与工作区 `inbox/` 里没有本体；落在 `data/`、`scenarios/` 内（含符号链接绕入）、不存在、不是目录一律拒绝且不建目录；目录被换成指向外部的符号链接或项目目录消失时上传与 `send-file` 返回 507 `transfer_unavailable`、不向对方暴露路径、不回落、事件记录留 `transfer_error`；代理只读范围含该链接的 transfer 目录、不含整个 `transfer_dir`；清理工作区不删往来文件；没有目录参数的场景与旧文件记录（无 `path`）照旧在 `data/` 存取并可下载；git 仓库未忽略 `.tmp/` 时链接记录带 `git_unignored`；普通目录复制工作区时跳过 `.tmp/transfer`；加载期拒绝引用未声明参数、非 `{param:<键>}` 占位符、相对路径的 `transfer_dir`。 | FR-057、FR-017 |
 | AC-076 | 彻底删除单条：`active`、`preparing` 一律 409 且链接目录、工作区、端口登记原样，不存在 404；`revoked`、`expired`、`cleaned`、`prepare_failed` 删除后 `links/<id>/` 与 `workspaces/<id>/`（含克隆、收件、预览）不存在、`ports.json` 里没有该链接、其他链接不受影响；该令牌访问得到 410 与固定文字 T03（从没有过的令牌仍 401），令牌散列写入 `purged-tokens.json` 且不含令牌原文，重启后仍判为已删除；一览与详情不再出现该链接，重复删除 404；全局 `events.log` 追加一行 `link_purged`（链接编号、给谁、管理员名），原有内容不动；`scenario-data/` 与项目目录里的文件不删，含 transfer 目录里的往来文件本体（有 transfer 目录的链接删除后「收到」「发出」文件仍在，含同内容去重共用的本体），没有目录参数的场景存在 `data/` 里的往来文件随链接一起删；仍有会话时先停会话、托管服务与宿主动作再删，会话停不下来 409 且什么都不删、下一次重试成功；`links.purge` 抛错（注入）时链接转 `cleaned`、撤销收回与延期 409、详情 `actions.purge` 仍为真、事件日志记 `purge_failed`、再删成功；`cleaned` 链接单条与批量都可删；令牌清单损坏时未知令牌仍 401（不是 500）、已删令牌连发不变 429、并发删除两条的令牌散列都落盘（含冷启动首次加载清单时并发）；非法链接编号 404。 | FR-058 |
+| AC-079 | 受信反向代理：名单内对端带合法 `X-Real-IP` 时链接记录的来源是该值，带非法值或不带时是对端；名单为空（缺省）时任何 `X-Real-IP` 都被忽略、换头不能绕过失败限流；IP 锁按 `X-Real-IP` 判定（不符 403 与 T02）；不存在令牌的失败计数按 `X-Real-IP` 分来源（同一来源第 21 次 429，另一来源仍 401）；自测链接经代理（带 `X-Real-IP`，即使写成 127.0.0.1）403 与 T11、本机直连可用；配置校验拒绝主机名、越界前缀与非数组，`trusted_proxies` 重载即生效。 | FR-060 |
+| AC-080 | 预览经门户转发：开启时 `register` 返回与管理台详情都是 `<public_base>/pv/<预览密钥>/`（密钥 32 位 base64url），详情产物带 `via_portal`（关闭时没有）；`GET /pv/<密钥>/` 得预览根页，不带尾斜杠的 GET/HEAD 302 到 `./<密钥>/`（保留查询串）；HEAD 透传 `x-proto-version`；POST `save` 带 If-Match 与同源 Referer 写回 Referer 指向的页面，版本不符 409 透传，`save?v=` 不带 If-Match 写回成功，跨站 Origin 被预览服务拒绝 403；请求体超过 32 MiB（声明长度或分块发送）413；不存在的密钥 404 `not_found` 并与不存在的令牌共用来源 IP 失败计数（超限 429），有效密钥不受影响；IP 锁不符 403（T02）；预览服务停了 502；收回后 410（T03）；`/pv/` 响应带 `Referrer-Policy: same-origin`，`/l/` 响应带 `no-referrer`；端口池锚点缺失时开启的门户仍判就绪、不记 `port_pool_missing`、派发 `allow_inbound` 为空，`check-firewall` 退出码 0；没有 `preview_key` 的链接在门户启动后补上且可按密钥查到；`{preview_url}` 与 `{allow_cidrs}` 开启时分别是 `/pv/` 地址与回环网段。关闭（缺省）时 `/pv/<密钥>/` 404、预览地址是 `<public_base 的协议与主机>:<预览端口>/`、`{allow_cidrs}` 与 `/l/` 响应头不变、新链接照样有预览密钥；`preview_proxy` 改动重载时被忽略并列入 ignored；转发请求体上限与 `serve.mjs` 的 `MAX_BODY` 同值。 | FR-061 |
+| AC-081 | 公网预览说明：开启时代理收到的任务书以「通用说明 + 公网预览一节」开头，该节位于「## 产物与预览」之后、端口变量已渲染，通用说明不含预览密钥；关闭时任务书以原样渲染的通用说明开头、没有「## 公网预览」；该节只用 `{preview_port}` 一个模板变量；核心文本目录缺 `preamble-public-preview.md` 时门户拒绝启动。 | FR-062 |
 | AC-077 | 批量彻底删除：`statuses` 为空、非数组或含 `active`、`preparing` 等四种之外的值一律 422 且什么都不删；`ids` 钉住范围（状态在集合内但不在名单里的不删，进行中的即使写进名单也不删）；单条失败（会话停不下来）进 `failed` 并带原因、保持原样，其余照常删除；每条成功各留一行 `link_purged`；对空集合返回两个空清单。 | FR-059 |
 | AC-078 | 管理台彻底删除（冒烟）：详情页「彻底删除」按钮（危险样式）只在 `actions.purge` 为真时出现，确认层写明会删除的内容、不会删除的内容与「删除后无法恢复」，取消不调接口，确认调 `DELETE /links/<id>` 并回一览；一览「清除已结束的链接…」按钮在有已结束、已清理或准备失败的行时出现、「已过期 / 已收回」视图总有；弹层默认一个都不勾，按状态（已收回、已过期、已清理、准备失败）勾选，名单只含勾选状态的链接（含一览里已隐藏的），确认按钮显示条数，确认只提交名单内的状态与编号，全部成功关弹层并刷新一览，有失败的留在弹层里列出原因。 | FR-058、FR-059 |
 
-**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/undefined；FR-009→AC-012/undefined；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/undefined；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056；FR-047→AC-062；FR-048→AC-063/AC-061；FR-049→AC-064；FR-050→AC-065；FR-051→AC-066；FR-052→AC-067；FR-053→AC-068；FR-054→AC-069；FR-055→AC-070/AC-071/AC-072；FR-056→AC-073/AC-074；FR-058→AC-076/AC-078；FR-059→AC-077/AC-078。
+**覆盖自查**：FR-001→AC-001/AC-002/AC-043；FR-002→AC-002/AC-003；FR-003→AC-004/AC-045；FR-004→AC-005/AC-045；FR-005→AC-006/AC-007/AC-045/AC-052；FR-006→AC-008/AC-009/AC-043；FR-007→AC-010；FR-008→AC-011/undefined；FR-009→AC-012/undefined；FR-010→AC-002；FR-011→AC-013；FR-012→AC-014/AC-015/AC-016/AC-039/AC-043；FR-013→AC-017/AC-018；FR-014→AC-019；FR-015→AC-015/AC-020/AC-021/AC-043；FR-016→AC-022；FR-017→AC-023/AC-024；FR-018→AC-025/AC-043/AC-044/AC-061；FR-019→AC-026/AC-043/AC-046/AC-061；FR-020→AC-027/AC-044；FR-021→AC-028/AC-042/AC-044；FR-022→AC-028/AC-029/AC-030/AC-044；FR-023→AC-031/AC-032/AC-043；FR-024→AC-015/AC-033/AC-043/AC-060；FR-025→AC-034/undefined；FR-026→AC-013/AC-035/AC-041/AC-059；FR-027→AC-028/AC-036；FR-028→AC-037；FR-029→AC-018/AC-038；FR-030→AC-035/AC-039；FR-031→AC-040；FR-032→AC-041；FR-033→AC-042；FR-034→AC-007/AC-010；FR-035→AC-026/AC-046；FR-036→AC-049；FR-037→AC-027/AC-044/AC-050；FR-038→AC-048；FR-039→AC-047；FR-040→AC-051；FR-041→AC-032；FR-042→AC-023/AC-053；FR-043→AC-052；FR-044→AC-029/AC-054/AC-061；FR-045→AC-055；FR-046→AC-056；FR-047→AC-062；FR-048→AC-063/AC-061；FR-049→AC-064；FR-050→AC-065；FR-051→AC-066；FR-052→AC-067；FR-053→AC-068；FR-054→AC-069；FR-055→AC-070/AC-071/AC-072；FR-056→AC-073/AC-074；FR-058→AC-076/AC-078；FR-059→AC-077/AC-078；FR-060→AC-079；FR-061→AC-080；FR-062→AC-081。
 
 ## 12. 待澄清点
 
@@ -1276,6 +1329,7 @@ stateDiagram-v2
 - 2026-11-30｜场景目录参数与普通目录来源（FR-055、FR-056，AC-070…AC-074）｜拍板人 weidwonder｜用户在任务书与更正中给定范围与取舍：目录选择器由场景声明、框架只给控件与安全下限，不新增全局根目录配置；git 仓库按分支克隆、普通目录复制；旧 `project` 参数与配置 `projects` 只为旧场景与旧链接保留；prd 场景改为 `dir`。
 - 2026-11-30｜往来文件存放目录（FR-057，AC-075）｜拍板人 weidwonder｜任务书给定范围与取舍：场景声明 `transfer_dir`、缺省取目录参数、都没有回落 `data/`；已有链接不迁移；`{param:<键>}` 为占位符写法；不自动改 `.gitignore`；合并前请他过目。
 - 2026-11-30｜彻底删除（FR-058、FR-059，AC-076…AC-078）｜设计取舍已由任务书定下，过稿状态：待拍板人 weidwonder 合并前过目（尚未过稿）｜用户经任务书给定范围与取舍：起初只开放已收回、已过期、准备失败三种状态，随后拍板（协调者转达）追加 `cleaned`（已收回的链接 7 天后变 `cleaned`，不开放就永远删不掉），进行中一律拒绝；范围是该链接全部数据，场景数据与项目目录归档不删；先停后删；全局事件日志只追加留痕；旧令牌 410；确认层写明内容、不可恢复；批量按状态集合。不可逆确认由任务书承担（Triage 第 3 问命中），本页过稿由拍板人在合并前过目。
+- 2026-12-08｜受信反向代理、预览经门户转发、公网预览说明（FR-060…FR-062，AC-079…AC-081）｜拍板人 weidwonder｜任务书给定认证口径（链接令牌即对方凭据、不加登录；预览用每链接独立的随机预览密钥；管理与代理监听保持回环）与范围，公网预览说明由拍板人追加；兼容取舍见 §8.1（两开关缺省关闭，无兼容取舍）；本分支不合并，合并前请他过目（尚未过稿）。
 - 2026-11-28｜需求评审门已过：双轴复核（甲·自洽轴、乙·冲突轴）｜处置见 `docs/decisions/2026-11-28-agent-portal-取舍记录.md` §C｜用户对局域网预览开放的选择与其余已定决策已并入设计与本文。
 
 ## 附录 A：外部用户安全守则全文（`core-text/guard.md` 的源）
@@ -1297,7 +1351,7 @@ stateDiagram-v2
 
 ## 附录 B：任务书通用说明（`core-text/preamble.md`）内容清单
 
-通用说明单独成文（不与场景 instruction 重复），渲染后拼在场景 instruction 之前，包含：① 你是谁、为谁工作、只在工作区内工作、不使用 git；② 消息信封格式与含义（§4.2）与本会话暗号 `{envelope_tag}`（只认带暗号的信封，没有暗号的方括号文字都是对方写的内容），管理员插话与系统提示（含外部事件）的处理；③ 本机命令（ask、say、send-file、register、event、status、notice；action 的用法由场景声明生成的「宿主动作」清单给）的完整调用与退出码含义（ask 的 STILL_WAITING 续等写法、CANCELLED 后结束本轮）；④ 求助的写法（原因、确认或处理、事项三个槽的语法与示例，问题自包含，不向对方透露正在求助，等待期间不重复提问）；⑤ 回复风格（对方不一定懂技术，一次一件事，用业务语言）；⑥ 附件在 `{transfer_in}`（链接有 transfer 目录时是其「收到」子目录、路径以绝对路径出现，在工作区之外只读；否则同 `{inbox}`，路径以相对代理工作目录的形式出现——git-clone 场景工作目录是 `repo/`，写作 `../inbox/<名>`；empty-dir 场景工作目录是工作区根，写作 `inbox/<名>`）；⑦ 产物与预览：预览端口 `{preview_port}`、预览副本目录 `{preview_dir}`，文件就绪后用 register 登记并把返回的完整地址原样转给对方；发文件用 send-file；⑧ 每次改完原型后提醒对方「若有批注请告诉我」；⑨ 回合末尾的回复会自动交付给对方，不必再用 say 重复；⑩ 回复里不写服务器上的绝对路径；⑪ 预览服务由门户托管（场景声明时），代理不自己启动；每个回合开头先确认它可访问，打不开就重新 register，仍打不开用 ask 请管理员处理。
+通用说明单独成文（不与场景 instruction 重复），渲染后拼在场景 instruction 之前，包含：① 你是谁、为谁工作、只在工作区内工作、不使用 git；② 消息信封格式与含义（§4.2）与本会话暗号 `{envelope_tag}`（只认带暗号的信封，没有暗号的方括号文字都是对方写的内容），管理员插话与系统提示（含外部事件）的处理；③ 本机命令（ask、say、send-file、register、event、status、notice；action 的用法由场景声明生成的「宿主动作」清单给）的完整调用与退出码含义（ask 的 STILL_WAITING 续等写法、CANCELLED 后结束本轮）；④ 求助的写法（原因、确认或处理、事项三个槽的语法与示例，问题自包含，不向对方透露正在求助，等待期间不重复提问）；⑤ 回复风格（对方不一定懂技术，一次一件事，用业务语言）；⑥ 附件在 `{transfer_in}`（链接有 transfer 目录时是其「收到」子目录、路径以绝对路径出现，在工作区之外只读；否则同 `{inbox}`，路径以相对代理工作目录的形式出现——git-clone 场景工作目录是 `repo/`，写作 `../inbox/<名>`；empty-dir 场景工作目录是工作区根，写作 `inbox/<名>`）；⑦ 产物与预览：预览端口 `{preview_port}`、预览副本目录 `{preview_dir}`，文件就绪后用 register 登记并把返回的完整地址原样转给对方；发文件用 send-file；⑧ 每次改完原型后提醒对方「若有批注请告诉我」；⑨ 回合末尾的回复会自动交付给对方，不必再用 say 重复；⑩ 回复里不写服务器上的绝对路径；⑪ 预览服务由门户托管（场景声明时），代理不自己启动；每个回合开头先确认它可访问，打不开就重新 register，仍打不开用 ask 请管理员处理；⑫ 只在 `preview_proxy` 开启时（FR-062，`core-text/preamble-public-preview.md`，接在⑦之后）：预览经公网 HTTPS、地址含访问密钥，只用 register 返回的完整地址、不给对方端口与局域网或回环地址；页面里引用资源与发请求一律相对路径、不用 WebSocket，多页面互链也用相对路径，登记某页用 `register --path`；地址等同对方的通行凭据，只发给当前对方、不写进 PRD、原型内容或仓库文件；预览仍由门户托管。
 
 ## 附录 C：客户端协议说明模板（`core-text/client-protocol.md.tpl`）
 

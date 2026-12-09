@@ -8,6 +8,7 @@
 - [Lean 变更：一览与详情加复制链接](spec/2026-11-30-list-copy-link-lean-change-spec.md) — 一览行与详情新增 url；复制链接按钮，结束态不显示
 - [Lean 变更：对话消息按 Markdown 渲染](spec/2026-11-30-message-markdown-lean-change-spec.md) — 管理台详情与对话页共用 web/shared 渲染模块；不可信文本安全下限；两条 /shared 静态路径
 - [变更说明：往来文件存到助手指定目录](spec/2026-11-30-transfer-dir-change-spec.md) — `transfer_dir` 声明、缺省取目录参数、都没有回落 data/；需求与验收见核心 eng-spec FR-057 / AC-075
+- [变更说明：经公网反向代理访问](spec/2026-12-08-public-proxy-change-spec.md) — `trusted_proxies` 按 `X-Real-IP` 认来源、`preview_proxy` 预览经 `/pv/<预览密钥>/` 转发、公网预览说明；需求与验收见核心 eng-spec FR-060…FR-062 / AC-079…AC-081
 - [高保真原型（定稿）](prototype/agent-portal-原型.html) — 管理台、求助收件箱、链接说明页；含批注 u6–u33
 - [coding plan](plan/2026-11-28-agent-portal-coding-plan.md) — 可并行的实现切片、接口、依赖与验收命令
 - [取舍记录](decisions/2026-11-28-agent-portal-取舍记录.md) — 全自动决定的取舍与否决方案；需求评审（双轴）43 条处置与已接受的残余风险

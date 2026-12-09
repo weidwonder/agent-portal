@@ -104,7 +104,8 @@ export interface LinkDetail {
   link: LinkRecord
   messages: MessageRecord[]
   session: { name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number; runner_failed: boolean; log_path?: string }
-  artifacts: ArtifactRecord[]
+  /** via_portal：preview_proxy 开启时的预览产物（地址经门户 /pv/ 转发），管理台据此写可见范围。 */
+  artifacts: (ArtifactRecord & { via_portal?: true })[]
   files: FileRecord[]
   /** 往来文件实际所在目录：链接有 transfer 目录时是它，否则是门户数据目录里的 files 目录。 */
   files_dir: string

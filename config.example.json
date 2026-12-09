@@ -27,6 +27,8 @@
     ],
     "anchor_file": "/etc/pf.anchors/com.dwclaude"
   },
+  "trusted_proxies": [],
+  "preview_proxy": false,
   "admin": {
     "display_name": "管理员",
     "password_hash": "scrypt$16384$8$1$<salt_b64>$<hash_b64>"
