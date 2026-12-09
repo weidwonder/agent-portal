@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 内部：依赖声明 `engineering-context/dependencies/dwclaude.md` 记下 dwclaude 04d6ff7 起续聊没跑起来时 `dwc sub result` 报 `failed`（门户按运行器失败处置，无需改代码），补解析用例与样本 `tests/fixtures/dwc/result-resume-not-started.json`。
 - 内部：部署说明、设计、测试覆盖度、公网代理 spec 与 `tests/unit/public-proxy.test.ts` 里的示例域名统一改为 `portal.example.com`、`pv.example.com`，公开文档不写真实部署域名；行为不变。
 - 修复：换会话后对方收不到代理回复（`src/engine/turns.ts`）—— 运行器的回合号按会话各自从 1 数起，门户却把已交付回合号与对话存档里的回合号当成整条链接共用：管理员在门户外清掉会话名、或首个回合前失败的会话被丢弃后新起会话，新会话第 1 回合起的回复只要回合号不超过旧会话已交付到的号，就被静默当成「已交付」丢掉，对方的消息也被标为已处理，不告警（lk_2ea8cd2e 换到新会话后第 1、3、10 回合的回复都没发出）；存档里旧会话同号的回复也会让新回复被当成「已写入」跳过。现在回合状态 `turn.json` 记下已交付号所属的会话（`delivered_session`），存档里代理回复记下会话名（`session`），换会话后已交付号按 0 算、存档去重按「会话名 + 回合号」比对；会话报告的回合号不超过本会话已交付号时不再把本批消息置为已处理，改为告警管理员（新告警码 `round_already_delivered`）：存档里没有这一回合的回复、且该回合在本次发话之后才结束（结束时间缺省时回合号小于已交付号）的，按本批回复交付，否则走发话核验与补发，补发后会话仍不跑新回合则告警 `send_unverified`、置为运行器失败，管理台可重试；结束时间早于发话 10 秒以上的照旧按旧结果处理；新会话的回合完成后，回合在跑时排队的消息接着发出。升级前写下的 `turn.json` 没有会话名：最近一次完成回合不晚于当前会话起会话时间（或其中一项缺失）的，已交付号按 0 算并记链接事件 `delivered_round_reset`；晚于的按当前会话的已交付号接着交付。迁移：无需操作；升级前已被吞掉的回复不会补发，需要时由管理员从会话记录里取出转给对方。
 - 新增：`deploy/notifier/make-notifier.sh` 与 `deploy/notifier/icon.svg`——在宿主生成带门户图标的 terminal-notifier 副本（`~/Applications/AgentPortalNotifier.app`，独立 bundle id、名称「Agent 门户」），配 `notify.notifier_path` 后系统通知显示门户图标而不是终端图标；`deploy/README.md` 补上 macOS 后台程序不弹通知授权（退出码 3）时用 `open -n` 登记的做法与图标一节。
