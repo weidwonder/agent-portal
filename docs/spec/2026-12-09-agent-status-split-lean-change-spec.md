@@ -40,12 +40,12 @@ authority_refs:
 ## 影响范围 / 不做什么
 - 影响：管理接口两个响应的字段、管理台一览与详情、回合调度的推送次数（每次回合状态写入多一条 `link_updated`）。
 - **不做**：不改重试次数、间隔、排队、暂停、求助、接管的规则；不改对方看到的任何文字；「待接管时这一轮失败会一直停在待接管」只改附带说明，规则本身进 `docs/TODO.md`。
-- 既有系统清单：`src/engine/status.ts#deriveDisplayStatus`（被取代）；`src/engine/turns.ts` 的 `retryAt`、`starting`、`queued`（只读暴露）、`onFailure`、`setTurn`；`src/engine/lifecycle.ts#retryRunner`（写 `runner_retry`「管理员重试起会话」，失败原因要排除它）；`src/engine/asks.ts#raiseAlert`（告警同时写链接事件 `alert:<码>`）；`src/core/admin.ts#row`、`listLinks`、`linkDetail`；`src/http/admin/routes.ts:152`；`web/admin/views/purge.mjs:27`（依赖 `status=all`）；`web/admin/views/{util,list,detail}.mjs`；core-eng-spec §2.2 类型、§3.3 管理接口、§4.11、FR-029、AC-038；设计 §3.3、§7.1。并行分支 fix/seat-repick 改了 `turns.ts` 的计数清零与丢弃会话，本次改动不碰它的段落。
+- 既有系统清单：`src/engine/status.ts#deriveDisplayStatus`（被取代）；`src/engine/turns.ts` 的 `retryAt`、`starting`、`queued`（只读暴露）、`onFailure`、`setTurn`；`src/engine/lifecycle.ts#retryRunner`（写 `runner_retry`「管理员重试起会话」，失败原因要排除它）；`src/engine/asks.ts#raiseAlert`（告警同时写链接事件 `alert:<码>`）；`src/core/admin.ts#row`、`listLinks`、`linkDetail`；`src/http/admin/routes.ts:152`；`web/admin/views/purge.mjs:27`（依赖 `status=all`）；`web/admin/views/{util,list,detail}.mjs`；core-eng-spec §2.2 类型、§3.3 管理接口、§4.11、FR-029、AC-038；设计 §3.2、§3.3（排队数）、§7.1。并行分支 fix/seat-repick 改了 `turns.ts` 的计数清零与丢弃会话，本次改动不碰它的段落。
 - 本次补的卡片：`engineering-context/cards/agent-portal/管理台状态.md`（新域卡）与 registry 一行。
 
 ## 兼容取舍（用户拍板，定稿前必填）
 - 管理接口删除 `display_status`（及一览行 `mode`、`paused`，详情 `queued`）、`GET /links?status=<显示状态>` 不再筛选 —— 谁在依赖：仅本仓库管理台与测试 —— 用户决定：不兼容 —— 确认于 2026-12-09 —— 拍板人 weidwonder
-- 一览与详情不再在徽章旁单挂「已接管 / 待接管 / 排队中」标与「已暂停」徽章 —— 谁在依赖：管理员的阅读习惯 —— 用户决定：不兼容，并入代理状态 —— 确认于 2026-12-09 —— 拍板人 weidwonder
+- 一览与详情不再在徽章旁单挂「已接管 / 待接管 / 排队中」标与「已暂停」徽章 —— 谁在依赖：管理员的阅读习惯 —— 用户决定：不兼容，并入代理状态（CHANGELOG 由第 1 行的不兼容条目一并写明） —— 确认于 2026-12-09 —— 拍板人 weidwonder
 
 ## 过稿记录
 - 2026-12-09｜已定稿（业务内容即 PRD 与原型）｜拍板人 weidwonder｜PRD 与原型过稿、6 个拍板问题按推荐执行；本页的技术部分未另行过目。

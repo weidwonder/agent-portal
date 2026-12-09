@@ -1,6 +1,6 @@
 import type { AskAnswer, AskCancelReason, AskRecord, AskRequest } from './ask.js'
 import type { PortalEvent } from './events.js'
-import type { AgentStatus, ChatStatus, IsoTime, LinkId, LinkLimits, LinkRecord, LinkStatus, Mode, RunnerKind, Token, UsageLimit } from './link.js'
+import type { AgentStatus, ChatStatus, IsoTime, LinkId, LinkLimits, LinkRecord, LinkStatus, RunnerKind, Token, UsageLimit } from './link.js'
 import type { ArtifactRecord, FileRecord, MessageRecord } from './message.js'
 import type { ScenarioManifest, ScenarioParam } from './scenario.js'
 import type { Settings } from './config.js'

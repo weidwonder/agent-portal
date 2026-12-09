@@ -1112,6 +1112,18 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     assert.ok(chip('chat', 'all').classList.contains('is-on') && chip('agent', 'all').classList.contains('is-on'))
   })
 
+  it('详情：重试中的附带说明是全称「第 n/m 次自动重试 · 时间」，下次时间不可知时写即将重试', async () => {
+    const t = await boot()
+    const next = new Date(2026, 11, 9, 14, 35, 20).toISOString()
+    t.w.detail.agent_status = 'retry'; t.w.detail.agent_info = { retry: { attempt: 2, total: 3, next_at: next }, error: { text: '没有可用席位', at: next } }
+    await t.go('#/links/lk_00000001')
+    assert.equal(t.q('#ap-agent-note').textContent, '第 2/3 次自动重试 · 14:35:20最近一次失败：没有可用席位')
+    assert.equal(t.q('#ap-agent-note b').textContent, '14:35:20')
+    t.w.detail.agent_info = { retry: { attempt: 1, total: 3 } }
+    await t.go('#/links'); await t.go('#/links/lk_00000001')
+    assert.equal(t.q('#ap-agent-note').textContent, '第 1/3 次自动重试 · 即将重试最近一次失败：原因未记录')
+  })
+
   it('详情：代理没起来时对话列顶部有横幅与原因，点重试起会话；代理状态区两行带附带说明；求助事件触发重新取数', async () => {
     const t = await boot()
     t.w.detail.agent_status = 'failed'

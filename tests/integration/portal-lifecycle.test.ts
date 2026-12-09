@@ -415,7 +415,9 @@ test('两项状态：起会话失败时管理台显示重试中（第几次、�
     assert.equal(r.chat_status, 'talk', '对方已来访，对话状态不随代理起落')
     assert.equal(r.agent_info.retry.attempt, 1); assert.equal(r.agent_info.retry.total, 3)
     const failedAt = (await e.portal.core.stores.events.read(l.id)).find((x) => x.kind === 'runner_retry')!.ts
-    assert.equal(Date.parse(r.agent_info.retry.next_at) - Date.parse(failedAt), 5000, '下次重试 = 失败时刻 + 5 秒')
+    // 记事件在算下次时间之后，测试驱动可能在两者之间推进假时钟一步（100 毫秒）
+    const gap = Date.parse(r.agent_info.retry.next_at) - Date.parse(failedAt)
+    assert.ok(gap <= 5000 && gap >= 4800, '下次重试 = 失败时刻 + 5 秒：' + gap)
     assert.equal(r.agent_info.error.text, 'fake runner: start failed')
     assert.equal(r.display_status, undefined, '旧的合并状态已删除')
     await drive(e, async () => (await row()).agent_status === 'failed', { what: '没起来' })
@@ -428,5 +430,21 @@ test('两项状态：起会话失败时管理台显示重试中（第几次、�
     assert.equal((await e.api('POST', '/links/' + l.id + '/retry-prepare')).status, 200)
     assert.ok(['starting', 'working'].includes((await row()).agent_status), (await row()).agent_status)
     await drive(e, async () => { const x = await row(); return x.agent_status === 'idle' && !!x.agent_info.last_turn_at }, { what: '空闲并带上一轮结束时间' })
+  } finally { await e.close() }
+})
+
+test('两项状态：已接管时管理员点重试起会话，调度不起会话，但仍推送一次链接有变化，代理状态离开没起来', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    e.fake.refuse('confine_unavailable')
+    await say(e, l, '你好')
+    await drive(e, async () => (await disk(e, l.id)).agent.runner_failed === true, { what: '没起来' })
+    assert.equal((await e.api('POST', '/links/' + l.id + '/takeover', {})).status, 200)
+    const events: PortalEvent[] = []
+    e.portal.core.subscribe((x) => events.push(x))
+    assert.equal((await e.api('POST', '/links/' + l.id + '/retry-prepare')).status, 200)
+    assert.equal(events.filter((x) => x.type === 'link_updated' && x.link_id === l.id).length, 1)
+    assert.equal((await e.api('GET', '/links/' + l.id)).json.agent_status, 'manual')
   } finally { await e.close() }
 })
