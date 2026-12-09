@@ -25,6 +25,7 @@
 | 预览地址 | src/core/vars.ts#previewUrl | 在 register、管理台或模板变量里各自拼端口地址或 /pv/ 地址 |
 | 预览经门户转发 | src/http/client/preview.ts#forwardPreview | 把 Referer 转给预览服务、在预览服务里按 Referer 定位页面 |
 | 预览独立主机的 Host 分流 | src/core/vars.ts#previewHostRole | 在路由里各自比较 Host 与 public_base |
+| 本机直连判定（预览独立主机下的 `/pv/` 例外） | src/http/client/routes.ts#loopbackDirect | 只看 Host 是不是回环名 |
 | prd 预览批注合并与写盘 | scenarios/prd/tools/serve.mjs#createPreviewServer（调 dw-prd preview.mjs 的 writeAnnotations，见 dependencies/dw-system.md） | 在 serve.mjs 里另写一份合并或整页写回 |
 
 ## 能力表（完整形态）

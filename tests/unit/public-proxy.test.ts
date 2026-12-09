@@ -7,6 +7,7 @@ import { previewHostRole, previewUrl, templateVars } from '../../src/core/vars.j
 import type { Core } from '../../src/core/context.js'
 import { PREVIEW_MAX_BODY } from '../../src/http/client/preview.js'
 import { clientIp } from '../../src/http/router.js'
+import { loopbackDirect } from '../../src/http/client/routes.js'
 import { compileIpList, ipEntryProblem } from '../../src/util/iplist.js'
 import { createIds } from '../../src/util/ids.js'
 import { withPublicPreview } from '../../src/guard/texts.js'
@@ -169,4 +170,22 @@ test('公网预览一节接在「## 产物与预览」之后、下一个二级�
   assert.equal(withPublicPreview('# 说明\n\n## 产物与预览\n\n1. 甲\n', sec), '# 说明\n\n## 产物与预览\n\n1. 甲\n\n## 公网预览\n\n规则\n')
   assert.equal(withPublicPreview('## 产物与预览\n\n1. 甲\n\n## 其他\n\n乙\n', sec), '## 产物与预览\n\n1. 甲\n\n## 公网预览\n\n规则\n\n## 其他\n\n乙\n')
   assert.equal(withPublicPreview('# 没有预览节\n', sec), '# 没有预览节\n\n## 公网预览\n\n规则\n')
+})
+
+test('本机直连：回环 Host + 回环对端 + 没有转发头才算；局域网对端伪造回环 Host、经代理、来源 IP 不是对端都不算', () => {
+  const req = (host: string, peer: string, extra: Record<string, string> = {}, ip = peer) => ({ headers: { host, ...extra }, peer, ip })
+  for (const host of ['127.0.0.1', '127.0.0.1:8080', 'localhost', 'LocalHost:3000', '[::1]', '[::1]:8080']) {
+    assert.equal(loopbackDirect(req(host, '127.0.0.1')), true, host)
+    assert.equal(loopbackDirect(req(host, '::1')), true, host + ' 对端 ::1')
+  }
+  assert.equal(loopbackDirect(req('localhost', '127.0.0.2')), true, '127/8 都是回环')
+  assert.equal(loopbackDirect(req('localhost', '192.168.1.5')), false, '局域网对端伪造 Host')
+  assert.equal(loopbackDirect(req('127.0.0.1:8080', '10.0.0.3')), false)
+  for (const host of ['localhost.example.test', '127.0.0.1.nip.io', 'pv.example.test', '', '127.0.0.1:']) assert.equal(loopbackDirect(req(host, '127.0.0.1')), false, host)
+  const proxied: Record<string, string>[] = [{ 'x-real-ip': '127.0.0.1' }, { 'x-forwarded-for': '127.0.0.1' }, { forwarded: 'for=127.0.0.1' }]
+  for (const h of proxied) {
+    assert.equal(loopbackDirect(req('localhost', '127.0.0.1', h)), false, JSON.stringify(h))
+  }
+  assert.equal(loopbackDirect(req('localhost', '127.0.0.1', {}, '203.0.113.5')), false, '来源 IP 已换成代理给的真实来源')
+  assert.equal(loopbackDirect({ headers: {}, peer: '127.0.0.1', ip: '127.0.0.1' }), false, '没有 Host')
 })

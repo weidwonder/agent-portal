@@ -18,6 +18,8 @@ export interface RouteRequest {
   headers: Record<string, string> // 键小写；重复头取第一个
   /** 来源 IP：TCP 对端（IPv4-mapped 归一为 IPv4）；对端是受信反向代理时取 X-Real-IP（见 clientIp）。 */
   ip: string
+  /** TCP 对端（IPv4-mapped 归一为 IPv4），不看任何转发头。 */
+  peer: string
   params: Record<string, string> // 路由模式里的 :名 与 *名
   body: Readable
   /** 客户端断开（响应在写完前关闭）时触发。 */
@@ -127,6 +129,7 @@ async function handle(table: RouteTable, req: IncomingMessage, res: ServerRespon
     const out = await m.route.handler({
       method: req.method ?? 'GET', path, rawPath: url.pathname, search: url.search, query: Object.fromEntries(url.searchParams), headers,
       ip: clientIp(req.socket.remoteAddress ?? '', req.headers['x-real-ip'], trusted()),
+      peer: normalizeIp(req.socket.remoteAddress ?? ''),
       params: m.params, body: req, signal: ac.signal,
     })
     await sendAsync(res, out)

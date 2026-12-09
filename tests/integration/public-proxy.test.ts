@@ -18,8 +18,8 @@ const ready = (e: Env, l: NewLink) => drive(e, async () => (await disk(e, l.id))
 const from = (ip: string) => ({ 'x-real-ip': ip })
 
 /** 建链接、写原型并登记预览，返回链接与预览根地址。 */
-async function withPreview(e: Env): Promise<{ l: NewLink; key: string; root: string; registered: string }> {
-  const l = await newLink(e)
+async function withPreview(e: Env, opts: { self_test?: boolean } = {}): Promise<{ l: NewLink; key: string; root: string; registered: string }> {
+  const l = await newLink(e, opts)
   await ready(e, l)
   await mkdir(join(l.root, 'preview'), { recursive: true })
   await writeFile(join(l.root, 'preview', 'index.html'), '<h1>原型首页</h1>')
@@ -88,9 +88,9 @@ function annoEndpoints(served: string, pathname: string): { base: string; page: 
 }
 const C1 = 'aaaaaaaa'
 /** 带指定 Host 头的 GET（fetch 改不了 Host）。 */
-function getWithHost(url: string, host: string): Promise<{ status: number; json: unknown }> {
+function getWithHost(url: string, host: string, extra: Record<string, string> = {}): Promise<{ status: number; json: unknown }> {
   return new Promise((resolve, reject) => {
-    const q = request(url, { method: 'GET', headers: { host } }, (res) => {
+    const q = request(url, { method: 'GET', headers: { ...extra, host } }, (res) => {
       const chunks: Buffer[] = []
       res.on('data', (d: Buffer) => chunks.push(d))
       res.on('end', () => {
@@ -154,7 +154,7 @@ test('preview_proxy 开启：预览地址、末尾斜杠、Referrer-Policy；子
   } finally { await e.close() }
 })
 
-test('preview_public_base 配了独立主机：预览地址用它；/pv/ 只认预览主机、/l/ 不认预览主机，各回 404；没配时不限制', { timeout: 90_000 }, async () => {
+test('preview_public_base 配了独立主机：预览地址用它；/pv/ 只认预览主机与本机直连、/l/ 不认预览主机，各回 404；没配时不限制', { timeout: 90_000 }, async () => {
   const e = await makeEnv({ config: { preview_proxy: true, preview_public_base: 'https://pv.example.test/' }, portal: { hosted: FAST } })
   try {
     const { l, root, registered } = await withPreview(e)
@@ -164,11 +164,13 @@ test('preview_public_base 配了独立主机：预览地址用它；/pv/ 只认�
     const get = (p: string, host: string) => getWithHost(e.client + p, host)
     assert.equal((await get(root + '/', 'pv.example.test')).status, 200, '预览主机上的 /pv/')
     assert.equal((await get(root + '/', 'PV.example.test:443')).status, 200, 'Host 大小写与 443 端口不计')
-    const wrong = await get(root + '/', portalHost)
+    assert.equal((await get(root + '/', portalHost)).status, 200, '本机直连（回环 Host + 回环对端）')
+    const wrong = await get(root + '/', 'portal.example.test')
     assert.equal(wrong.status, 404); assert.deepEqual(wrong.json, { error: 'not_found' })
     assert.equal((await get(root + '/', 'evil.example')).status, 404)
+    assert.equal((await get(root + '/', 'localhost.example.test')).status, 404, '只认回环名本身')
     // Host 不符的 404 在密钥与令牌解析之前，不计入失败计数：连发 25 次后门户主机上的不存在令牌仍是 401
-    for (let i = 0; i < 25; i++) assert.equal((await get('/pv/nokey' + i + '/', portalHost)).status, 404)
+    for (let i = 0; i < 25; i++) assert.equal((await get('/pv/nokey' + i + '/', 'portal.example.test')).status, 404)
     assert.equal((await get('/l/NOPE', portalHost)).status, 401)
     const chat = await get(l.base + '/messages', 'pv.example.test')
     assert.equal(chat.status, 404, '预览主机上的 /l/'); assert.deepEqual(chat.json, { error: 'not_found' })
@@ -178,9 +180,27 @@ test('preview_public_base 配了独立主机：预览地址用它；/pv/ 只认�
     const cur = JSON.parse(await readFile(path, 'utf8')); delete cur.preview_public_base
     await writeFile(path, JSON.stringify(cur))
     assert.equal((await e.portal.reload()).ok, true)
-    assert.equal((await get(root + '/', portalHost)).status, 200)
+    assert.equal((await get(root + '/', 'portal.example.test')).status, 200)
     assert.equal((await get(l.base + '/messages', 'pv.example.test')).status, 200)
     assert.equal((await e.api('GET', '/links/' + l.id)).json.artifacts[0].url, e.client + root + '/')
+  } finally { await e.close() }
+})
+
+test('预览有独立主机时自测链接的预览：本机直连（回环 Host）可开；经受信代理的回环 Host 仍 404', { timeout: 90_000 }, async () => {
+  const e = await makeEnv({ config: { preview_proxy: true, preview_public_base: 'https://pv.example.test/', trusted_proxies: ['127.0.0.1'], allow_unconfined: true }, portal: { hosted: FAST } })
+  try {
+    const { root } = await withPreview(e, { self_test: true })
+    const port = new URL(e.client).port
+    const get = (host: string, extra: Record<string, string> = {}) => getWithHost(e.client + root + '/', host, extra)
+    for (const host of ['127.0.0.1:' + port, 'localhost:' + port, 'LOCALHOST', '[::1]:' + port]) assert.equal((await get(host)).status, 200, host)
+    // 经受信代理：X-Real-IP 写成本机也不算本机直连，Host 判定先回 404（不到自测链接的 403）
+    for (const ip of ['127.0.0.1', '203.0.113.5']) {
+      const r = await get('localhost:' + port, from(ip))
+      assert.equal(r.status, 404, ip); assert.deepEqual(r.json, { error: 'not_found' })
+    }
+    assert.equal((await get('localhost', { 'x-forwarded-for': '203.0.113.5' })).status, 404, '只带 X-Forwarded-For 也算经代理')
+    // 预览主机上自测链接的规则不变：经代理 403（T11）
+    assert.equal((await get('pv.example.test', from('127.0.0.1'))).status, 403)
   } finally { await e.close() }
 })
 
