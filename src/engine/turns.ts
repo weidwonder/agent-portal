@@ -58,7 +58,7 @@ type StepResult = 'again' | 'stop' | 'finished'
 /**
  * 运行器的回合号按会话各自从 1 数起：换会话（丢弃后重起、门户外清掉 session_name 后重起）后新会话又从 1 数。
  * 已交付号 delivered_round 与存档里回复的 turn 都只在记下它的会话内有意义，比较前 MUST 先核对会话名；
- * 整条链接共用一个号会把新会话的回复当成已交付吞掉（2026-12-09 lk_2ea8cd2e）。
+ * 整条链接共用一个号会把新会话的回复当成已交付吞掉。
  */
 export function deliveredRound(link: LinkRecord, t: TurnState): number {
   const cur = link.agent.session_name
@@ -230,6 +230,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       await markItems(link.id, items.map((i) => i.id), ['pending'], { status: 'sent', batch_id: batch.batch_id })
       // 已交付进度换算到发话的会话上；起算号不低于已交付号：取结果出错时 round 为 0，会把会话报告的上一轮旧结果当成本批的回复。
       const delivered = deliveredRound(link, t)
+      await noteLegacyReset(link, t, delivered)
       await setTurn(link.id, {
         phase: 'sending', batch_id: batch.batch_id, item_ids: items.map((i) => i.id), deliver_reply: batch.deliver_reply,
         round_before: Math.max(roundBefore, delivered), sent_at: iso(), verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString(),
@@ -289,7 +290,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     if (staleResult(t, s)) { await handleRunnerFailure(link, t, STALE_DETAIL); return 'stop' }
     if (s.state === 'idle' && s.round > t.round_before) {
       const delivered = deliveredRound(link, t)
-      if (s.round <= delivered) { await roundAlreadyDelivered(link, t, s, delivered); return 'stop' }
+      if (s.round <= delivered) return deliveredRoundResult(link, t, s, delivered)
+      await noteLegacyReset(link, t, delivered)
       await finish(link, t, s); return 'finished'
     }
     if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail, { ended: !s.pollError }); return 'stop' }
@@ -302,16 +304,31 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     return 'stop'
   }
 
+  /** 旧 turn.json（没有 delivered_session）的已交付号被判为别的会话、按 0 算时记一条事件，供事后核对判定。 */
+  async function noteLegacyReset(link: LinkRecord, t: TurnState, delivered: number): Promise<void> {
+    if (t.delivered_session !== undefined || t.delivered_round === 0 || delivered !== 0) return
+    await stores.events.append(link.id, {
+      kind: 'delivered_round_reset', text: '回合状态没有记会话名，已交付的第 ' + t.delivered_round + ' 回合判为别的会话，会话 ' + (link.agent.session_name ?? '') + ' 的已交付号按 0 算',
+      data: { delivered_round: t.delivered_round, ...(link.agent.started_at ? { started_at: link.agent.started_at } : {}), ...(link.agent.last_turn_at ? { last_turn_at: link.agent.last_turn_at } : {}) },
+    })
+  }
+
   /**
-   * 会话报告结束的回合号不超过本会话已交付号：这是已交付过的旧结果，不是本批的回复。
-   * 升级前写下的回合状态起算号可能低于已交付号（取结果出错时为 0）才会走到这里；起算号抬到已交付号、条目保持 sent 继续等本批的回复，
-   * 记事件并告警：会话一直不跑新回合时，回合超时告警或管理员重试接手。条目不能置 done——那会吞掉对方这一批消息。
+   * 会话报告结束的回合号不超过本会话已交付号（已交付回合的结果）。发话时起算号已抬到已交付号，只有升级前写下的回合状态
+   * （起算号可能为 0）或已交付号记错了会话才会走到这里。告警后按结束时间分两种：
+   * - 结束时间不早于本次发话（容差 ENDED_AT_SKEW_MS）：会话是为本批跑完的，已交付号记错了会话，按本批的回复交付；
+   * - 否则（含结束时间缺省）：这是已交付过的回合，本批还没有回复。回合退回 sending、起算号抬到已交付号，走核验与补发：
+   *   会话跑起新回合照常收尾，补发后仍不跑则告警 send_unverified、置 runner_failed，管理员可重试。
+   * 两种都不能把本批条目置 done——那会吞掉对方这一批消息。
    */
-  async function roundAlreadyDelivered(link: LinkRecord, t: TurnState, s: TurnSnapshot, delivered: number): Promise<void> {
-    const text = '会话 ' + (link.agent.session_name ?? '') + ' 报告第 ' + s.round + ' 回合已结束，本会话已交付到第 ' + delivered + ' 回合：这是旧结果，批次 ' + (t.batch_id ?? '') + ' 继续等新回合的回复'
-    await stores.events.append(link.id, { kind: 'round_already_delivered', text, data: { round: s.round, delivered_round: delivered, ...(t.batch_id ? { batch_id: t.batch_id } : {}) } })
-    await d.alert('round_already_delivered', link.id, text)
-    await setTurn(link.id, { ...t, round_before: delivered })
+  async function deliveredRoundResult(link: LinkRecord, t: TurnState, s: TurnSnapshot, delivered: number): Promise<StepResult> {
+    const fresh = s.ended_at !== undefined && !!t.sent_at && s.ended_at * 1000 >= Date.parse(t.sent_at) - ENDED_AT_SKEW_MS
+    const source = t.delivered_session !== undefined ? '回合状态记的会话名' : '旧回合状态按起会话时间推断'
+    await d.alert('round_already_delivered', link.id, '会话 ' + (link.agent.session_name ?? '') + ' 报告第 ' + s.round + ' 回合已结束，本会话已交付到第 ' + delivered + ' 回合（' + source + '）：'
+      + (fresh ? '该回合在本次发话之后结束，按批次 ' + (t.batch_id ?? '') + ' 的回复交付' : '这是已交付过的回合，批次 ' + (t.batch_id ?? '') + ' 退回核验与补发'))
+    if (fresh) { await finish(link, t, s); return 'finished' }
+    await setTurn(link.id, { ...t, phase: 'sending', round_before: delivered, resend_done: false, verify_deadline: new Date(now().getTime() + VERIFY_MS).toISOString() })
+    return 'stop'
   }
 
   /** 违禁词命中：回复不交付，同一会话追加一次改写要求（系统信封、带本会话暗号），并告警。 */

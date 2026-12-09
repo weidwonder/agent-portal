@@ -9,6 +9,7 @@ export interface RunnerStartSpec {
   seat: string; model?: string; effort?: string // seat 必填：dwc 没有默认席位
   unconfined?: boolean // 仅自测链接且配置允许
 }
+/** name：会话名，同一链接上不得复用——已交付进度按会话名区分（engine/turns.ts#deliveredRound）。 */
 export interface RunnerRef { kind: RunnerKind; name: string; log_path?: string; inbox_dir?: string /* dwc 运行器：超长消息落盘的工作区收件目录 */ }
 export interface TurnSnapshot {
   state: 'running' | 'idle' | 'failed' | 'gone'
