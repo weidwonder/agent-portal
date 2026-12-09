@@ -11,7 +11,7 @@
 // 发出的原型页由 renderServedPage 换上当前框架并打序号戳，再写入批注接口前缀 <meta name="anno-base">，
 // 值按页面在预览根下的深度取 ./ 或若干个 ../，页面据此在任何路径前缀下找到接口。
 // 与 preview.mjs 的差别：校验来源网段；一个目录下可有多层多个页面；没有本机作者（经门户转发时所有请求都来自回环，
-// 区分不出作者），任何来源都只能改删自己的批注；写回成功后去抖向门户代理接口上报外部事件；链接结束自检退出。
+// 区分不出作者），改删按浏览器编号归属（只防误操作，不是安全边界）；写回成功后去抖向门户代理接口上报外部事件；链接结束自检退出。
 import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -26,7 +26,7 @@ const EVENT_TITLE = '页面批注'
 const ASK_TITLE = '让 AI 调整'
 /** 同一页两次「让 AI 调整」上报的最短间隔：间隔内再点直接回已在排队，不占门户的事件限额。 */
 const ASK_COOLDOWN_MS = 10_000
-/** 点过「让 AI 调整」后这么久内，该页的写回事件沿用「让 AI 调整」的文字：两者同一去重键，排队时后到的会覆盖先到的。 */
+/** 点过「让 AI 调整」后这么久内，该页的写回事件用「让 AI 调整」标题并带上「处理完告诉对方刷新」：两者同一去重键，排队时后到的会覆盖先到的。 */
 const ASK_STICKY_MS = 10 * 60_000
 /** 门户外部事件去重键的长度上限（字符）。 */
 const DEDUPE_MAX = 80
@@ -267,6 +267,7 @@ export function createPreviewServer(opts) {
   const pending = new Map() // 相对路径 → { cancel }
   const warned = new Set()
   const asked = new Map() // 相对路径 → 最近一次「让 AI 调整」上报成功的时刻
+  const askTried = new Map() // 相对路径 → 最近一次向门户上报「让 AI 调整」的时刻（含接管中被搁置的），用于冷却
 
   const serialize = (fn) => {
     const next = writeChain.then(fn, fn)
@@ -326,7 +327,9 @@ export function createPreviewServer(opts) {
   const askEvent = (rel) => ({ title: ASK_TITLE, text: '对方在原型 ' + rel + ' 上点了「让 AI 调整」：请用技能取批注、逐条处理并回复，处理完告诉对方刷新页面', dedupe_key: eventKey(rel) })
   const writeEvent = (rel) => {
     const at = asked.get(rel)
-    if (at !== undefined && now() - at < ASK_STICKY_MS) return askEvent(rel)
+    if (at !== undefined && now() - at < ASK_STICKY_MS) {
+      return { title: ASK_TITLE, text: '原型 ' + rel + ' 有新的页面写回（对方此前点过「让 AI 调整」）：请用技能取批注、逐条处理并回复，处理完告诉对方刷新页面；无新批注则无需动作', dedupe_key: eventKey(rel) }
+    }
     return { title: EVENT_TITLE, text: '原型 ' + rel + ' 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作', dedupe_key: eventKey(rel) }
   }
 
@@ -390,7 +393,7 @@ export function createPreviewServer(opts) {
     const withLayout = (a) => (isObj(a) && !('layout' in a) ? { ...a, layout: pageLayout } : a)
     incoming.items = incoming.items.map((r) => (isObj(r.anchor) ? { ...r, anchor: withLayout(r.anchor) } : r))
     incoming.replies = incoming.replies.map((r) => (isObj(r.noteAnchor) ? { ...r, noteAnchor: withLayout(r.noteAnchor) } : r))
-    // local 恒为 false：经门户转发时所有请求都来自回环，区分不出作者，任何人都只能改删自己的批注。
+    // local 恒为 false：经门户转发时所有请求都来自回环，区分不出作者；改删按浏览器编号归属（只防误操作，不是安全边界）。
     const result = await serialize(() => dw.writeAnnotations(file, incoming, {
       origin: 'page', local: false, addr: ip, me: payload.me, now: new Date().toISOString(),
     }))
@@ -415,12 +418,17 @@ export function createPreviewServer(opts) {
     if (!dw.isPrototype(await readFile(file, 'utf8'))) throw new AnnoError('read_only_page', 403, '这个页面不是原型，只读')
     await readBody(req) // 请求体（浏览器编号）不用：事件文字不带对方提交的任何内容
     const rel = await relOf(file)
-    const last = asked.get(rel)
-    if (last !== undefined && now() - last < ASK_COOLDOWN_MS) { json(res, 200, { ok: true, at: new Date(last).toISOString(), alreadyQueued: true }); return }
+    const last = askTried.get(rel)
+    if (last !== undefined && now() - last < ASK_COOLDOWN_MS) {
+      if (asked.get(rel) === last) { json(res, 200, { ok: true, at: new Date(last).toISOString(), alreadyQueued: true }); return }
+      fail(res, 503, 'agent_paused', '管理员正在接管，暂时不能通知 AI'); return
+    }
     const r = await sendEvent(askEvent(rel))
     if (!r || r.status >= 300) { fail(res, 502, 'notify_failed', '通知 AI 失败'); return }
+    const at = now()
+    askTried.set(rel, at)
     if (r.body && r.body.queued === false && !r.body.merged) { fail(res, 503, 'agent_paused', '管理员正在接管，暂时不能通知 AI'); return }
-    asked.set(rel, now())
+    asked.set(rel, at)
     pending.get(rel)?.cancel()
     pending.delete(rel)
     json(res, 200, { ok: true, at: new Date().toISOString(), alreadyQueued: !!(r.body && r.body.merged) })

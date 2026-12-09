@@ -384,11 +384,11 @@ describe('prd 预览服务', () => {
     const again = await ask()
     assert.equal(again.status, 200); assert.equal(again.json<J>().alreadyQueued, true)
     assert.equal(events.length, 1, '冷却内不占门户的事件限额')
-    // 点过之后一段时间内的写回事件沿用「让 AI 调整」的文字（排队时同键的后到者覆盖先到者）
+    // 点过之后一段时间内的写回事件用「让 AI 调整」标题、带上刷新提示（排队时同键的后到者覆盖先到者）
     assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-2', '补一条')]))).status, 200)
     await clock.advance(20_000)
     await eventsReach(events, 2)
-    assert.deepEqual(events[1].body, askBody)
+    assert.deepEqual(events[1].body, { title: '让 AI 调整', text: '原型 proto.html 有新的页面写回（对方此前点过「让 AI 调整」）：请用技能取批注、逐条处理并回复，处理完告诉对方刷新页面；无新批注则无需动作', dedupe_key: 'proto.html' }, '窗口内的写回事件保留意图，不冒称又点了一次')
     now += 11 * 60_000
     assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-3', '再补一条')]))).status, 200)
     await clock.advance(20_000)
@@ -401,7 +401,11 @@ describe('prd 预览服务', () => {
     now += 11_000; stubMerged = false; stubQueued = false
     const paused = await ask()
     assert.equal(paused.status, 503); assert.equal(paused.json<J>().error, 'agent_paused')
-    stubQueued = true; stubStatus = 500
+    const n = events.length
+    now += 2_000
+    assert.equal((await ask()).status, 503, '接管中连点：冷却内不再上报，照样回 503')
+    assert.equal(events.length, n)
+    now += 11_000; stubQueued = true; stubStatus = 500
     const failed = await ask()
     assert.equal(failed.status, 502); assert.equal(failed.json<J>().error, 'notify_failed')
     await writeFile(path.join(root, 'plain.html'), '<p>x</p>')
