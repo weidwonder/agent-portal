@@ -17,9 +17,15 @@ const sameSecret = (a: string, b: string): boolean => {
 const tokenHash = (t: string): string => createHash('sha256').update(t).digest('hex')
 
 export function createLinksStore(paths: DataPaths) {
-  // 令牌与代理密钥创建后不变：内存里记 值 → 链接编号，命中后只读那一条记录；未命中才扫全部目录。
+  // 令牌、代理密钥与预览密钥创建后不变：内存里记 值 → 链接编号，命中后只读那一条记录；未命中才扫全部目录。
+  // 预览密钥可能在建链接之后才补上（update 时登记）。
   const byToken = new Map<string, LinkId>()
   const byKey = new Map<string, LinkId>()
+  const byPreview = new Map<string, LinkId>()
+  const index = (l: LinkRecord): void => {
+    byToken.set(l.token, l.id); byKey.set(l.agent_key, l.id)
+    if (l.preview_key) byPreview.set(l.preview_key, l.id)
+  }
   let scanned = false // 已完整扫描过：之后新建的链接由 create 登记进索引，未命中就不必再读盘
   const get = async (id: LinkId): Promise<LinkRecord | null> => readJsonOr<LinkRecord | null>(paths.linkFile(id, 'link.json'), null)
   const write = async (rec: LinkRecord): Promise<void> => {
@@ -37,6 +43,17 @@ export function createLinksStore(paths: DataPaths) {
     const all = await Promise.all(ids.map((id) => get(id)))
     return all.filter((l): l is LinkRecord => l !== null)
   }
+  /** 先查内存索引并核对记录里的值；未命中且还没完整扫描过时扫一遍全部链接、建索引。 */
+  async function findBy(map: Map<string, LinkId>, field: (l: LinkRecord) => string | undefined, secret: string): Promise<LinkRecord | null> {
+    const match = (l: LinkRecord): boolean => { const v = field(l); return v !== undefined && sameSecret(v, secret) }
+    const hit = map.get(secret)
+    if (hit) { const l = await get(hit); if (l && match(l)) return l }
+    if (scanned) return null
+    const all = await list()
+    for (const l of all) index(l)
+    scanned = true
+    return all.find(match) ?? null
+  }
   return {
     get,
     list,
@@ -45,7 +62,7 @@ export function createLinksStore(paths: DataPaths) {
       if (await get(rec.id)) throw new Error('link exists: ' + rec.id)
       const stored = { ...rec, version: 1 }
       await write(stored)
-      byToken.set(stored.token, stored.id); byKey.set(stored.agent_key, stored.id)
+      index(stored)
       return stored
     },
     /** 读-改-写：fn 就地修改副本，version +1 后落盘并返回。 */
@@ -56,6 +73,7 @@ export function createLinksStore(paths: DataPaths) {
       fn(next)
       next.version = cur.version + 1
       await write(next)
+      if (next.preview_key) byPreview.set(next.preview_key, next.id)
       return next
     },
     /**
@@ -75,29 +93,15 @@ export function createLinksStore(paths: DataPaths) {
       const dir = paths.link(id)
       for (const name of await readdir(dir).catch(() => [] as string[])) if (name !== 'link.json') await rm(join(dir, name), { recursive: true, force: true })
       await rm(dir, { recursive: true, force: true })
-      for (const m of [byToken, byKey]) for (const [k, v] of m) if (v === id) m.delete(k)
+      for (const m of [byToken, byKey, byPreview]) for (const [k, v] of m) if (v === id) m.delete(k)
     },
     /** 该令牌属于一条已被彻底删除的链接。 */
     async isPurged(token: Token): Promise<boolean> { return (await purgedSet()).has(tokenHash(token)) },
     /** 令牌大小写敏感，精确比对。 */
-    async findByToken(token: Token): Promise<LinkRecord | null> {
-      const hit = byToken.get(token)
-      if (hit) { const l = await get(hit); if (l && sameSecret(l.token, token)) return l }
-      if (scanned) return null
-      const all = await list()
-      for (const l of all) { byToken.set(l.token, l.id); byKey.set(l.agent_key, l.id) }
-      scanned = true
-      return all.find((l) => sameSecret(l.token, token)) ?? null
-    },
-    async findByKey(key: string): Promise<LinkRecord | null> {
-      const hit = byKey.get(key)
-      if (hit) { const l = await get(hit); if (l && sameSecret(l.agent_key, key)) return l }
-      if (scanned) return null
-      const all = await list()
-      for (const l of all) { byToken.set(l.token, l.id); byKey.set(l.agent_key, l.id) }
-      scanned = true
-      return all.find((l) => sameSecret(l.agent_key, key)) ?? null
-    },
+    findByToken: (token: Token): Promise<LinkRecord | null> => findBy(byToken, (l) => l.token, token),
+    findByKey: (key: string): Promise<LinkRecord | null> => findBy(byKey, (l) => l.agent_key, key),
+    /** 预览密钥大小写敏感，精确比对；没有预览密钥的链接不会命中。 */
+    findByPreviewKey: (key: string): Promise<LinkRecord | null> => findBy(byPreview, (l) => l.preview_key, key),
   }
 }
 export type LinksStore = ReturnType<typeof createLinksStore>

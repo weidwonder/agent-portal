@@ -6,7 +6,7 @@
 
 - 宿主已装 Node 22（`node -v`），已装 dwc 且当前用户能执行 `dwc sub run --help`。
 - 在仓库根执行一次 `npm ci`（运行入口由 tsx 加载 TypeScript，没有构建步骤）。
-- 复制 `config.example.json` 为 `config.json` 并按本机填写：`public_base`（发给对方的链接前缀，局域网或 EasyTier 地址）、`projects`、`skills_dir`、`runner.dwc.seats`、`preview_ports`、`inbound.cidrs`。`admin` 与 `agent` 监听必须是回环地址，否则拒绝启动。
+- 复制 `config.example.json` 为 `config.json` 并按本机填写：`public_base`（发给对方的链接前缀：直连时是局域网或 EasyTier 地址，经反向代理时是代理的 https 地址，见下文）、`projects`、`skills_dir`、`runner.dwc.seats`、`preview_ports`、`inbound.cidrs`。`admin` 与 `agent` 监听必须是回环地址，否则拒绝启动。
 
 ## 管理员口令
 
@@ -19,10 +19,44 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --c
 ## 访问方式与部署限制
 
 - 管理台只能用 `http://127.0.0.1:<端口>/admin/` 或 `http://localhost:<端口>/admin/` 访问：管理接口对所有请求校验 `Host`，用机器名或局域网地址打开会收到 403。
-- 不支持在客户端口前放反向代理：自测链接靠连接的来源 IP 判断是否本机，IP 锁与来源限流也按来源 IP 计；同机反向代理会让所有请求都显示成本机来源。对方的电脑直接连客户端口。
+- 对方的电脑可以直接连客户端口，也可以经反向代理连（下一节）。经代理而没配 `trusted_proxies` 时，所有外部请求都显示成代理的地址，IP 锁、新 IP 提醒与来源限流全部失效。
+- 自测链接只给本机直连：请求带 `X-Real-IP`、`X-Forwarded-For` 或 `Forwarded` 即 403。
 - 以「不同电脑」为单位区分客户端：同一台电脑上的多个 AI 窗口来源 IP 相同，互相看不到对方的发话。
 
+## 经反向代理对外（例如公网 HTTPS）
+
+门户侧配置，改完重启（`preview_proxy` 需重启才生效，`trusted_proxies` 与 `preview_public_base` 重载即可）：
+
+| 键 | 填什么 |
+|---|---|
+| `public_base` | 代理对外的 https 地址，例如 `https://portal.example.com`（不带路径；发给对方的链接与预览地址都以它开头） |
+| `trusted_proxies` | 代理连到门户时的来源地址（IP 或 CIDR），例如 `["10.14.0.1"]`。只有来自这些地址的请求才读 `X-Real-IP`，其余一律按 TCP 对端认来源。只写代理本身的地址：写成网段（尤其 `0.0.0.0/0`）时，网段里任何一台机器都能伪造 `X-Real-IP` 绕过 IP 锁与来源限流 |
+| `preview_proxy` | `true`：预览改走 `<预览基址>/pv/<预览密钥>/`，由门户转发到本机预览端口；预览服务只放行回环，端口池与下一节的防火墙放行不再需要；代理的任务书多一节「公网预览」说明（地址只用 register 返回值、页面里一律相对路径、地址含密钥只发给当前对方） |
+| `preview_public_base` | 预览的独立主机，例如 `https://pv.example.com`（不带路径）；不填或空串时预览基址就是 `public_base`。填了且主机与 `public_base` 不同时，门户按 `Host` 分流：`/pv/` 只接受预览主机，`/l/` 不接受预览主机，不符各回 404；例外是本机直连（`http://127.0.0.1:<客户端口>/pv/…`，Host 为回环名、TCP 对端是本机且不带转发头），管理员在本机打开自测链接的预览用它，经 nginx 转发来的回环 Host 不算。这样对话页（含令牌）与预览页不同源，预览页里的脚本读不到对话页的存储与地址。各链接的预览之间仍同源（都在预览主机下），浏览器存储在链接之间共享：不要在同一个浏览器档案里打开多条链接的预览（`docs/TODO.md`） |
+
+代理侧（以 nginx 为例）的要点：
+
+- **两个主机各一段 server**（配了 `preview_public_base` 时）：门户主机（如 `portal.example.com`）只转 `location /l/`，预览主机（如 `pv.example.com`）只转 `location /pv/`，其余路径直接 404；两段都转到同一个客户端口（如 `http://<门户地址>:7300`），各自配好证书。没配 `preview_public_base` 时用一段 server 同时转 `/l/` 与 `/pv/`。管理（7301）与代理接口（7302）只在门户本机回环，MUST NOT 经代理暴露。
+- **`Host` 原样转发**：`proxy_set_header Host $host;`——门户按它分流 `/l/` 与 `/pv/`，预览服务按它与 `Origin` 核对同源写回。写成门户内网地址时：配了独立主机且按下条覆盖写 `X-Real-IP` 时 `/pv/` 全部 404（Host 写成回环名、又不带任何转发头时会被当成本机直连放行，两条 MUST 都要守），没配则预览能看、写回被当成跨站拒绝（403）。`$host` 不带端口，对外不是 443（或 80）时改用 `$http_host`。
+- **覆盖写 `X-Real-IP`**：`proxy_set_header X-Real-IP $remote_addr;`，`X-Forwarded-For` 同样用 `$remote_addr` 覆盖，不用 `$proxy_add_x_forwarded_for`（它会保留客户端自带的值）；门户只读 `X-Real-IP`，它不是单个合法 IP 时按代理地址记来源。另设 `X-Forwarded-Proto https`。
+- **超时与缓冲**：`proxy_read_timeout` 不少于 60s（长轮询单次 25 秒，求助命令等得更久）；`proxy_buffering off;`、`proxy_request_buffering off;`。
+- **请求体上限**：`client_max_body_size` 不小于单文件上限 `link_limits.file_mb`（默认 50 MB）与预览写回上限 32 MiB 中的大者，例如 `60m`。
+- **日志给令牌打码**：访问日志不记原始 URI 与 `Referer`，把 `/l/<令牌>`、`/pv/<预览密钥>` 换成占位：
+
+  ```nginx
+  map $request_uri $portal_uri {
+    ~^/l/[^/?]+(?<rest>.*)$  /l/<token>$rest;
+    ~^/pv/[^/?]+(?<rest>.*)$ /pv/<key>$rest;
+    default                  $request_uri;
+  }
+  log_format portal '$remote_addr [$time_local] "$request_method $portal_uri" $status $body_bytes_sent';
+  ```
+- **`Referrer-Policy`**：`/l/` 加 `add_header Referrer-Policy no-referrer always;`（门户开启 `preview_proxy` 时自己也会加）；`/pv/` 由门户设 `same-origin`，nginx 不必另加。
+- **预览写回**：原型页按页面里的 `anno-base` 找批注接口（`/pv/<密钥>/__anno/…`），只要 `/pv/` 整段原样转发就能写回，不需要为 `__anno` 单独配 location。前提是 `skills_dir` 下的 dw-prd 已带 `anno-base` 支持（dw-system `feat/anno-base` 合入之后）；还是 4.1.0 时页面会请求根下的 `/__anno/…`，内网直连能写回、经 `/pv/` 写不回（`engineering-context/dependencies/dw-system.md`）。
+
 ## 防火墙端口池（管理员在宿主的终端执行一次，本服务与会话内的代理都不代执行）
+
+开启 `preview_proxy` 时不需要本节：预览端口不对外，自检直接通过。
 
 预览端口靠 dwc 的 pf 锚点对局域网放行，放行集合在安装期定下，门户只校验、不索取权限：
 
@@ -51,7 +85,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.agent-portal.plist
 
 | 操作 | 命令 |
 |---|---|
-| 重载配置、场景与守则 | `launchctl kill SIGHUP gui/$(id -u)/com.agent-portal`；`data_dir`、`listen`、`preview_ports` 与口令哈希需要重启才生效，重载时忽略并在输出里列出 |
+| 重载配置、场景与守则 | `launchctl kill SIGHUP gui/$(id -u)/com.agent-portal`；`data_dir`、`listen`、`preview_ports`、`preview_proxy` 与口令哈希需要重启才生效，重载时忽略并在输出里列出 |
 | 重启 | `launchctl kickstart -k gui/$(id -u)/com.agent-portal` |
 | 停止 | `launchctl bootout gui/$(id -u)/com.agent-portal` |
 | 日志 | `data/logs/portal.out.log`、`data/logs/portal.err.log`；需要人处理的事件在 `<data_dir>/events.log` |

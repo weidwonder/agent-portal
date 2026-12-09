@@ -72,17 +72,33 @@ export interface CoreTexts {
   guard: string
   globalInstructions: string
   preamble: string
+  /** 公网预览一节（preamble-public-preview.md）：只在 preview_proxy 开启时由 withPublicPreview 接进通用说明。 */
+  publicPreview: string
   clientProtocolTpl: string
   clientHumanTpl: string
 }
 
-/** 读 core-text 目录里的五份核心文本；任一缺失即抛错。 */
+/** 读 core-text 目录里的六份核心文本；任一缺失即抛错（门户拒绝启动，check-config 报错），与 preview_proxy 开关无关。 */
 export async function loadCoreTexts(dir: string): Promise<CoreTexts> {
   const rd = (name: string): Promise<string> => readFile(join(dir, name), 'utf8')
-  const [guard, globalInstructions, preamble, clientProtocolTpl, clientHumanTpl] = await Promise.all([
-    rd('guard.md'), rd('global-instructions.md'), rd('preamble.md'), rd('client-protocol.md.tpl'), rd('client-human.html.tpl'),
+  const [guard, globalInstructions, preamble, publicPreview, clientProtocolTpl, clientHumanTpl] = await Promise.all([
+    rd('guard.md'), rd('global-instructions.md'), rd('preamble.md'), rd('preamble-public-preview.md'), rd('client-protocol.md.tpl'), rd('client-human.html.tpl'),
   ])
-  return { guard, globalInstructions, preamble, clientProtocolTpl, clientHumanTpl }
+  return { guard, globalInstructions, preamble, publicPreview, clientProtocolTpl, clientHumanTpl }
+}
+
+const PREVIEW_HEADING = '## 产物与预览'
+
+/**
+ * 把公网预览一节接在通用说明「## 产物与预览」一节之后、下一个二级标题之前；该节之后没有二级标题或找不到该节时接在末尾。
+ * 两段都是已渲染的文字，各自去掉首尾空行后以一个空行相隔。
+ */
+export function withPublicPreview(preamble: string, section: string): string {
+  const sec = section.trim()
+  const at = preamble.indexOf(PREVIEW_HEADING)
+  const next = at < 0 ? -1 : preamble.indexOf('\n## ', at + PREVIEW_HEADING.length)
+  if (next < 0) return preamble.trimEnd() + '\n\n' + sec + '\n'
+  return preamble.slice(0, next).trimEnd() + '\n\n' + sec + '\n\n' + preamble.slice(next + 1)
 }
 
 const SECRET_SHAPES: [RegExp, string][] = [

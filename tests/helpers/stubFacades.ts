@@ -39,6 +39,11 @@ export function stubClientFacade(w: StubWorld = createStubWorld()): ClientFacade
       const link = w.links.find((l) => l.token === token)
       return link ? { link } : { error: 401 }
     },
+    async resolvePreview(key) {
+      w.calls.push('client.resolvePreview')
+      const link = w.links.find((l) => l.preview_key === key)
+      return link ? { link } : { error: 404 }
+    },
     async noteRequest() { w.calls.push('client.noteRequest') },
     async hello(link, hostName) { w.calls.push('client.hello'); link.client.host_name = hostName },
     async say(link, text, fileIds) { w.calls.push('client.say'); return { seq: push(w, link.id, 'client', text, fileIds) } },

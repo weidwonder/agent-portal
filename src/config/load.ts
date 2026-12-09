@@ -19,6 +19,9 @@ function defaults(): Json {
     },
     preview_ports: { from: 7310, to: 7349 },
     inbound: { cidrs: ['192.168.0.0/16', '10.20.0.0/24'], anchor_file: '/etc/pf.anchors/com.dwclaude' },
+    trusted_proxies: [],
+    preview_proxy: false,
+    preview_public_base: '',
     admin: { display_name: '管理员', password_hash: '' },
     runner: {
       default: 'dwc',
@@ -88,7 +91,7 @@ export function loadConfig(path: string): { config: PortalConfig } | { error: st
 }
 
 /** 需要重启才生效的字段（eng-spec §2.5 动态列为「否」）：重载时保留旧值。 */
-const STATIC_FIELDS = ['data_dir', 'listen', 'preview_ports'] as const
+const STATIC_FIELDS = ['data_dir', 'listen', 'preview_ports', 'preview_proxy'] as const
 
 /**
  * SIGHUP 重载：校验失败保留上一份可用配置并返回错误；成功时需重启的字段沿用旧值并列入 ignored。

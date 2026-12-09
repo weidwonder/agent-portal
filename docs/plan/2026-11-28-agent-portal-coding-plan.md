@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-29'
+last_confirmed: '2026-12-09'
 authority_refs:
   - '实现切片的划分、依赖与合并顺序'
   - '各切片的对外接口签名、测试与验收命令'
@@ -232,7 +232,7 @@ export function serveStatic(root: string, urlPath: string): { path: string } | n
 
 - **目标**：prd 场景的全部内容；重写遵循 dw-prd 页面批注层保存契约的局域网预览服务，写回后上报外部事件。
 - **涉及文件**：`scenarios/prd/{scenario.json,instruction.md,client.md}`、`scenarios/prd/tools/serve.mjs`、`tests/integration/serve-tool.test.ts`、`tests/fixtures/dw-prd/*`（从 dw-prd 页面批注层真实请求序列固化）。
-- **对外接口**：`node serve.mjs --root <目录> --port <端口> --allow-cidr <网段>... [--agent-config <.portal/agent.json>]`；写回契约（HEAD 取 `x-proto-version`、POST `save` 带 `If-Match`）与事件上报见 eng-spec 附录 D。（括注：当时口径为服务自我后台化、由代理启动；现行由门户按 `hosted_service` 托管、只前台运行，见 eng-spec §4.13 与附录 D。）
+- **对外接口**：`node serve.mjs --root <目录> --port <端口> --allow-cidr <网段>... [--agent-config <.portal/agent.json>]`；写回契约（HEAD 取 `x-proto-version`、POST `save` 带 `If-Match`）与事件上报见 eng-spec 附录 D。（括注：当时口径为服务自我后台化、由代理启动；现行由门户按 `hosted_service` 托管、只前台运行，见 eng-spec §4.13 与附录 D。写回契约当时为整页写回；现行为 `/__anno/*` 并新增必填参数 `--dw-prd`，见 eng-spec FR-063。）
 - **依赖**：S0（场景类型）；事件接口契约取 eng-spec §3.2，测试里用桩接口服务。
 - **测试与验收**：`npx tsx --test tests/integration/serve-tool.test.ts`（来源网段外 403、Origin 不同源 403、路径越界 404、写回原子、20 秒去抖后只上报一次且文字不含批注内容，假时钟）；场景文件经 S1 的 `validateParams` 与 `renderTemplate` 通过（未知变量为零）；AC-042（场景目录）、AC-046（场景侧）。
 - **规模**：约 6 个文件。

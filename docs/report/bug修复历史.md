@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-30'
+last_confirmed: '2026-12-08'
 authority_refs:
   - 'web/admin/'
   - 'web/chat/'

@@ -21,6 +21,12 @@
 | 告警与 events.log 追加 | src/engine/asks.ts#raiseAlert | 直接调用 stores.events.log 写告警行 |
 | 场景宿主动作执行 | src/core/actions.ts#createHostActions | 在场景工具或代理会话里自己 spawn 带凭据的命令 |
 | 场景出站违禁词 | src/engine/forbidden.ts#forbiddenHits | 在门面里各自做词表匹配，绕过机密优先顺序 |
+| 客户端来源 IP（受信反向代理） | src/http/router.ts#clientIp | 在门面或引擎里自己读 X-Forwarded-For / X-Real-IP |
+| 预览地址 | src/core/vars.ts#previewUrl | 在 register、管理台或模板变量里各自拼端口地址或 /pv/ 地址 |
+| 预览经门户转发 | src/http/client/preview.ts#forwardPreview | 把 Referer 转给预览服务、在预览服务里按 Referer 定位页面 |
+| 预览独立主机的 Host 分流 | src/core/vars.ts#previewHostRole | 在路由里各自比较 Host 与 public_base |
+| 本机直连判定（预览独立主机下的 `/pv/` 例外） | src/http/client/routes.ts#loopbackDirect | 只看 Host 是不是回环名 |
+| prd 预览批注合并与写盘 | scenarios/prd/tools/serve.mjs#createPreviewServer（调 dw-prd preview.mjs 的 writeAnnotations，见 dependencies/dw-system.md） | 在 serve.mjs 里另写一份合并或整页写回 |
 
 ## 能力表（完整形态）
 

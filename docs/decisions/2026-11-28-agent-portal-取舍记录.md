@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-29'
+last_confirmed: '2026-12-09'
 authority_refs:
   - '设计定稿中由 AI 替用户决定的取舍及其否决方案'
   - '需求评审门（双轴）43 条的处置与已接受的残余风险'
@@ -86,7 +86,7 @@ authority_refs:
 | 乙 3 | 代理会话每轮一个进程，预览寿命矛盾 | 改稿 | 带入站放行的会话服务跨轮存活、stop 收割；预览可达性每 60 秒复测并显示；代理每回合开头检查（设计 §6.3）（括注：当时口径为带入站放行的会话服务跨轮存活、stop 收割；现行见设计 §6.3、eng-spec §4.13，预览服务由门户托管，回合结束后仍在） |
 | 乙 4 | dwc 没有默认席位 | 改稿（D13） | 座位列表 + 选座规则（设计 §3.3、FR-046、AC-056） |
 | 乙 5 | 限定会话里 git 跑不起来 | 改稿（D5） | 代理不使用 git（同甲 S-11） |
-| 乙 6 | dw-prd preview.mjs 不能薄封装、流程冲突 | 改稿（D1） | prd 场景自带局域网预览工具并重写批注契约，instruction 覆盖冲突句，预览副本放 preview/（附录 D） |
+| 乙 6 | dw-prd preview.mjs 不能薄封装、流程冲突 | 改稿（D1） | prd 场景自带局域网预览工具并重写批注契约，instruction 覆盖冲突句，预览副本放 preview/（附录 D）（括注：当时口径为重写批注契约；现行由 `serve.mjs` 自己监听、调用 dw-prd `preview.mjs` 的导出合并写盘，见 eng-spec FR-063） |
 | 乙 7 | launchd 的 PATH 不含 node | 改稿 | plist 显式设 PATH、命令用 node 绝对路径（FR-032、AC-041、D3 联调） |
 | 乙 8 | 技能目录只读不等于技能可被识别 | 改稿 | instruction 用 skills_dir 下绝对路径读 SKILL.md（附录 D）；联调核对 |
 | 乙 9 | 单次调用时限与 WorkBuddy 行为风险 | 改稿 | 等回复 ≤25 秒、--max-time 30，铁律加「不保存成技能、不总结」（附录 C、D5） |

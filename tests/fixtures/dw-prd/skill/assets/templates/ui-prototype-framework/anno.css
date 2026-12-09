@@ -1,0 +1,367 @@
+
+    /* 批注框架的私有颜色：用户批注紫红、AI 说明蓝、待拍板琥珀，已处理一律绿色填充 */
+    :root {
+      --anno-user: oklch(0.6 0.22 350);
+      --anno-note: oklch(0.55 0.2 264);
+      --anno-ask: oklch(0.7 0.16 70);
+      --anno-done: var(--success);
+    }
+
+    .anno-bar {
+      position: sticky;
+      top: 0;
+      z-index: 900;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 10px 24px;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in oklab, var(--background) 88%, transparent);
+      backdrop-filter: blur(14px);
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 13px;
+    }
+
+    .anno-bar__title { display: flex; align-items: center; gap: 7px; margin-right: 2px; font-weight: 600; }
+    .anno-bar__spacer { flex: 1 1 auto; }
+    .anno-count { color: var(--muted-foreground); font-size: 12px; }
+
+    /* 署名输入框：常驻工具栏，写批注前必填 */
+    .anno-name {
+      box-sizing: border-box;
+      width: 130px;
+      height: 32px;
+      padding: 0 10px;
+      border: 1px solid var(--input);
+      border-radius: var(--radius-md);
+      background: var(--background);
+      color: var(--foreground);
+      font: inherit;
+    }
+
+    .anno-name:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 45%, transparent); }
+
+    /* 让 AI 调整：按钮加旁边的提示文字 */
+    .anno-ask { display: flex; align-items: center; gap: 8px; }
+    .anno-ask-hint { color: var(--muted-foreground); font-size: 12px; }
+
+    /* 未保存横幅与"原型已更新"条：工具栏内单独占一行，不新增层级 */
+    .anno-banner {
+      display: flex;
+      flex: 0 0 100%;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      box-sizing: border-box;
+      padding: 8px 12px;
+      border: 1px solid var(--warning);
+      border-radius: var(--radius-md);
+      background: color-mix(in oklab, var(--warning) 18%, var(--background));
+      color: var(--foreground);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .anno-banner--info { border-color: var(--anno-note); background: color-mix(in oklab, var(--anno-note) 12%, var(--background)); }
+    .anno-banner__text { flex: 1 1 320px; }
+    .anno-banner__note { color: var(--destructive); }
+
+    /* 全局反馈列表里每条前的状态点：与图钉同色，AI 回复过的填绿 */
+    .anno-dot {
+      width: 8px;
+      height: 8px;
+      flex: none;
+      margin-top: 6px;
+      box-sizing: border-box;
+      border: 2px solid var(--anno-user);
+      border-radius: 50%;
+      background: var(--anno-user);
+    }
+
+    .anno-dot--answered { background: var(--anno-done); }
+
+    /* 设计说明面板：挂在工具栏下方，默认收起 */
+    .anno-notes-panel {
+      position: sticky;
+      top: 46px;
+      z-index: 890;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in oklab, var(--background) 96%, transparent);
+      backdrop-filter: blur(14px);
+    }
+
+    .anno-notes-panel[hidden] { display: none !important; }
+
+    .anno-notes-panel__inner {
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 14px 24px 16px;
+      font-family: var(--font-sans);
+    }
+
+    .anno-bar [data-act="notes"] { border-color: var(--primary); color: var(--primary); }
+
+    .anno-state { display: flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+
+    .anno-state__dot {
+      width: 7px;
+      height: 7px;
+      flex: none;
+      border-radius: 50%;
+      background: var(--muted-foreground);
+    }
+
+    .anno-state--saved .anno-state__dot { background: var(--success); }
+    .anno-state--dirty .anno-state__dot { background: var(--warning); }
+
+    /* 批注气泡：挂在被批注元素右上角内侧，纯 CSS 绘制，无图片、无外部资源 */
+    /* data-anno-host 恒加（点图钉时靠它 closest 回宿主），但只有取值为 "rel" 才提升定位：
+       attach() 按 computed position 判定，本来是 static 的才给 "rel"。绝对/相对/固定定位的元素
+       取值为空串，因此不会被本行改写掉自己的定位。 */
+    [data-anno-host="rel"] { position: relative; }
+
+    /* ────────── 为什么这一块几乎每条都带 !important ──────────
+       图钉是 `<button class="anno-pin">`，而它 **appendChild 进产出方的元素内部**——
+       产出方写一条标签选择器（`button { … }`、`.act button { … }`）就会命中它，且
+       `.act button` 的特异性(0,1,1)本就压过 `.anno-pin`(0,1,0)。实测：一条
+       `.act button { width:100%; height:40px; background:#0f172a }` 把图钉撑成整块深色
+       盖住宿主按钮，页面上只剩一个感叹号，hover 气泡也出不来——而这一切零报错，
+       用户以为是自己的按钮坏了。
+       2.12.0 外观层默认不装配后，产出方 MUST 自己写全部控件样式，写标签选择器的概率
+       大幅上升，这条从偶发变成高频，因此 MUST 由框架自己兜住，MUST NOT 靠在纪律里写
+       一句"别用标签选择器"来防——那是靠 agent 记住，必然漏。
+       只锁**会让它变形或盖住宿主**的属性；颜色变体、hover 变换等仍可正常层叠。 */
+    /* ────────── [hidden] 在框架 UI 内恒生效 ──────────
+       `[hidden]` 的 `display: none` 来自 UA 样式表，**任何**作者的 display 声明都压过它——
+       元素照样占位、照样可点，而 JS 里的 `x.hidden = true` 看起来完全正常。框架早先为
+       .anno-notes-panel 单独处理过一次，但那是一条一条补的，新加元素必然漏：2.12.0 加
+       编辑态提示（display:flex）与"放弃修改"按钮（.anno-btn 的 display:inline-flex
+       !important）时又各踩一次，两个控件在还没有任何回复时就恒显示，用户以为自己莫名
+       进了编辑模式。所以这里 MUST 用覆盖整个框架 UI 的规则，MUST NOT 退回逐个元素补。 */
+    [class^="anno-"][hidden],
+    [class*=" anno-"][hidden],
+    .anno-bar [hidden],
+    .anno-pop [hidden],
+    .anno-notes-panel [hidden],
+    .screen-notes__acts [hidden] { display: none !important; }
+
+    .anno-pin {
+      position: absolute !important;
+      /* 贴元素内侧而非外侧：外侧偏移会被任何 overflow: auto|hidden 的祖先裁掉，图钉整枚看不见。 */
+      top: 2px !important;
+      bottom: auto !important;
+      left: auto !important;
+      /* 层级 1：压过没有层级的兄弟元素，又低于纪律要求浮层显式写的 2 及以上，所以弹窗、抽屉盖住
+         宿主时也盖住图钉。同时低于批注框架自身的 .anno-notes-panel(890) / .anno-bar(900)
+         / .anno-pop(1000) / .anno-cursor(1100)，不会遮住框架自己的 UI。 */
+      z-index: 1 !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      box-sizing: border-box !important;
+      /* 宽度随标记（张1、张伟12）变宽，最小 18px */
+      width: auto !important;
+      height: 18px !important;
+      min-width: 18px !important;
+      min-height: 0 !important;
+      max-width: none !important;
+      max-height: none !important;
+      margin: 0 !important;
+      padding: 0 4px !important;
+      border: 1.5px solid var(--background) !important;
+      border-radius: 9px 9px 9px 3px !important;
+      color: #fff !important;
+      font-family: var(--font-sans) !important;
+      font-size: 10px !important;
+      font-weight: 600 !important;
+      line-height: 1 !important;
+      text-transform: none !important;
+      letter-spacing: normal !important;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm) !important;
+      transition: transform 0.12s;
+      /* 宿主是 flex/grid 容器时，图钉会成为它的 item 并参与布局分配（absolute 元素在
+         grid 里仍会被当成 item 定位）。这两条把它从任何父布局的分配里摘出去。 */
+      flex: none !important;
+      grid-area: unset !important;
+    }
+
+    .anno-pin:hover { transform: scale(1.15); }
+    .anno-pin .icon { width: 10px; height: 10px; stroke-width: 2.5; }
+    /* 背景色同样要锁：三种图钉靠颜色区分（说明 / 待拍板 / 用户批注），被产出方的
+       `button { background: … }` 刷成同一色就分不出来了，而页面照常打开。 */
+    .anno-pin--note { background: var(--anno-note) !important; }
+    .anno-pin--ask { background: var(--anno-ask) !important; }
+    .anno-pin--user { background: var(--anno-user) !important; }
+    /* 已处理：原色轮廓、绿色填充（用户批注原色是紫红，说明是蓝，待拍板是琥珀）；同样带 !important，
+       因为产出方的标签选择器会命中图钉。 */
+    .anno-pin--answered { background: var(--anno-done) !important; border: 2px solid var(--anno-user) !important; }
+    .anno-pin--note.anno-pin--answered { border-color: var(--anno-note) !important; }
+    .anno-pin--ask.anno-pin--answered { border-color: var(--anno-ask) !important; }
+
+    /* MUST 带 !important：.anno-pin 的 display 为挡产出方的标签选择器带了 !important，
+       框架自己的这条覆盖规则不带就压不过它——工具栏的"隐藏批注"会整个失效。凡是覆盖
+       .anno-pin / .anno-btn 上任何带 !important 属性的规则，都受这条约束。 */
+    [data-anno-hidden] .anno-pin { display: none !important; }
+
+    .anno-pop {
+      position: fixed;
+      z-index: 1000;
+      width: 300px;
+      max-height: 70vh;
+      overflow: auto;
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      background: var(--popover);
+      color: var(--popover-foreground);
+      box-shadow: var(--shadow-lg);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .anno-pop[hidden] { display: none !important; }
+    .anno-pop--tip { width: auto; max-width: 280px; padding: 8px 12px; pointer-events: none; }
+
+    .anno-pop__head {
+      margin-bottom: 8px;
+      color: var(--muted-foreground);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      word-break: break-word;
+    }
+
+    .anno-pop textarea {
+      display: block;
+      width: 100%;
+      min-height: 84px;
+      padding: 8px 10px;
+      border: 1px solid var(--input);
+      border-radius: var(--radius-md);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      resize: vertical;
+    }
+
+    .anno-pop textarea:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 45%, transparent); }
+    .anno-pop__row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+    .anno-pop__row--split { justify-content: space-between; }
+
+    .anno-list { display: flex; flex-direction: column; margin-bottom: 10px; }
+
+    .anno-list li {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .anno-list li:last-child { border-bottom: 0; }
+
+    /* 正在被修改的那条：左侧色条 + 底色，一眼看出改的是哪条，而不是以为在新增。 */
+    .anno-list li.is-editing {
+      margin: 0 -6px;
+      padding-left: 6px;
+      border-left: 3px solid oklch(0.7 0.16 70);
+      background: color-mix(in oklab, oklch(0.7 0.16 70) 12%, transparent);
+      border-radius: 4px;
+    }
+
+    .anno-editing {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 0 6px;
+      color: oklch(0.55 0.14 70);
+      font-size: 12px;
+    }
+
+    .anno-editing .icon { width: 12px; height: 12px; }
+    .anno-list p { flex: 1 1 auto; margin: 0; word-break: break-word; }
+    .anno-list small { color: var(--muted-foreground); font-size: 11px; }
+    .anno-who { margin-right: 6px; font-weight: 600; }
+    .anno-list li.anno-msg--ai p { color: oklch(0.45 0.15 264); }
+
+    /* 拾取模式：光标跟随一枚气泡，命中元素描边 */
+    [data-anno-picking] { cursor: crosshair; }
+    [data-anno-picking] [data-anno-hit] { outline: 2px solid var(--anno-user); outline-offset: 2px; border-radius: 3px; }
+
+    .anno-cursor {
+      position: fixed;
+      z-index: 1100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50% 50% 50% 3px;
+      background: var(--anno-user);
+      color: #fff;
+      box-shadow: var(--shadow-md);
+      pointer-events: none;
+      transform: translate(8px, 8px);
+    }
+
+    /* 必须显式盖掉：作者样式里的 display 会压过 [hidden] 的 UA 默认 display:none */
+    .anno-cursor[hidden] { display: none !important; }
+
+    .anno-cursor .icon { width: 11px; height: 11px; stroke-width: 2.5; }
+
+    .anno-note__text { margin: 0 0 10px; padding: 8px 10px; border-left: 2px solid var(--primary); background: var(--muted); border-radius: var(--radius-sm); word-break: break-word; }
+
+    @media print { .anno-bar, .anno-pop, .anno-cursor { display: none !important; } }
+  
+    /* ────────── 批注框架自用控件（私有，不属于产出方可用的样式面） ──────────
+       工具栏与弹窗此前借用 DESIGN-SYSTEM 的 .btn / .card-content。2.12.0 起外观层
+       默认不装配，借用会让批注 UI 在默认路径上整个裸奔，因此这里自带一份最小实现。
+       类名一律 anno- 前缀：它们是框架内部件，MUST NOT 出现在 §8.3 的可用 class 表里，
+       产出方也 MUST NOT 使用。 */
+    /* 同 .anno-pin 的理由：屏注解区住在 .device-wrap 内，产出方一条 `.device-wrap button`
+       或裸 `button { width: 100% }` 就会把状态切换按钮撑成整行。这里只锁尺寸盒，配色仍可层叠。 */
+    .anno-btn {
+      display: inline-flex !important;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box !important;
+      gap: 6px;
+      width: auto !important;
+      min-width: 0 !important;
+      max-width: none !important;
+      height: 32px !important;
+      margin: 0 !important;
+      padding: 0 12px !important;
+      flex: none !important;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+    }
+
+    .anno-btn:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); }
+    .anno-btn:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 45%, transparent); }
+    .anno-btn:disabled, .anno-btn[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+    .anno-btn .icon { width: 14px; height: 14px; }
+
+    .anno-btn--outline { background: var(--background); color: var(--foreground); border-color: var(--border); }
+    .anno-btn--outline:hover { background: var(--accent); color: var(--accent-foreground); }
+    .anno-btn--ghost { background: transparent; color: var(--foreground); }
+    .anno-btn--ghost:hover { background: var(--accent); color: var(--accent-foreground); }
+    /* 同上：.anno-btn 的 width / padding 带了 !important，这里不带就压不过。 */
+    .anno-btn--icon { width: 32px !important; padding: 0 !important; }
+
+    /* 设计说明面板的正文外壳（原先借 .card-content） */
+    .anno-notes-body { padding: 14px 16px; }

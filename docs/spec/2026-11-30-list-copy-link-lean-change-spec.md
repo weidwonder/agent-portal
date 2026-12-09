@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-30'
+last_confirmed: '2026-12-08'
 authority_refs:
   - '管理台一览行与详情的 url 字段'
   - '管理台一览与详情的复制链接按钮'

@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-30'
+last_confirmed: '2026-12-08'
 authority_refs:
   - 'LinkLimits.daily_turns 取值与用量守卫对 null 的处理'
   - '管理台新建链接表单的用量上限输入'

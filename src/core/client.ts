@@ -114,6 +114,8 @@ export function createClientFacade(core: Core): ClientFacade {
       return r
     },
 
+    resolvePreview: (key, ip) => core.ipguard.resolvePreview(key, ip),
+
     async noteRequest(link, ip, headers, entry, meta) {
       if (entry) {
         const { cookie: _c, authorization: _a, ...kept } = headers

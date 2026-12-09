@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PortalConfig } from '../types/config.js'
+import { ipEntryProblem } from '../util/iplist.js'
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost'])
 const SCRYPT = /^scrypt\$\d+\$\d+\$\d+\$[^$]+\$[^$]+$/
@@ -26,6 +27,18 @@ export function validateConfig(c: PortalConfig): string[] {
   const pp = c.preview_ports
   if (!isPort(pp.from) || !isPort(pp.to) || pp.from > pp.to) e.push('preview_ports: from/to 必须是 1–65535 且 from ≤ to')
   if (!isStrings(c.inbound.cidrs) || c.inbound.cidrs.length === 0) e.push('inbound.cidrs: 至少一个网段')
+  if (!Array.isArray(c.trusted_proxies)) e.push('trusted_proxies: 必须是 IP 或 CIDR 的数组')
+  else for (const p of c.trusted_proxies as unknown[]) { const why = ipEntryProblem(p); if (why) e.push('trusted_proxies: ' + JSON.stringify(p) + ' ' + why) }
+  if (typeof c.preview_proxy !== 'boolean') e.push('preview_proxy: 必须是 true 或 false')
+  if (typeof c.preview_public_base !== 'string') e.push('preview_public_base: 必须是字符串（不填或空串表示同 public_base）')
+  else if (c.preview_public_base !== '') {
+    let ok = false
+    try {
+      const u = new URL(c.preview_public_base)
+      ok = /^https?:$/.test(u.protocol) && u.pathname === '/' && !u.search && !u.hash && !u.username && !u.password
+    } catch { /* 下面报错 */ }
+    if (!ok) e.push('preview_public_base: 必须是不带路径、查询串与账号的 http 或 https 地址（如 https://pv.example.com）')
+  }
   if (typeof c.admin.password_hash !== 'string' || !SCRYPT.test(c.admin.password_hash)) {
     e.push('admin.password_hash: 必填，格式 scrypt$N$r$p$<salt_b64>$<hash_b64>')
   }

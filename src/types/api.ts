@@ -5,6 +5,7 @@ import type { ArtifactRecord, FileRecord, MessageRecord } from './message.js'
 import type { ScenarioManifest, ScenarioParam } from './scenario.js'
 import type { Settings } from './config.js'
 import type { DirListing } from '../workspace/dirs.js'
+import type { PreviewResolveResult } from '../engine/ipguard.js'
 
 /** 三个门面由 core/portal.ts 装配；HTTP 层只依赖这些接口。 */
 
@@ -25,6 +26,8 @@ export interface ClientFrom { ip: string }
 
 export interface ClientFacade {
   resolve(token: Token, ip: string): Promise<{ link: LinkRecord } | { error: 401 | 403 | 410 | 429 | 503; self_test?: boolean }>
+  /** 预览代理的密钥解析（只在 preview_proxy 开启时有路由调用）；错误码含义见 engine/ipguard.ts 的 resolvePreview。 */
+  resolvePreview(key: string, ip: string): Promise<PreviewResolveResult>
   /** meta 只在入口页请求带：path 是已把令牌换成占位的路径，verdict 是人 / AI 判据的结果（判据要看 ?format，只有路由层知道）。 */
   noteRequest(link: LinkRecord, ip: string, headers: Record<string, string>, entry: boolean, meta?: { path: string; verdict: 'human' | 'ai' }): Promise<void>
   hello(link: LinkRecord, hostName: string): Promise<void>
@@ -103,6 +106,8 @@ export interface LinkDetail {
   messages: MessageRecord[]
   session: { name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number; runner_failed: boolean; log_path?: string }
   artifacts: ArtifactRecord[]
+  /** preview_proxy 开启时为 true（预览地址经门户 /pv/ 转发），管理台据此写预览的可见范围；关闭时没有此字段。 */
+  preview_via_portal?: true
   files: FileRecord[]
   /** 往来文件实际所在目录：链接有 transfer 目录时是它，否则是门户数据目录里的 files 目录。 */
   files_dir: string

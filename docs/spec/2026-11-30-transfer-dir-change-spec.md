@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-30'
+last_confirmed: '2026-12-08'
 authority_refs:
   - 'scenario.json 的 transfer_dir 字段与往来文件落盘位置（FR-057、AC-075）'
   - 'LinkRecord.workspace.transfer、FileRecord.path'

@@ -2,12 +2,12 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-11-30'
+last_confirmed: '2026-12-09'
 authority_refs:
   - '测试分层与各层的责任边界'
   - '假运行器的脚本化行为契约'
   - 'dwc 输出样本夹具的来源与固化方式'
-  - '验收项 AC-001…AC-078 与测试位置的对应'
+  - '验收项 AC-001…AC-083 与测试位置的对应'
 ---
 
 # agent-portal_测试方案
@@ -68,7 +68,7 @@ authority_refs:
 | `tests/integration/seat-alerts.test.ts` | 单座位不读额度不告警，多座位读不到额度 1 小时内只告警一次 | AC-056 |
 | `tests/unit/sysnotify.test.ts`、`tests/integration/system-notify.test.ts`、`tests/unit/notify.test.ts` | 宿主系统通知（固定脚本、文字清洗、开关与失败只写 `events.log`）、测试通知接口鉴权、浏览器通知授权时机 | AC-019 |
 | `tests/integration/mergeback-deliverables.test.ts` | 场景 `deliverables` 声明下被源仓库忽略的交付物进清单与提交，声明之外的忽略文件与敏感路径不进，加载时拒绝非法模式 | AC-032 |
-| `tests/integration/serve-tool.test.ts` | prd 预览服务的路径防护、写回契约、来源网段与 Origin 校验、事件上报、链接结束后自检退出 | AC-046 AC-061（自动化部分） |
+| `tests/integration/serve-tool.test.ts` | prd 预览服务（以 dw-prd 快照 `tests/fixtures/dw-prd/skill/` 真跑）：发出的原型页与 `anno-base` 前缀、`/__anno/status|sync|ask` 各接口、版本冲突合并与越权改删、多页面、`save` 410 与 `wait` 404、路径防护、来源网段与 Origin 校验、事件上报与「让 AI 调整」、「让 AI 调整」的 10 秒冷却、10 分钟内写回事件的标题与刷新提示、接管中 503、去重键超长截断、Host 大写的同源判定、`--dw-prd` 缺失、载不进与在工作目录之内、链接结束后自检退出 | AC-046 AC-061（自动化部分） AC-082 |
 | `tests/unit/dwc-argv.test.ts`（`stop` 纯文字回执）、`tests/integration/turns.test.ts`（首个会话 `failed_to_start` 后重新起会话；dwc 恢复会话失败的旧结果） | 真实 `dwc stop` 退出码 0 即成功；启动即失败的会话不再续聊；`result` 的 round 加一但 `ended_at` 早于发话时不交付旧回复、走运行器失败路径、消息留队列、恢复后重送，`ended_at` 缺省或不早于发话照常交付 | AC-036 AC-009 |
 | `tests/integration/host-actions.test.ts` | 宿主动作的环境与参数、退出码、超时与进程组、截断、404/410/422/413/429、每链接合计限频、排队深度、收回与请求方断开时取消、串行、回调进度、真实代理命令 `action`/`status`/`notice`、任务书动作清单、进度的覆盖与上限、提醒限频、出站违禁词（回复改写、固定话术、T14 后补发，另见 `rewrite-batch.test.ts`、「」豁免、严格正则、机密优先、say 路径、求助等待语与 `admin_display_name`、文件说明与登记标题、原文留痕、待改写标记）、empty-dir 附件相对路径 | AC-065 AC-066 AC-067 AC-068 |
 | `tests/integration/rewrite-batch.test.ts` | 改写要求独占回合（同时在队列的管理员插话与对方消息留到下一回合并各自得到回复）、T14 之后补发一次且干净则正常交付、补发仍命中不发第二条 T14 并告警且不再补发、接管等待期间追加的改写要求不折叠进交还同步 | AC-068 |
@@ -79,6 +79,7 @@ authority_refs:
 | `tests/integration/purge-links.test.ts` | 彻底删除的状态门禁与 404；删除后链接目录、工作区、端口登记消失、令牌 410（散列落盘、不含原文）、一览与详情不再出现、`events.log` 留痕、场景数据与项目目录不动；已过期、已清理与准备失败可删；仍有会话先停后删、停不下来 409 不删；批量的四种状态校验、`ids` 钉范围、部分失败进失败清单；删工作区后失败转 `cleaned`（不可恢复、可再删）、令牌清单损坏按空处理、已删令牌不计限流、并发删除的散列都落盘（含冷启动首次加载清单时并发）、非法编号 404 | AC-076 AC-077 |
 | `tests/e2e/admin-smoke.test.ts`（彻底删除） | 详情页按钮只在四种可删状态出现、确认层内容、取消不调接口、确认调 DELETE 并回一览；一览入口显隐、弹层默认不勾选、名单（含已清理）按状态勾选与条数、只提交名单内编号、失败留在弹层 | AC-078 |
 | `tests/helpers/portalEnv.ts` | 默认把 prd 复制进临时场景目录，另写入没有目录参数的 `plain` 场景（往来文件回落 `data/` 的夹具）；`git ls-files scenarios` 只含 prd 由合并前人工核对 | AC-069 |
+| `tests/unit/public-proxy.test.ts`、`tests/integration/public-proxy.test.ts`、`tests/integration/deploy.test.ts`（`check-firewall`）、`tests/unit/guard-files.test.ts`（核心文本） | 受信代理名单的校验与匹配、来源 IP 判定（受信 / 不受信对端 × 有 / 无 / 非法 `X-Real-IP`）、IP 锁与失败限流按真实来源、自测链接经代理 403；预览密钥、预览地址与模板变量（开 / 关、`preview_public_base`）、Host 分流判定、请求体上限与 `serve.mjs` 同值；经真实 `serve.mjs` 的子目录原型页：发出的页面带 `../`、从中切出的 `anno.js` 算出 `/pv/<密钥>/` 前缀与相对页面名、按它 status、sync 写回、跨站拒绝、`save` 410、`ask` 事件到达门户；预览独立主机的 Host 分流与重载、本机直连可走 `/pv/`（自测链接的预览）而经受信代理或伪造的回环 Host 仍 404；尾斜杠 302、404 计入限流、410、403、502、413、Referrer-Policy；开启时端口池免检与派发无入站放行、老链接启动补密钥；关闭时无 `/pv/` 且地址不变；公网预览一节的接入位置、开关两态的任务书、缺文件拒绝启动 | AC-079 AC-080 AC-081 AC-082 AC-083 |
 | `tests/integration/portal-admin.test.ts`（自测链接） | 端口池未装时自测链接仍可建，普通链接仍 409 | AC-030 AC-054 |
 | `tests/integration/portal-admin.test.ts`（对方地址）、`tests/e2e/admin-smoke.test.ts`（复制链接） | 一览行与详情的 `url` 等于建链接返回的地址，对方消息接口不含 `url`；复制按钮的显隐、写剪贴板、不跳转、手动复制文本框 | AC-038 |
 

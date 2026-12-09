@@ -47,6 +47,7 @@ async function checkConfig(path: string): Promise<number> {
 async function checkFw(path: string): Promise<number> {
   const r = loadConfig(path)
   if ('error' in r) { err('配置不可用：' + r.error.join('；')); return 1 }
+  if (r.config.preview_proxy) { out('已开启 preview_proxy：预览经门户转发，不需要端口池放行'); return 0 }
   const c = await checkFirewall(r.config)
   if (c.ok) { out('端口池放行条齐全'); return 0 }
   err(A.firewallSteps(r.config, c.missing))

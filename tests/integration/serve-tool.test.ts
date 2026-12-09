@@ -6,6 +6,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { FakeClock } from '../helpers/fakeClock.js'
 import { makeTmp } from '../helpers/tmpData.js'
@@ -16,23 +17,39 @@ import { LINK_ENDED_EXIT, SERVE_REFUSED_EXIT } from '../../src/core/hosted.js'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const SERVE = path.resolve(here, '../../scenarios/prd/tools/serve.mjs')
 const FIXTURES = path.resolve(here, '../fixtures/dw-prd')
+const PROTOTYPE = path.join(FIXTURES, 'prototype.html')
+const DW_PRD = path.join(FIXTURES, 'skill', 'scripts', 'preview.mjs')
 
 interface Service { server: http.Server; listen(): Promise<{ port: number }>; close(): Promise<void> }
 interface Mod {
   createPreviewServer(opts: Record<string, unknown>): Service
+  loadDwPrd(file: string): Promise<Record<string, unknown>>
+  annoBaseFor(urlPath: string): string
+  injectAnnoBase(html: string, base: string): string
+  eventKey(rel: string): string
   ipInCidrs(ip: string, cidrs: unknown[]): boolean
   parseCidr(text: string): unknown
   LINK_ENDED_EXIT: number
   SERVE_REFUSED_EXIT: number
 }
-let baseHtml = ''
 /** 事件走真实的本机 HTTP，假时钟推进后要等请求落地。 */
 async function eventsReach(events: unknown[], n: number): Promise<void> {
   for (let i = 0; i < 200 && events.length < n; i++) await new Promise((r) => { setTimeout(r, 10) })
 }
 const mod = (await import(pathToFileURL(SERVE).href)) as Mod
+const dwPrd = await mod.loadDwPrd(DW_PRD)
 
 interface Captured { auth: string | undefined; body: Record<string, string> }
+type J = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const C1 = 'aaaaaaaa'
+const C2 = 'bbbbbbbb'
+const me = (client: string, name: string) => ({ client, name, claim: false })
+const fb = (uid: string, text: string, over: J = {}) => ({ uid, text, at: '2026-12-09T01:00:00.000Z', ...over })
+/** 页面提交的同步请求体：只有批注数据，这里用全局反馈（不需要锚点）。 */
+const syncBody = (m: J, global: J[] = [], extra: J = {}) => ({ schema: 'prd-annotations@2', layout: null, me: m, data: { items: [], global, replies: [], deleted: [], ...extra } })
+const readData = (html: string): J => JSON.parse(/id="anno-data">([\s\S]*?)<\/script>/.exec(html)![1])
+const metas = (html: string): string[] => html.match(/<meta name="anno-base"[^>]*>/g) ?? []
 
 describe('prd 预览服务', () => {
   let root: string
@@ -44,9 +61,12 @@ describe('prd 预览服务', () => {
   let stub: http.Server
   let stubBase: string
   let stubStatus: number
+  let stubMerged: boolean
+  let stubQueued: boolean
+  let now: number
 
-  async function start(allow: string[] = ['127.0.0.0/8']): Promise<void> {
-    svc = mod.createPreviewServer({ root, host: '127.0.0.1', port: 0, allowCidrs: allow, clock, agentConfig: { api: stubBase, key: 'k-secret' }, log: () => {} })
+  async function start(allow: string[] = ['127.0.0.0/8'], o: Record<string, unknown> = {}): Promise<void> {
+    svc = mod.createPreviewServer({ root, host: '127.0.0.1', port: 0, allowCidrs: allow, clock, now: () => now, dwPrd, agentConfig: { api: stubBase, key: 'k-secret' }, log: () => {}, ...o })
     const addr = await svc.listen()
     base = 'http://127.0.0.1:' + addr.port
   }
@@ -56,17 +76,19 @@ describe('prd 预览服务', () => {
     root = path.join(t.dir, 'preview')
     cleanup = t.cleanup
     await mkdir(root, { recursive: true })
-    await copyFile(path.join(FIXTURES, 'proto.html'), path.join(root, 'proto.html'))
-    baseHtml = await readFile(path.join(FIXTURES, 'proto.html'), 'utf8')
+    await copyFile(PROTOTYPE, path.join(root, 'proto.html'))
     clock = new FakeClock()
     events = []
     stubStatus = 202
+    stubMerged = false
+    stubQueued = true
+    now = Date.parse('2026-12-09T02:00:00.000Z')
     stub = http.createServer((req, res) => {
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => chunks.push(c))
       req.on('end', () => {
         if (req.url === '/agent/events') events.push({ auth: req.headers.authorization, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, string> })
-        res.writeHead(stubStatus, { 'content-type': 'application/json' }).end('{"queued":true,"merged":false}')
+        res.writeHead(stubStatus, { 'content-type': 'application/json' }).end(JSON.stringify({ queued: stubQueued, merged: stubMerged }))
       })
     })
     await new Promise<void>((r) => stub.listen(0, '127.0.0.1', r))
@@ -80,84 +102,162 @@ describe('prd 预览服务', () => {
     await cleanup()
   })
 
-  const page = async (): Promise<string> => readFile(path.join(root, 'proto.html'), 'utf8')
-  const withNote = (html: string, note: string): string => html.replace('"global":[]', '"global":[{"id":"g1","text":"' + note + '"}]')
-  const save = (body: string, headers: Record<string, string>, url = '/save') =>
-    httpRequest('POST', base + url, { headers: { 'content-type': 'text/html; charset=utf-8', referer: base + '/proto.html', ...headers }, body })
+  const disk = async (rel = 'proto.html'): Promise<string> => readFile(path.join(root, rel), 'utf8')
+  const status = async (page = '/proto.html', client = ''): Promise<J> => (await httpRequest('GET', base + '/__anno/status?page=' + encodeURIComponent(page) + '&client=' + client)).json<J>()
+  const sync = (body: unknown, page = '/proto.html', headers: Record<string, string> = {}) =>
+    httpRequest('POST', base + '/__anno/sync?page=' + encodeURIComponent(page), { headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+  const ask = (page = '/proto.html', headers: Record<string, string> = {}) =>
+    httpRequest('POST', base + '/__anno/ask?page=' + encodeURIComponent(page), { headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ client: C1 }) })
 
-  test('dw-prd 页面批注层的请求序列：HEAD 取版本、If-Match 写回、旧版本 409、sendBeacon 的 ?v=', async () => {
-    const seq = JSON.parse(await readFile(path.join(FIXTURES, 'sequence.json'), 'utf8')) as { steps: { method: string; url: string; expect: { status: number } }[] }
-    const performed: [string, string, number][] = []
+  test('发出的原型页：换上当前框架、打序号戳、按深度写入批注接口前缀；磁盘不变；非原型页原样', async () => {
+    await mkdir(path.join(root, 'sub', 'deep'), { recursive: true })
+    await copyFile(PROTOTYPE, path.join(root, 'sub', 'b.html'))
+    await copyFile(PROTOTYPE, path.join(root, 'sub', 'deep', 'index.html'))
+    await writeFile(path.join(root, 'plain.html'), '<!doctype html><head><title>x</title></head><p>不是原型</p>')
     await start()
-    const head = await httpRequest('HEAD', base + '/proto.html')
-    performed.push(['HEAD', '/proto.html', head.status])
-    assert.equal(head.status, 200)
-    const v0 = head.headers['x-proto-version']
-    assert.match(v0, /^[0-9a-f]{16}$/)
-
-    const html1 = withNote(await page(), 'first')
-    const r1 = await save(html1, { 'if-match': v0 })
-    performed.push(['POST', '/save', r1.status])
-    assert.equal(r1.status, 200)
-    const v1 = r1.json<{ ok: boolean; version: string }>().version
-    assert.equal(r1.json<{ ok: boolean }>().ok, true)
-    assert.equal(await page(), html1)
-    assert.equal((await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version'], v1)
-
-    const stale = await save(withNote(html1, 'second'), { 'if-match': v0 })
-    performed.push(['POST', '/save', stale.status])
-    assert.equal(stale.status, 409)
-    const sj = stale.json<{ ok: boolean; error: string; version: string; html: string }>()
-    assert.equal(sj.error, 'stale')
-    assert.equal(sj.version, v1)
-    assert.equal(sj.html, html1)
-    assert.equal(await page(), html1)
-
-    const html2 = withNote(html1, 'beacon')
-    const beacon = await save(html2, {}, '/save?v=' + v1)
-    performed.push(['POST', '/save?v=', beacon.status])
-    assert.equal(beacon.status, 200)
-    assert.equal(await page(), html2)
-    // 夹具 sequence.json 描述的请求序列与本用例实际发出的逐步一致（方法、路径、期望状态）
-    assert.deepEqual(performed, seq.steps.map((s): [string, string, number] => [s.method, s.url.replace(/=<.*>$/, '='), s.expect.status]))
-
-    const noVersion = await save(html2, {})
-    assert.equal(noVersion.status, 409)
-    const notDoc = await save('hello', { 'if-match': beacon.json<{ version: string }>().version })
-    assert.equal(notDoc.status, 400)
-    const noAnno = await save('<!doctype html><p>没有批注层的页面</p>', { 'if-match': beacon.json<{ version: string }>().version })
-    assert.equal(noAnno.status, 400, '是 HTML 但不含批注层标记也拒绝')
-    assert.equal(await page(), html2)
+    const before = await disk()
+    const r = await httpRequest('GET', base + '/proto.html')
+    assert.equal(r.status, 200)
+    assert.match(r.text, /data-anno-pos="\d+:[0-9a-f]{8}"/, '带序号戳')
+    assert.deepEqual(metas(r.text), ['<meta name="anno-base" content="./">'])
+    assert.ok(r.text.includes(await readFile(path.join(FIXTURES, 'skill', 'assets', 'templates', 'ui-prototype-framework', 'anno.js'), 'utf8')), '带当前框架')
+    assert.equal(r.headers['x-proto-version'], createHash('sha256').update(before).digest('hex').slice(0, 16), '版本是磁盘字节的哈希')
+    assert.equal(r.headers['cache-control'], 'no-store')
+    assert.equal(Number(r.headers['content-length']), Buffer.byteLength(r.text))
+    assert.equal(await disk(), before, '磁盘文件不变')
+    for (const [url, want] of [['/sub/b.html', '../'], ['/sub/deep/', '../../'], ['/sub/deep', '../'], ['/sub/deep/index.html', '../../']]) {
+      assert.deepEqual(metas((await httpRequest('GET', base + url)).text), ['<meta name="anno-base" content="' + want + '">'], url)
+    }
+    const head = await httpRequest('HEAD', base + '/sub/b.html')
+    assert.equal(head.status, 200); assert.equal(head.text, '')
+    assert.equal((await httpRequest('GET', base + '/plain.html')).text, '<!doctype html><head><title>x</title></head><p>不是原型</p>', '非原型页原样')
+    // 前缀计算与注入的边界
+    assert.deepEqual(['/', '/a.html', '/sub', '/sub/', '/a/b/c.html', '/a%2Fb.html'].map(mod.annoBaseFor), ['./', './', './', '../', '../../', './'])
+    assert.equal(mod.injectAnnoBase('<head><meta name="anno-base" content="./"></head>', '../'), '<head><meta name="anno-base" content="../"></head>', '已有的就地替换')
+    assert.equal(mod.injectAnnoBase('<header></header>', './'), '<meta name="anno-base" content="./"><header></header>')
+    assert.equal(mod.injectAnnoBase('<!doctype html>\n<p>x</p>', './'), '<!doctype html><meta name="anno-base" content="./">\n<p>x</p>', '没有 <head> 时插在 doctype 之后')
   })
 
-  test('写回体超过 32 MiB 返回 413 且不落盘', async () => {
-    await start()
-    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    const before = await page()
-    const big = '<!doctype html>ANNOTATIONS' + 'x'.repeat(33 * 1024 * 1024)
-    const r = await save(big, { 'if-match': v })
-    assert.equal(r.status, 413)
-    assert.equal(await page(), before)
+  test('dw-prd 的 renderServedPage 不写前缀（4.1.0 及更早）时服务自己写入，仍只有一个', async () => {
+    const old = { ...dwPrd, renderServedPage: async (h: string, cb: unknown) => (await (dwPrd.renderServedPage as (h: string, cb: unknown) => Promise<string>)(h, cb)).replace(/<meta name="anno-base"[^>]*>/g, '') }
+    await start(['127.0.0.0/8'], { dwPrd: old })
+    assert.deepEqual(metas((await httpRequest('GET', base + '/proto.html')).text), ['<meta name="anno-base" content="./">'])
+    assert.throws(() => mod.createPreviewServer({ root, port: 0, allowCidrs: ['127.0.0.0/8'], dwPrd: { renderServedPage: () => '' } }), /dwPrd/)
+    const fake = path.join(root, 'old-preview.mjs')
+    await writeFile(fake, 'export function renderServedPage () {}\n')
+    await assert.rejects(mod.loadDwPrd(fake), /缺少导出 writeAnnotations、isPrototype、layoutHash、contentHash/)
   })
 
-  test('Referer 指向别的主机时不能借它选写回目标：退回目录默认页（没有则 404）', async () => {
+  test('status：可写、版本与指纹、没有作者权限、有代理接口才显示让 AI 调整；页面不存在 404，非原型只读', async () => {
+    await writeFile(path.join(root, 'plain.html'), '<p>x</p>')
     await start()
-    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    const before = await page()
-    const evil = await save(withNote(baseHtml, 'x'), { 'if-match': v, referer: 'http://evil.example/proto.html' })
-    assert.equal(evil.status, 404)
-    assert.equal(await page(), before)
-    const ok = await save(withNote(baseHtml, 'x'), { 'if-match': v })
-    assert.equal(ok.status, 200, '同主机的 Referer 正常')
+    const s = await status()
+    const html = await disk()
+    assert.deepEqual({ ...s, layout: undefined, content: undefined }, {
+      ok: true, protocol: 1, mode: 'portal', writable: true, canEditAll: false, askAi: true,
+      version: createHash('sha256').update(html).digest('hex').slice(0, 16), layout: undefined, content: undefined, people: [], me: null,
+    })
+    assert.equal(s.layout, dwPrd.layoutHash && (dwPrd.layoutHash as (h: string) => string)(html))
+    assert.equal(s.content, (dwPrd.contentHash as (h: string) => string)(html))
+    assert.equal((await status('/plain.html')).writable, false)
+    const missing = await httpRequest('GET', base + '/__anno/status?page=%2Fnope.html')
+    assert.equal(missing.status, 404); assert.equal(missing.json<J>().error, 'page_not_found')
+    for (const p of ['/../secret.txt', '/%2e%2e/x', '/.portal/agent.json']) assert.equal((await httpRequest('GET', base + '/__anno/status?page=' + encodeURIComponent(p))).status, 404, p)
+    await svc!.close(); svc = null
+    await start(['127.0.0.0/8'], { agentConfig: null })
+    assert.equal((await status()).askAi, false, '没有代理接口时不显示让 AI 调整')
   })
 
-  test('来源网段外 403：写请求被拒且不落盘；网段判定覆盖 IPv4、映射地址与 IPv6', async () => {
+  test('sync：写进批注块、署名、版本随磁盘变；重复提交无变化；status 认出本人', async () => {
+    await start()
+    const v0 = (await status()).version
+    const r = await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', '导出要带筛选条件')]))
+    assert.equal(r.status, 200, r.text)
+    const j = r.json<J>()
+    assert.equal(j.ok, true); assert.equal(j.changed, true)
+    assert.notEqual(j.version, v0)
+    assert.deepEqual(j.me, { name: '王工', prefix: '王', renamed: false })
+    const data = readData(await disk())
+    assert.deepEqual(data.global.map((g: J) => [g.text, g.mark, g.from.client, g.from.addr]), [['导出要带筛选条件', '王1', C1, '127.0.0.1']], '来源地址取自连接')
+    const s = await status('/proto.html', C1)
+    assert.equal(s.version, j.version)
+    assert.deepEqual(s.me, { name: '王工', prefix: '王' })
+    assert.deepEqual(s.people, [{ name: '王工', prefix: '王' }])
+    const again = await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', '导出要带筛选条件')]))
+    assert.equal(again.json<J>().changed, false)
+    assert.equal(again.json<J>().version, j.version)
+  })
+
+  test('版本冲突：基于旧版本的页面提交与别人的批注合并、不覆盖；改删别人的被忽略并列入 denied（没有作者权限）', async () => {
+    await start()
+    const a = await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', '王工的意见')]))
+    assert.equal(a.status, 200)
+    // 李四的页面还停在王工写入之前：只提交自己的，并想删掉、改掉王工那条
+    const b = await sync(syncBody(me(C2, '李四'), [fb(C2 + '-1', '李四的意见'), fb(C1 + '-1', '李四改的', { editedAt: '2027-01-01T00:00:00.000Z' })], { deleted: [{ uid: C1 + '-1', at: '2026-12-09T02:00:00.000Z' }] }))
+    assert.equal(b.status, 200, b.text)
+    const bj = b.json<J>()
+    assert.deepEqual(bj.data.global.map((g: J) => g.text).sort(), ['李四的意见', '王工的意见'], '响应带回合并后的全部批注')
+    assert.ok(bj.denied.some((x: J) => x.uid === C1 + '-1'), '改删别人的列入 denied')
+    const data = readData(await disk())
+    assert.deepEqual(data.global.map((g: J) => [g.text, g.mark]).sort(), [['李四的意见', '李1'], ['王工的意见', '王1']])
+    assert.deepEqual(data.deleted, [])
+    assert.equal(bj.version, (await status()).version)
+  })
+
+  test('多页面：page 参数相对预览根定位文件，各自写回、各自去重上报', async () => {
+    await mkdir(path.join(root, 'sub'))
+    await copyFile(PROTOTYPE, path.join(root, 'sub', 'b.html'))
+    await start()
+    const before = await disk()
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', '子目录页的意见')]), '/sub/b.html')).status, 200)
+    assert.equal(await disk(), before, '根下那页不动')
+    assert.deepEqual(readData(await disk('sub/b.html')).global.map((g: J) => g.text), ['子目录页的意见'])
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-2', '根页的意见')]))).status, 200)
+    await clock.advance(20_000)
+    await eventsReach(events, 2)
+    assert.deepEqual(events.map((e) => e.body.dedupe_key).sort(), ['proto.html', 'sub/b.html'])
+  })
+
+  test('sync 的拒绝：非原型 403 read_only_page、请求体不是 JSON 或批注数据不合法 400、超过 32 MiB 413，文件都不变', async () => {
+    await writeFile(path.join(root, 'plain.html'), '<p>x</p>')
+    await start()
+    const before = await disk()
+    const ro = await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', 'x')]), '/plain.html')
+    assert.equal(ro.status, 403); assert.equal(ro.json<J>().error, 'read_only_page')
+    const notJson = await httpRequest('POST', base + '/__anno/sync?page=%2Fproto.html', { headers: { 'content-type': 'application/json' }, body: 'nope' })
+    assert.equal(notJson.status, 400); assert.equal(notJson.json<J>().error, 'bad_payload')
+    const bad = await sync({ me: me(C1, '王工'), data: { global: 'x' } })
+    assert.equal(bad.status, 400); assert.equal(bad.json<J>().error, 'bad_payload')
+    const noName = await sync(syncBody(me(C1, ''), [fb(C1 + '-1', '没署名')]))
+    assert.equal(noName.status, 400, '署名必填（dw-prd 的规则）')
+    const big = await httpRequest('POST', base + '/__anno/sync?page=%2Fproto.html', { headers: { 'content-type': 'application/json' }, body: '"' + 'x'.repeat(33 * 1024 * 1024) + '"' })
+    assert.equal(big.status, 413)
+    assert.equal(await disk(), before)
+    assert.deepEqual((await readdir(root)).sort(), ['plain.html', 'proto.html'], '不留锁文件与临时文件')
+  })
+
+  test('旧版整页写回 POST save 回 410 protocol_replaced 且不写盘；wait 不支持；其他 /__anno/ 404', async () => {
+    await start()
+    const before = await disk()
+    for (const url of ['/save', '/sub/save', '/save?v=abc']) {
+      const r = await httpRequest('POST', base + url, { headers: { 'content-type': 'text/html' }, body: before.replace('订单导出', '被改了') })
+      assert.equal(r.status, 410, url); assert.equal(r.json<J>().error, 'protocol_replaced')
+    }
+    assert.equal(await disk(), before)
+    const w = await httpRequest('GET', base + '/__anno/wait')
+    assert.equal(w.status, 404); assert.equal(w.json<J>().error, 'not_supported')
+    assert.equal((await httpRequest('GET', base + '/__anno/other')).status, 404)
+    assert.equal((await httpRequest('POST', base + '/__anno/status?page=%2Fproto.html', { body: '{}' })).status, 404)
+  })
+
+  test('来源网段外 403：写请求被拒且不落盘；回环只放行只读（门户探测）；网段判定覆盖 IPv4、映射地址与 IPv6', async () => {
     await start(['10.0.0.0/8'])
-    const before = await page()
-    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    const r = await save(withNote(before, 'x'), { 'if-match': v })
-    assert.equal(r.status, 403)
-    assert.equal(await page(), before)
+    const before = await disk()
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', 'x')]))).status, 403)
+    assert.equal((await ask()).status, 403)
+    assert.equal(await disk(), before)
+    assert.equal((await httpRequest('HEAD', base + '/proto.html')).status, 200)
+    assert.equal((await status()).writable, true, 'status 是只读请求')
 
     const cidrs = ['192.168.0.0/16', '10.20.0.0/24', 'fd00::/8'].map((c) => mod.parseCidr(c))
     assert.ok(cidrs.every((c) => c !== null))
@@ -175,18 +275,13 @@ describe('prd 预览服务', () => {
     assert.equal(mod.parseCidr('bad/8'), null)
   })
 
-  test('回环只放行只读请求（供门户对预览端口做探测）', async () => {
-    await start(['10.0.0.0/8'])
-    assert.equal((await httpRequest('HEAD', base + '/proto.html')).status, 200)
-  })
-
-  test('Origin 与 Host 不同源 403，同源或不带 Origin 放行', async () => {
+  test('Origin 与 Host 不同源、Sec-Fetch-Site 跨站 403，同源或不带 Origin 放行', async () => {
     await start()
-    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    const html = withNote(await page(), 'o')
-    assert.equal((await save(html, { 'if-match': v, origin: 'http://evil.example' })).status, 403)
-    assert.equal((await save(html, { 'if-match': v, 'sec-fetch-site': 'cross-site' })).status, 403)
-    assert.equal((await save(html, { 'if-match': v, origin: base, 'sec-fetch-site': 'same-origin' })).status, 200)
+    const body = syncBody(me(C1, '王工'), [fb(C1 + '-1', 'o')])
+    assert.equal((await sync(body, '/proto.html', { origin: 'http://evil.example' })).status, 403)
+    assert.equal((await sync(body, '/proto.html', { 'sec-fetch-site': 'cross-site' })).status, 403)
+    assert.equal((await ask('/proto.html', { origin: 'http://evil.example' })).status, 403)
+    assert.equal((await sync(body, '/proto.html', { origin: base, 'sec-fetch-site': 'same-origin' })).status, 200)
   })
 
   test('路径越界一律 404：.. 的各种编码、绝对路径、反斜杠、NUL、点开头文件、指向根外的符号链接', async () => {
@@ -209,29 +304,24 @@ describe('prd 预览服务', () => {
     }
     assert.equal(await raw('/proto.html'), 200)
     assert.equal(await raw('/'), 404)
-    assert.equal((await save('<!doctype html><!-- ANNOTATIONS -->', { referer: base + '/../secret.txt', 'if-match': 'x' }, '/../save')).status, 404)
+    const out = await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', 'x')]), '/link.txt')
+    assert.equal(out.status, 404, '同步目标同样走路径防护')
   })
 
-  test('写回原子：并发写回只有一个成功，其余 409；目录里不留临时文件', async () => {
+  test('并发写回：各自的批注都在，编号不重复；目录里不留临时文件与锁', async () => {
     await start()
-    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    const bodies = Array.from({ length: 6 }, (_, i) => withNote(baseHtml, 'n' + i))
-    const rs = await Promise.all(bodies.map((b) => save(b, { 'if-match': v })))
-    const ok = rs.filter((r) => r.status === 200)
-    assert.equal(ok.length, 1)
-    assert.equal(rs.filter((r) => r.status === 409).length, 5)
-    const winner = bodies[rs.findIndex((r) => r.status === 200)]
-    assert.equal(await page(), winner)
+    const rs = await Promise.all(Array.from({ length: 6 }, (_, i) => sync(syncBody(me(C1, '王工'), [fb(C1 + '-' + (i + 1), 'n' + i)]))))
+    assert.ok(rs.every((r) => r.status === 200), rs.map((r) => r.status).join())
+    const data = readData(await disk())
+    assert.equal(data.global.length, 6)
+    assert.equal(new Set(data.global.map((g: J) => g.mark)).size, 6)
     assert.deepEqual((await readdir(root)).sort(), ['proto.html'])
   })
 
-  test('去抖：20 秒内连续写回只在最后一次后 20 秒上报一次，文字不含批注内容', async () => {
+  test('去抖：20 秒内连续写回只在最后一次后 20 秒上报一次，文字不含批注内容；无变化的同步不上报', async () => {
     await start()
-    let v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    for (const note of ['机密批注一', '机密批注二', '机密批注三']) {
-      const r = await save(withNote(baseHtml, note), { 'if-match': v })
-      assert.equal(r.status, 200)
-      v = r.json<{ version: string }>().version
+    for (const [i, note] of ['机密批注一', '机密批注二', '机密批注三'].entries()) {
+      assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-' + (i + 1), note)]))).status, 200)
       await clock.advance(10_000)
     }
     assert.equal(events.length, 0)
@@ -243,71 +333,109 @@ describe('prd 预览服务', () => {
     assert.equal(events[0].auth, 'Bearer k-secret')
     assert.deepEqual(events[0].body, { title: '页面批注', text: '原型 proto.html 有新的页面写回，请用技能取批注、逐条处理并回复；无新批注则无需动作', dedupe_key: 'proto.html' })
     assert.ok(!JSON.stringify(events[0].body).includes('机密'))
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', '机密批注一')]))).json<J>().changed, false)
     await clock.advance(60_000)
     assert.equal(events.length, 1)
   })
 
-  test('上报失败（5xx）稍后重试；被拒（410）不重试；被 409 拒绝的写回不触发上报', async () => {
+  test('上报失败（5xx、429）稍后重试；被拒（410）不重试；被拒绝的写回不触发上报', async () => {
     await start()
-    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    assert.equal((await save(withNote(baseHtml, 'a'), { 'if-match': 'stale' })).status, 409)
+    assert.equal((await sync({ me: me(C1, '王工'), data: { global: 'x' } })).status, 400)
     await clock.advance(30_000)
     assert.equal(events.length, 0)
 
     stubStatus = 503
-    assert.equal((await save(withNote(baseHtml, 'a'), { 'if-match': v })).status, 200)
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', 'a')]))).status, 200)
     await clock.advance(20_000)
     await eventsReach(events, 1)
     assert.equal(events.length, 1)
-    stubStatus = 202
+    stubStatus = 429
     await clock.advance(20_000)
     await eventsReach(events, 2)
-    assert.equal(events.length, 2)
-    await clock.advance(120_000)
-    assert.equal(events.length, 2)
-
-    stubStatus = 410
-    const v2 = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    assert.equal((await save(withNote(baseHtml, 'b'), { 'if-match': v2 })).status, 200)
+    assert.equal(events.length, 2, '429 之后也重试')
+    stubStatus = 202
     await clock.advance(20_000)
     await eventsReach(events, 3)
+    assert.equal(events.length, 3)
     await clock.advance(120_000)
     assert.equal(events.length, 3)
+
+    stubStatus = 410
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-2', 'b')]))).status, 200)
+    await clock.advance(20_000)
+    await eventsReach(events, 4)
+    await clock.advance(120_000)
+    assert.equal(events.length, 4)
   })
 
-  test('上报被 429 限流时也稍后重试', async () => {
+  test('让 AI 调整：立即上报（与写回同一去重键）并取消该页尚在去抖的写回事件；门户已合并时回 alreadyQueued；冷却内再点不上报；接管中 503；上报失败 502；没有代理接口 404', async () => {
     await start()
-    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    stubStatus = 429
-    assert.equal((await save(withNote(baseHtml, 'a'), { 'if-match': v })).status, 200)
-    await clock.advance(20_000)
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', '机密')]))).status, 200)
+    const r = await ask()
+    assert.equal(r.status, 200, r.text)
+    assert.equal(r.json<J>().ok, true); assert.equal(r.json<J>().alreadyQueued, false)
     await eventsReach(events, 1)
-    assert.equal(events.length, 1)
-    stubStatus = 202
+    const askBody = { title: '让 AI 调整', text: '对方在原型 proto.html 上点了「让 AI 调整」：请用技能取批注、逐条处理并回复，处理完告诉对方刷新页面', dedupe_key: 'proto.html' }
+    assert.deepEqual(events[0].body, askBody)
+    await clock.advance(60_000)
+    assert.equal(events.length, 1, '去抖中的写回事件已被这次上报取代')
+    // 冷却内再点：不上报，回已在排队
+    now += 5_000
+    const again = await ask()
+    assert.equal(again.status, 200); assert.equal(again.json<J>().alreadyQueued, true)
+    assert.equal(events.length, 1, '冷却内不占门户的事件限额')
+    // 点过之后一段时间内的写回事件用「让 AI 调整」标题、带上刷新提示（排队时同键的后到者覆盖先到者）
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-2', '补一条')]))).status, 200)
     await clock.advance(20_000)
     await eventsReach(events, 2)
-    assert.equal(events.length, 2, '429 之后重试了')
+    assert.deepEqual(events[1].body, { title: '让 AI 调整', text: '原型 proto.html 有新的页面写回（对方此前点过「让 AI 调整」）：请用技能取批注、逐条处理并回复，处理完告诉对方刷新页面；无新批注则无需动作', dedupe_key: 'proto.html' }, '窗口内的写回事件保留意图，不冒称又点了一次')
+    now += 11 * 60_000
+    assert.equal((await sync(syncBody(me(C1, '王工'), [fb(C1 + '-3', '再补一条')]))).status, 200)
+    await clock.advance(20_000)
+    await eventsReach(events, 3)
+    assert.equal(events[2].body.title, '页面批注', '过了窗口回到写回文字')
+    // 冷却过后：门户合并进已有事件时 alreadyQueued 为真
+    stubMerged = true
+    assert.equal((await ask()).json<J>().alreadyQueued, true)
+    // 接管中（门户回 queued:false、未合并）：503，页面提示通知失败
+    now += 11_000; stubMerged = false; stubQueued = false
+    const paused = await ask()
+    assert.equal(paused.status, 503); assert.equal(paused.json<J>().error, 'agent_paused')
+    const n = events.length
+    now += 2_000
+    assert.equal((await ask()).status, 503, '接管中连点：冷却内不再上报，照样回 503')
+    assert.equal(events.length, n)
+    now += 11_000; stubQueued = true; stubStatus = 500
+    const failed = await ask()
+    assert.equal(failed.status, 502); assert.equal(failed.json<J>().error, 'notify_failed')
+    await writeFile(path.join(root, 'plain.html'), '<p>x</p>')
+    assert.equal((await ask('/plain.html')).status, 403)
+    assert.equal((await ask('/nope.html')).status, 404)
+    await svc!.close(); svc = null
+    await start(['127.0.0.0/8'], { agentConfig: null })
+    const off = await ask()
+    assert.equal(off.status, 404); assert.equal(off.json<J>().error, 'ask_ai_disabled')
   })
 
-  test('多个原型页各自去重、各自写回：save 以 Referer 指向的页面为目标', async () => {
-    await mkdir(path.join(root, 'sub'))
-    await copyFile(path.join(FIXTURES, 'proto.html'), path.join(root, 'sub', 'b.html'))
+  test('事件去重键：超过门户上限 80 字符时截断并接哈希，仍一页一键；Host 大小写不影响同源判定', async () => {
+    const long = 'a/'.repeat(30) + '很长的中文页面名'.repeat(4) + '.html'
+    const k = mod.eventKey(long)
+    assert.equal(Array.from(k).length, 80)
+    assert.notEqual(mod.eventKey(long.replace('.html', 'x.html')), k)
+    assert.equal(mod.eventKey('sub/b.html'), 'sub/b.html')
     await start()
-    const vb = (await httpRequest('HEAD', base + '/sub/b.html')).headers['x-proto-version']
-    const r = await httpRequest('POST', base + '/sub/save', { headers: { 'content-type': 'text/html', referer: base + '/sub/b.html', 'if-match': vb }, body: withNote(baseHtml, 'b') })
-    assert.equal(r.status, 200)
-    assert.equal(await page(), baseHtml)
-    assert.ok((await readFile(path.join(root, 'sub', 'b.html'), 'utf8')).includes('"text":"b"'))
-    await clock.advance(20_000)
-    await eventsReach(events, 1)
-    assert.equal(events.length, 1)
-    assert.equal(events[0].body.dedupe_key, 'sub/b.html')
+    const port = Number(new URL(base).port)
+    const status = await new Promise<number>((resolve, reject) => {
+      const q = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/__anno/sync?page=%2Fproto.html', headers: { host: 'LOCALHOST:' + port, origin: 'http://localhost:' + port, 'content-type': 'application/json' } }, (res) => { res.resume(); resolve(res.statusCode ?? 0) })
+      q.on('error', reject)
+      q.end(JSON.stringify(syncBody(me(C1, '王工'), [fb(C1 + '-1', 'x')])))
+    })
+    assert.equal(status, 200, '大写的 Host 与小写的 Origin 同源')
   })
 
   test('关闭时把去抖中的事件立即上报', async () => {
     await start()
-    const v = (await httpRequest('HEAD', base + '/proto.html')).headers['x-proto-version']
-    await save(withNote(baseHtml, 'a'), { 'if-match': v })
+    await sync(syncBody(me(C1, '王工'), [fb(C1 + '-1', 'a')]))
     await svc?.close()
     svc = null
     assert.equal(events.length, 1)
@@ -315,18 +443,33 @@ describe('prd 预览服务', () => {
 })
 
 describe('serve.mjs 命令行', () => {
-  test('参数缺失退出码 2；收到 SIGTERM 干净退出 0', async () => {
+  test('参数缺失（含 --dw-prd）退出码 2；dw-prd 载不进以拒绝专用退出码退出；收到 SIGTERM 干净退出 0', async () => {
     const bad = spawn(process.execPath, [SERVE, '--root', '.'], { stdio: 'ignore' })
     assert.equal(await new Promise((r) => bad.on('exit', (c) => { r(c) })), 2)
+    const noDw = spawn(process.execPath, [SERVE, '--root', '.', '--port', '1', '--allow-cidr', '127.0.0.0/8'], { stdio: 'ignore' })
+    assert.equal(await new Promise((r) => noDw.on('exit', (c) => { r(c) })), 2)
+    const t0 = await makeTmp('serve-dwprd')
+    try {
+      const badDw = spawn(process.execPath, [SERVE, '--root', t0.dir, '--port', '1', '--dw-prd', path.join(t0.dir, 'missing.mjs'), '--allow-cidr', '127.0.0.0/8'], { stdio: ['ignore', 'ignore', 'pipe'], cwd: t0.dir })
+      let err = ''; badDw.stderr.on('data', (d: Buffer) => { err += d.toString() })
+      assert.equal(await new Promise((r) => badDw.on('exit', (c) => { r(c) })), SERVE_REFUSED_EXIT)
+      assert.match(err, /载入 dw-prd 失败/)
+      // 指向工作目录（代理可写）里的副本：以宿主身份执行代理改得到的代码，同样拒绝
+      await copyFile(DW_PRD, path.join(t0.dir, 'preview.mjs'))
+      const inside = spawn(process.execPath, [SERVE, '--root', t0.dir, '--port', '1', '--dw-prd', path.join(t0.dir, 'preview.mjs'), '--allow-cidr', '127.0.0.0/8'], { stdio: ['ignore', 'ignore', 'pipe'], cwd: t0.dir })
+      let err2 = ''; inside.stderr.on('data', (d: Buffer) => { err2 += d.toString() })
+      assert.equal(await new Promise((r) => inside.on('exit', (c) => { r(c) })), SERVE_REFUSED_EXIT)
+      assert.match(err2, /在工作目录之内/)
+    } finally { await t0.cleanup() }
 
     const t = await makeTmp('serve-cli')
     try {
-      await copyFile(path.join(FIXTURES, 'proto.html'), path.join(t.dir, 'proto.html'))
+      await copyFile(PROTOTYPE, path.join(t.dir, 'proto.html'))
       const probe = net.createServer()
       await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
       const port = (probe.address() as net.AddressInfo).port
       await new Promise<void>((r) => { probe.close(() => { r() }) })
-      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8'], { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir })
+      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--dw-prd', DW_PRD, '--allow-cidr', '127.0.0.0/8'], { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir })
       await new Promise<void>((resolve, reject) => {
         child.stdout.on('data', (d: Buffer) => { if (d.toString().includes('已启动')) resolve() })
         child.on('exit', (c) => { reject(new Error('exited ' + c)) })
@@ -350,7 +493,7 @@ describe('serve.mjs 命令行', () => {
       await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
       const port = (probe.address() as net.AddressInfo).port
       await new Promise<void>((r) => { probe.close(() => { r() }) })
-      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8', '--agent-config', cfgFile], { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir, env: { ...process.env, PREVIEW_ALIVE_CHECK_MS: '150' } })
+      const child = spawn(process.execPath, [SERVE, '--root', t.dir, '--port', String(port), '--host', '127.0.0.1', '--dw-prd', DW_PRD, '--allow-cidr', '127.0.0.0/8', '--agent-config', cfgFile], { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir, env: { ...process.env, PREVIEW_ALIVE_CHECK_MS: '150' } })
       let exited = false; const done = new Promise<number | null>((r) => child.on('exit', (c) => { exited = true; r(c) }))
       await new Promise((r) => setTimeout(r, 700))
       assert.equal(exited, false, '门户回 200 时继续服务')
@@ -364,14 +507,14 @@ describe('serve.mjs 命令行', () => {
     const outside = await makeTmp('serve-outside')
     try {
       const root = path.join(t.dir, 'preview'); await mkdir(root)
-      await copyFile(path.join(FIXTURES, 'proto.html'), path.join(root, 'proto.html'))
-      await copyFile(path.join(FIXTURES, 'proto.html'), path.join(outside.dir, 'secret.html'))
+      await copyFile(PROTOTYPE, path.join(root, 'proto.html'))
+      await copyFile(PROTOTYPE, path.join(outside.dir, 'secret.html'))
       await symlink(outside.dir, path.join(t.dir, 'swapped'))
       const probe = net.createServer()
       await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
       const port = (probe.address() as net.AddressInfo).port
       await new Promise<void>((r) => { probe.close(() => { r() }) })
-      const args = (rootDir: string): string[] => [SERVE, '--root', rootDir, '--port', String(port), '--host', '127.0.0.1', '--allow-cidr', '127.0.0.0/8']
+      const args = (rootDir: string): string[] => [SERVE, '--root', rootDir, '--port', String(port), '--host', '127.0.0.1', '--dw-prd', DW_PRD, '--allow-cidr', '127.0.0.0/8']
 
       const bad = spawn(process.execPath, args(path.join(t.dir, 'swapped')), { stdio: ['ignore', 'pipe', 'pipe'], cwd: t.dir })
       let badOut = ''; bad.stderr.on('data', (d: Buffer) => { badOut += d.toString() })
@@ -434,6 +577,7 @@ describe('prd 场景目录', () => {
     const cmd = (m.hosted_service as { command: string[] }).command
     assert.deepEqual(cmd.slice(0, 2), ['{node_path}', '{scenario_dir}/tools/serve.mjs'])
     for (const flag of ['--root', '--port', '--allow-cidr']) assert.ok(cmd.includes(flag), flag)
+    assert.equal(cmd[cmd.indexOf('--dw-prd') + 1], '{skills_dir}/dw-prd/scripts/preview.mjs', '合并与写盘用代理同一份 dw-prd 的实现')
     assert.ok(!cmd.includes('--foreground'), '服务只在前台运行，没有这个参数')
     assert.ok(!cmd.includes('--agent-config'), '接口地址与密钥由门户用环境变量交给服务，不读工作区 agent.json')
     assert.ok(instruction.includes('{skills_dir}'))

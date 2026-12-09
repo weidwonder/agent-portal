@@ -32,6 +32,8 @@ export interface LinkRecord {
   runner: RunnerKind; self_test: boolean; seat?: string // seat：首次起会话前选定，续聊沿用
   paused?: { reason: UsageLimit; at: IsoTime; ask_id: string }
   preview_port: number
+  /** 预览密钥（base64url）：开启 preview_proxy 时对方经 /pv/<预览密钥>/ 访问预览。建链接时生成；本字段出现之前建的链接在开启 preview_proxy 的门户启动时补上。 */
+  preview_key?: string
   workspace?: { root: string; repo?: string; inbox: string; preview: string; base_branch?: string; base_commit?: string; project?: string
     /** 源目录的真实路径（prepare 时解析）与来源类型：git 仓库克隆，普通目录复制。旧记录没有这两项，按 git 处理。 */
     source?: string; source_kind?: 'git' | 'copy'
