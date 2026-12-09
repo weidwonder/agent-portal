@@ -778,7 +778,7 @@ tick(link):                                   # 持链接锁
       elif now - t.sent_at > turnMinutes: alertOnce('turn_timeout')      # 不自动杀
 
 finish(link, t, s):
-  reply = s.reply                                    # 调用前已确认是本批的回复：s.round 大于本会话已交付号，或经「已交付回合的结果」判为本批（已交付号随之改小）
+  reply = s.reply                                    # 调用前已确认是本批的回复：s.round 大于本会话已交付号，或经「已交付回合的结果」判为本批（已交付号随之改成这一回合号）
   if t.deliver_reply and reply nonempty:
      reply = outbound.scan(link, reply)               # §4.8，命中则换成固定等待语并告警
      if len(reply) > 64KB: reply = archiveAsFile(reply) + 摘要

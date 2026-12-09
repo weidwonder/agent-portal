@@ -50,7 +50,7 @@ const VERIFY_MS = 20_000
 const RETRY_DELAYS_MS = [5_000, 30_000, 120_000]
 const STALE_DETAIL = '会话没有跑新回合：结果的结束时间早于本次发话（多为使用位登录过期，会话恢复失败）'
 const ENDED_AT_SKEW_MS = 10_000 // 运行器 ended_at 与发话时刻允许的时钟误差
-const ENDED_AT_PRECISION_MS = 1000 // 运行器 ended_at 精度为秒
+const ENDED_AT_PRECISION_MS = 1000 // ended_at 是截断到秒的整数：与发话同一秒内分不出先后，宁可当已交付回合走补发
 const MAX_REPLY_BYTES = 64 * 1024
 const REPLY_HEAD_CHARS = 2000
 const GATE = '__turn-gate__'
@@ -371,7 +371,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     await stores.queue.add(link.id, { id: d.ids.generic('q'), ts: iso(), kind: 'external_event', text, file_ids: [], deliver_reply: true, status: 'pending', solo: 'resend' })
   }
 
-  /** 回合完成（回合号大于本会话已交付号，或已由 deliveredRoundResult 判为本批的回复，这时已交付号改小为这一回合号）：脱敏、交付或只存档、条目置 done、计数；接管等待则转 manual。 */
+  /** 回合完成（回合号大于本会话已交付号，或已由 deliveredRoundResult 判为本批的回复，这时已交付号改成这一回合号）：脱敏、交付或只存档、条目置 done、计数；接管等待则转 manual。 */
   async function finish(link: LinkRecord, t: TurnState, s: TurnSnapshot): Promise<void> {
     const session = link.agent.session_name!
     const reply = s.reply ?? ''

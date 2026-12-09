@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { renderT13 } from '../../src/guard/texts.js'
 import { createDwcRunner } from '../../src/runner/dwc.js'
 import { retryRunner, recoverActiveLinks } from '../../src/engine/lifecycle.js'
-import type { MessageRecord } from '../../src/types/message.js'
+import type { MessageRecord, QueueItem } from '../../src/types/message.js'
 import type { LinkRecord } from '../../src/types/link.js'
 import { makeWorld, type World } from './turn-harness.js'
 
@@ -899,4 +899,37 @@ test('已交付回合的结果：回合号小于已交付号、结束时间缺�
   assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
   const t = await w.stores.turn.get(id)
   assert.equal(t.phase, 'sending'); assert.equal(t.round_before, 1, '起算号取会话报告的回合号')
+}))
+
+/** 第 1 回合空回复（存档里没有）已交付；本批条目在途、起算号 0（升级前发话时取结果出错）。 */
+async function deliveredEmptyRoundThenSent(w: World, batch: string): Promise<{ id: string; item: QueueItem }> {
+  const { id } = await w.addLink()
+  w.runner.reply('', { afterMs: 2000 }); await say(w, id, '问1'); await w.drive(id, 3)
+  await w.clock.advance(30_000)
+  const item = await w.enqueue(id, '问2')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = batch })
+  await w.stores.turn.save(id, { phase: 'running', batch_id: batch, item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 1, delivered_session: 'fake-1' })
+  return { id, item }
+}
+
+test('已交付回合的结果：回合号等于已交付号、结束时间缺省、存档里没有这一回合，不判为本批，退回核验', async () => withWorld(async (w) => {
+  const { id, item } = await deliveredEmptyRoundThenSent(w, 'b_e')
+  const poll = w.runner.poll.bind(w.runner)
+  w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' && s.round === 1 ? { ...s, reply: '上一回合的旧回复' } : s }
+  await w.engine.tick(id)
+  assert.equal((await visibleAgent(w, id)).length, 0)
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'sending'); assert.equal(t.round_before, 1)
+}))
+
+test('已交付回合的结果：结束时间与发话在同一秒（ended_at 截断到秒），分不出先后，不判为本批', async () => withWorld(async (w) => {
+  const { id, item } = await deliveredEmptyRoundThenSent(w, 'b_p')
+  const sentMs = Date.parse((await w.stores.turn.get(id)).sent_at!)
+  const poll = w.runner.poll.bind(w.runner)
+  w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' && s.round === 1 ? { ...s, ended_at: Math.floor(sentMs / 1000) + 1, reply: '上一回合的旧回复' } : s }
+  await w.engine.tick(id)
+  assert.equal((await visibleAgent(w, id)).length, 0)
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  assert.equal((await w.stores.turn.get(id)).phase, 'sending')
 }))
