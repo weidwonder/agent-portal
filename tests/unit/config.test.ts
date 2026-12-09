@@ -185,3 +185,26 @@ test('resolveConfigPath：环境变量优先，缺省 ./config.json', () => {
   assert.equal(resolveConfigPath({ PORTAL_CONFIG: '/x/c.json' }, '/cwd'), '/x/c.json')
   assert.equal(resolveConfigPath({}, '/cwd'), '/cwd/config.json')
 })
+
+test('notify.notifier_path：缺省空串；绝对路径通过；相对路径与非字符串报错', async () => {
+  const d = await setup()
+  try {
+    const r = loadConfig(d.path)
+    assert.ok('config' in r)
+    assert.deepEqual(r.config.notify, { system: true, notifier_path: '' })
+  } finally { await d.tmp.cleanup() }
+  const ok = await setup({ notify: { notifier_path: '/opt/homebrew/bin/terminal-notifier' } })
+  try {
+    const r = loadConfig(ok.path)
+    assert.ok('config' in r, JSON.stringify(r))
+    assert.deepEqual(r.config.notify, { system: true, notifier_path: '/opt/homebrew/bin/terminal-notifier' })
+  } finally { await ok.tmp.cleanup() }
+  for (const bad of ['terminal-notifier', './bin/tn', 1, null]) {
+    const s = await setup({ notify: { notifier_path: bad } })
+    try {
+      const r = loadConfig(s.path)
+      assert.ok('error' in r)
+      assert.ok(r.error.some((x) => x.startsWith('notify.notifier_path:')), JSON.stringify(r.error))
+    } finally { await s.tmp.cleanup() }
+  }
+})

@@ -67,6 +67,24 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --c
 
 端口池或网段变更要重复 1–2，并同步改 `config.json`。自检未通过时服务照常启动，但建链接返回 409 并带上面的步骤，`events.log` 记 `port_pool_missing`；补齐后向进程发 `SIGHUP` 重载即恢复。
 
+## 系统通知（可选：点击打开管理台）
+
+门户在宿主上为新求助、求助超时与各类告警弹 macOS 系统通知（`notify.system`，默认开）。没装 terminal-notifier 时通知经 `osascript` 发出，系统把它算在「脚本编辑器」名下，点击只会打开脚本编辑器。要点击直接打开管理台，在宿主的终端装一次：
+
+```sh
+brew install terminal-notifier
+```
+
+装好后不用改配置也不用重启：门户每发一条通知都会依次找 `/opt/homebrew/bin/terminal-notifier`、`/usr/local/bin/terminal-notifier`；装在别处时把绝对路径写进 `notify.notifier_path` 并重载。第一次收到它的通知时 macOS 会问是否允许 terminal-notifier 发通知，选允许（之后可在「系统设置 → 通知 → terminal-notifier」里调成横幅或提醒）。点击效果：
+
+| 通知 | 点击打开 |
+|---|---|
+| 新求助、求助超时 | 求助收件箱（`http://127.0.0.1:<listen.admin.port>/admin/#/inbox`），在那里答 |
+| 与某条链接有关的其他告警（新 IP、回合超时、运行器失败、代理提醒等） | 该链接的管理台详情（`…/admin/#/links/<链接编号>`） |
+| 其他告警、管理台「发一条测试通知」 | 管理台首页 |
+
+浏览器没登录管理台时先显示登录页，登录后停在同一页面。同一条链接的求助通知（含超时）、同一条链接的其他告警、同一类不属于链接的告警各只留最新一条，旧的被替换。terminal-notifier 发送失败（例如通知权限被关）时这一条改用 `osascript` 发出，失败原因写进 `<data_dir>/events.log`（类型 `system_notify_failed`）。
+
 ## 检查与常驻
 
 ```sh
