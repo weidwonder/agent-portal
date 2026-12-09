@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { PortalConfig } from '../types/config.js'
 import { ipEntryProblem } from '../util/iplist.js'
 
@@ -67,6 +67,9 @@ export function validateConfig(c: PortalConfig): string[] {
     if (!isPosInt(c.retention[k])) e.push('retention.' + k + ': 必须是正整数')
   }
   if (typeof c.notify?.system !== 'boolean') e.push('notify.system: 必须是 true 或 false')
+  if (typeof c.notify?.notifier_path !== 'string' || (c.notify.notifier_path !== '' && !isAbsolute(c.notify.notifier_path))) {
+    e.push('notify.notifier_path: 必须是 terminal-notifier 的绝对路径（不填或空串表示自动探测）')
+  }
   if (!isStrings(c.sensitive_patterns)) e.push('sensitive_patterns: 必须是字符串数组')
   if (!isStrings(c.doc_extensions)) e.push('doc_extensions: 必须是字符串数组')
   return e

@@ -67,6 +67,40 @@ printf '%s\n' '<口令，至少 8 个字符>' | npm run -s cli -- init-admin --c
 
 端口池或网段变更要重复 1–2，并同步改 `config.json`。自检未通过时服务照常启动，但建链接返回 409 并带上面的步骤，`events.log` 记 `port_pool_missing`；补齐后向进程发 `SIGHUP` 重载即恢复。
 
+## 系统通知（可选：点击打开管理台）
+
+门户在宿主上为新求助、求助超时与各类告警弹 macOS 系统通知（`notify.system`，默认开）。没装 terminal-notifier 时通知经 `osascript` 发出，系统把它算在「脚本编辑器」名下，点击只会打开脚本编辑器。要点击直接打开管理台，在宿主的终端装一次：
+
+```sh
+brew install terminal-notifier
+```
+
+装好后不用改配置也不用重启：门户每发一条通知都会依次找 `/opt/homebrew/bin/terminal-notifier`、`/usr/local/bin/terminal-notifier`；装在别处时把绝对路径写进 `notify.notifier_path` 并重载。门户在后台运行，直接执行 app 包里的程序时 macOS 不会弹授权询问，事件日志里会记 `terminal-notifier 退出码 3（Notifications are not allowed for this application）` 并回落 `osascript`；先在终端用「打开应用」的方式启动一次让系统登记并弹出询问，选允许：
+
+```sh
+open -n "$(brew --prefix terminal-notifier)/terminal-notifier.app" --args -title 测试 -message 授权一下
+```
+
+没弹询问时到「系统设置 → 通知 → terminal-notifier」手动打开（也可在那里调成横幅或提醒）。点击效果：
+
+| 通知 | 点击打开 |
+|---|---|
+| 新求助、求助超时 | 求助收件箱（`http://127.0.0.1:<listen.admin.port>/admin/#/inbox`），在那里答 |
+| 与某条链接有关的其他告警（新 IP、回合超时、运行器失败、代理提醒等） | 该链接的管理台详情（`…/admin/#/links/<链接编号>`） |
+| 其他告警、管理台「发一条测试通知」 | 管理台首页 |
+
+点击分流以核心 eng-spec FR-014 为准，上表是它的摘要。浏览器没登录管理台时先显示登录页，登录后停在同一页面。同一条链接的求助通知（含超时）、同一条链接的其他告警、同一类不属于链接的告警各只留最新一条，旧的被替换。terminal-notifier 起不来或非零退出时这一条改用 `osascript` 发出，原因写进 `<data_dir>/events.log`（类型 `system_notify_failed`）。没有通知权限时 terminal-notifier 以退出码 3 退出、门户改用 `osascript` 发出这一条（2026-12-09 在宿主实测）；收不到或点开仍是脚本编辑器时，到「系统设置 → 通知」里检查它的权限。
+
+### 通知图标（可选）
+
+通知左侧的图标只取发送程序自己的图标，terminal-notifier 没有按条更换的参数，所以默认是终端图标。要显示门户图标，在宿主终端以管理员本人身份运行（不要 sudo，也不要在座位或代理会话里运行，那里的 HOME 不是真实家目录，脚本会拒绝）：
+
+```sh
+bash deploy/notifier/make-notifier.sh
+```
+
+它把 terminal-notifier.app 复制成 `~/Applications/AgentPortalNotifier.app`（独立 bundle id `com.weidwonder.agent-portal.notifier`、名称「Agent 门户」、图标取 `deploy/notifier/icon.svg`），重新自签名并向系统登记，最后弹一条通知请求授权（选允许；没弹就到「系统设置 → 通知 → Agent 门户」打开）。临时文件放 `~/Library/Caches/agent-portal-notifier-build`。然后把脚本最后打印的路径写进 `notify.notifier_path` 并 SIGHUP 重载。换图标就替换 `icon.svg` 重跑；Homebrew 升级 terminal-notifier 后副本不会跟着更新，也要重跑。terminal-notifier 不在 Homebrew 默认位置时用 `TN_APP=<app 路径>` 指定。
+
 ## 检查与常驻
 
 ```sh

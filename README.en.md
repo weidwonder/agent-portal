@@ -51,7 +51,7 @@ Pace observed in a real end-to-end test (seat 2nd, project DemoProject): about 2
 
 ## Prerequisites
 
-- macOS with Node 22 or later (`node -v`). The service stays resident via launchd; system notifications go through `osascript`.
+- macOS with Node 22 or later (`node -v`). The service stays resident via launchd; system notifications go through `osascript`, or through terminal-notifier when it is installed (`brew install terminal-notifier`), in which case clicking a notification opens the matching admin console page.
 - dwclaude's `dwc` installed, and the current user can run `dwc sub run --help`. Agent sessions are started only through dwc.
 - For others to open prototypes, allow the preview port pool through dwc's pf anchor as described in [deploy/README.md](deploy/README.md) (Chinese); not needed when `preview_proxy` is on and previews go through the portal.
 
