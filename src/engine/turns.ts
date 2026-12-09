@@ -205,6 +205,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
         // 起会话成功不清零 start_failures：起了就失败的会话每次重试都走这里，清零会让重试永远用不尽；只在回合完成与管理员重试时清零。
         link = await stores.links.update(link.id, (l) => {
           l.agent.session_name = started.name; l.agent.started_at = iso(); l.seat = seat
+          delete l.agent.acted_at // 新会话还没做过事；丢弃旧会话之后才落定的代理请求可能留下过它
           if (started.log_path) l.agent.log_path = started.log_path
         })
       } else {
@@ -261,6 +262,9 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
         data: { session_name: cur.agent.session_name, ...(cur.seat ? { seat: cur.seat } : {}), ...(cur.agent.log_path ? { log_path: cur.agent.log_path } : {}) },
       })
       link = await stores.links.update(link.id, (l) => { delete l.agent.session_name; delete l.agent.started_at; delete l.agent.log_path; delete l.seat })
+    } else if (cur && cur.agent.turns === 0 && cur.agent.acted_at) {
+      // 留给管理员：这个会话不换席位，原因若是席位额度用尽，该席位恢复前重试仍会失败。
+      await stores.events.append(link.id, { kind: 'session_kept', text: '会话 ' + (cur.agent.session_name ?? '') + '（席位 ' + (cur.seat ?? '无') + '）未完成首个回合即结束，代理已对外发过话、文件、求助或宿主动作，保留原会话续聊、不换席位；该席位恢复前重试仍会失败：' + (detail ?? '') })
     }
     await onFailure(link, new Error(detail ?? 'session failed'))
   }

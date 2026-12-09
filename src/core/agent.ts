@@ -62,22 +62,25 @@ export function createAgentFacade(core: Core): AgentFacade {
   /**
    * 代理在首个回合完成前做了对方或管理员可见、重做会重复的动作（发话、发文件、求助、宿主动作）：记 agent.acted_at。
    * 回合引擎据此不丢弃首个回合前失败的会话，照旧续聊（src/engine/turns.ts#handleRunnerFailure）：新会话不知道这些动作，会重复发话、求助答复与求助期间折叠的对方消息也到不了新会话。
-   * 产物登记不算：同一预览或文件重复登记只更新原记录。
+   * 产物登记不算：同一预览或文件重复登记只更新原记录。给管理员的提醒（notice）不算：只是提醒、有限频，重复一次无害。
+   * markActed 由已持链接锁的调用方在同一临界区里调用，存档与 acted_at 之间不留引擎丢弃会话的窗口；noteActed 自己取锁。
    */
-  async function noteActed(link: LinkRecord): Promise<void> {
-    if (link.agent.turns > 0 || link.agent.acted_at) return
-    await withLink(link.id, () => stores.links.update(link.id, (l) => { l.agent.acted_at ??= core.clock.now().toISOString() }))
+  async function markActed(cur: LinkRecord): Promise<void> {
+    if (cur.agent.turns > 0 || cur.agent.acted_at) return
+    await stores.links.update(cur.id, (l) => { l.agent.acted_at ??= core.clock.now().toISOString() })
   }
+  const noteActed = (link: LinkRecord): Promise<void> => withLink(link.id, async () => { const cur = await stores.links.get(link.id); if (cur) await markActed(cur) })
 
   /** 把一条对方可见的代理文字写进存档（出站脱敏之后）；持链接锁保证 seq 连续。scanned 为真表示调用方已做过出站脱敏。 */
   async function deliver(link: LinkRecord, text: string, fileIds: string[], kind: 'chat' | 'file', scanned = false): Promise<number> {
     const safe = scanned ? text : await core.scanText(link, text)
     const seq = await withLink(link.id, async () => {
-      await active(link)
-      return (await stores.messages.append(link.id, { role: 'agent', kind, text: safe, file_ids: fileIds, client_visible: true, takeover: false })).seq
+      const cur = await active(link)
+      const n = (await stores.messages.append(link.id, { role: 'agent', kind, text: safe, file_ids: fileIds, client_visible: true, takeover: false })).seq
+      await markActed(cur)
+      return n
     })
     core.emit({ type: 'message', link_id: link.id })
-    await noteActed(link)
     return seq
   }
 
@@ -137,12 +140,12 @@ export function createAgentFacade(core: Core): AgentFacade {
       const safeNote = note ? await core.scanText(cur, note) : ''
       try { await rejectForbidden(cur, '文件说明', safeNote) } catch (e) { await rm(w.path, { force: true }); throw e }
       await withLink(cur.id, async () => {
-        await active(cur)
+        const fresh = await active(cur)
         await stores.files.add(cur.id, { id, name: clean, bytes: w.bytes, sha256: w.sha256, direction: 'agent_to_client', ...(w.transfer ? { path: w.path } : {}), ...(safeNote ? { note: safeNote } : {}) })
         await stores.messages.append(cur.id, { role: 'agent', kind: 'file', text: safeNote, file_ids: [id], client_visible: true, takeover: false })
+        await markActed(fresh)
       })
       core.emit({ type: 'message', link_id: cur.id })
-      await noteActed(cur)
       return { id, bytes: w.bytes, sha256: w.sha256 }
     },
 

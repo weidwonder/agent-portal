@@ -34,11 +34,11 @@ export class DwcStub {
   finishTurn(): void {
     for (const s of this.sessions.values()) if (s.state === 'running') { s.state = 'done'; s.round++; s.reply = this.nextReply }
   }
-  /** quota 按 `dwc quota` 认（额度命令不带 sub 前缀），其余动词按 `<前缀> <动词>` 认。 */
   /** 让所有在跑的回合失败（result 报 failed）；之后 send 可续聊。 */
   failRunning(): void {
     for (const s of this.sessions.values()) if (s.state === 'running') s.state = 'failed'
   }
+  /** quota 按 `dwc quota` 认（额度命令不带 sub 前缀），其余动词按 `<前缀> <动词>` 认。 */
   callsOf(verb: string): string[][] { return this.calls.filter((c) => c[this.prefixLen] === verb || (verb === 'quota' && c[1] === 'quota')) }
 
   readonly exec: Exec = async (argv: string[], _opts?: ExecOptions): Promise<ExecResult> => {

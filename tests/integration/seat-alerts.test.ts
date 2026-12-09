@@ -110,23 +110,38 @@ test('选座：场景固定了席位时，首个回合前会话失败后重试�
   } finally { await e.close(); await scen.cleanup() }
 })
 
-test('选座：首个回合里代理已经对对方发过话、会话随后失败：不丢弃会话、不换席位，重试续聊原会话', async () => {
-  const stub = new DwcStub()
-  const e = await dwcEnv(['2nd', 'rey'], stub)
-  try {
-    stub.quotaOutput = quotaJson([['2nd', 90, 60], ['rey', 85, 90]])
-    const l = await newLink(e, { runner: 'dwc', label: '甲' })
-    await say(e, l, '开始')
-    await drive(e, () => started(stub) === 1, { what: '首个会话' })
-    assert.equal(seatOf(runs(stub)[0]), '2nd')
-    const r = await http(e.agentBase, 'POST', '/agent/say', { headers: { authorization: 'Bearer ' + l.key, 'content-type': 'application/json' }, body: JSON.stringify({ text: '收到，我先看一下' }) })
-    assert.equal(r.status, 200)
-    assert.ok((await linkJson(e, l.id)).agent.acted_at, '代理发话记下 acted_at')
-    stub.failRunning()
-    stub.quotaOutput = quotaJson([['2nd', 0, 60], ['rey', 100, 90]])
-    await drive(e, () => stub.callsOf('send').length === 1, { what: '续聊原会话' })
-    assert.equal(started(stub), 1, '没有新起会话')
-    const link = await linkJson(e, l.id)
-    assert.equal(link.seat, '2nd'); assert.equal(link.agent.session_name, [...stub.sessions.keys()][0])
-  } finally { await e.close() }
-})
+const ASK = {
+  reason: '需要确认范围', verb: '确认', matter: '导出范围', background: '背景', tried: [],
+  questions: [{ header: '范围', question: '导出哪些？', kind: 'single', options: [{ label: '全部', description: '全部导出' }, { label: '部分', description: '只导出一部分' }] }],
+}
+/** 首个回合里代理经代理接口对外做的事：发话、发文件、求助。宿主动作的记录在 host-actions.test.ts 断言。 */
+const ACTS: [string, (e: Env, l: NewLink) => ReturnType<typeof http>][] = [
+  ['发话', (e, l) => http(e.agentBase, 'POST', '/agent/say', { headers: { authorization: 'Bearer ' + l.key, 'content-type': 'application/json' }, body: JSON.stringify({ text: '收到，我先看一下' }) })],
+  ['发文件', (e, l) => http(e.agentBase, 'PUT', '/agent/files?name=a.txt', { headers: { authorization: 'Bearer ' + l.key }, body: 'hello' })],
+  ['求助', (e, l) => http(e.agentBase, 'POST', '/agent/asks', { headers: { authorization: 'Bearer ' + l.key, 'content-type': 'application/json' }, body: JSON.stringify(ASK) })],
+]
+
+for (const [what, act] of ACTS) {
+  test('选座：首个回合里代理已经' + what + '、会话随后失败：不丢弃会话、不换席位，重试续聊原会话', async () => {
+    const stub = new DwcStub()
+    const e = await dwcEnv(['2nd', 'rey'], stub)
+    try {
+      stub.quotaOutput = quotaJson([['2nd', 90, 60], ['rey', 85, 90]])
+      const l = await newLink(e, { runner: 'dwc', label: '甲' })
+      await say(e, l, '开始')
+      await drive(e, () => started(stub) === 1, { what: '首个会话' })
+      assert.equal(seatOf(runs(stub)[0]), '2nd')
+      const r = await act(e, l)
+      assert.ok(r.status === 200 || r.status === 201, r.text)
+      assert.ok((await linkJson(e, l.id)).agent.acted_at, what + '记下 acted_at')
+      stub.failRunning()
+      stub.quotaOutput = quotaJson([['2nd', 0, 60], ['rey', 100, 90]])
+      await drive(e, () => stub.callsOf('send').length === 1, { what: '续聊原会话' })
+      assert.equal(started(stub), 1, '没有新起会话')
+      const link = await linkJson(e, l.id)
+      assert.equal(link.seat, '2nd'); assert.equal(link.agent.session_name, [...stub.sessions.keys()][0])
+      const kept = (await e.portal.core.stores.events.read(l.id)).filter((x) => x.kind === 'session_kept')
+      assert.equal(kept.length, 1, '保留原会话时记事件')
+    } finally { await e.close() }
+  })
+}
