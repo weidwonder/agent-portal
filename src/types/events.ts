@@ -5,7 +5,7 @@ export type AlertCode =
   | 'outbound_blocked' | 'config_reload_failed' | 'send_unverified' | 'usage_paused' | 'ask_unanswered'
   | 'takeover_idle' | 'login_flood' | 'port_pool_missing' | 'no_seat' | 'event_flood' | 'preview_unreachable'
   | 'quota_unreadable' | 'cleanup_failed' | 'stop_failed'
-  | 'hosted_service_failed' | 'scenario_notice' | 'outbound_forbidden'
+  | 'hosted_service_failed' | 'scenario_notice' | 'outbound_forbidden' | 'round_already_delivered'
 
 export type PortalEvent =
   | { type: 'help_new'; link_id: LinkId; ask_id: string }

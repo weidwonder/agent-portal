@@ -93,7 +93,7 @@ flowchart TD
 | FR-002 | 建链接后同步准备工作区（按场景声明的类型）、分配唯一令牌、对方不知道的信封暗号与一个预览端口（取自端口池）；准备失败回滚已建部分并置 prepare_failed，管理台可重试；准备期间对方访问得到固定文字。 |
 | FR-003 | 链接入口 `/l/<令牌>` 按请求头区分人与 AI：Accept 含 text/html 或 Sec-Fetch-Dest=document → 极简提示页（含可复制提示词与底部退路小字）；其余 → 纯 Markdown 纯文本；`?format=md|html` 强制。 |
 | FR-004 | 服务逐次记录对链接入口的请求头（去掉 Cookie、Authorization），管理台日志抽屉的「访问记录」页签可查。 |
-| FR-005 | 客户端接口：hello、say、wait（长轮询，单次最长 25 秒）、upload、messages、files 下载；错误码统一（401/403/410/413/429/503）；回复按回合去重交付，客户端游标丢失不影响正确性；同一链接多台电脑同时在线共用同一会话，每条回复对所有在线客户端可见，另一台电脑的发话以「同伴发话」角色呈现（FR-043）。 |
+| FR-005 | 客户端接口：hello、say、wait（长轮询，单次最长 25 秒）、upload、messages、files 下载；错误码统一（401/403/410/413/429/503）；回复按会话内的回合号去重交付（换会话后从第 1 回合重新计，见 §4.1「回合号按会话」），客户端游标丢失不影响正确性；同一链接多台电脑同时在线共用同一会话，每条回复对所有在线客户端可见，另一台电脑的发话以「同伴发话」角色呈现（FR-043）。 |
 | FR-006 | 首条对方消息或管理员插话到达才起代理；此后所有消息（对方、插话、系统）先入持久队列，代理回合结束后合并成一条发出；发送后 20 秒内核验，不成功重发一次，仍失败告警；起会话失败按 5 秒、30 秒、2 分钟重试 3 次后置 runner_failed。 |
 | FR-007 | 对话全量存档（按链接、seq 连续、追加写）；隔天用同一令牌回来，消息进入同一代理会话。 |
 | FR-008 | 对方 IP（服务端观察）取自第一次业务请求（只访问入口页的请求不算），电脑名（客户端上报）随 hello 记录，管理台列表与详情显示；缺电脑名不影响使用。 |
@@ -271,6 +271,7 @@ export interface MessageRecord {
   client_visible: boolean;            // agent 与 admin 角色对客户端都表现为 role='agent'
   takeover: boolean;                  // 发生在接管期间
   turn?: number; ask_id?: string;
+  session?: string;                   // 写下 turn 的会话名：运行器回合号按会话各自从 1 数起，turn 只在同一会话内有意义；旧记录缺省
 }
 export interface UsageState { date: string; turns: number; paused_reason?: UsageLimit }   // usage.json：date 为本地日 YYYY-MM-DD
 export interface FileRecord {
@@ -292,7 +293,8 @@ export interface TurnState {
   phase: 'idle' | 'sending' | 'running';
   batch_id?: string; item_ids: string[]; deliver_reply: boolean;
   round_before: number; sent_at?: IsoTime; verify_deadline?: IsoTime; resend_done: boolean;
-  delivered_round: number;             // 已交付的最大回合号，回复按它去重
+  delivered_round: number;             // delivered_session 这个会话已交付的最大回合号
+  delivered_session?: string;          // delivered_round 所属的会话名；与当前会话不同时已交付号按 0 算；旧 turn.json 缺省，见 §4.1「回合号按会话」
   blocked?: 'runner_failed';
 }
 export interface ArtifactRecord {
@@ -687,7 +689,7 @@ export type AlertCode = 'runner_failed' | 'turn_timeout' | 'prepare_failed' | 'i
                       | 'outbound_blocked' | 'config_reload_failed' | 'send_unverified' | 'usage_paused' | 'ask_unanswered'
                       | 'takeover_idle' | 'login_flood' | 'port_pool_missing' | 'no_seat' | 'event_flood' | 'preview_unreachable'
                       | 'quota_unreadable' | 'cleanup_failed' | 'stop_failed'
-                      | 'hosted_service_failed' | 'scenario_notice' | 'outbound_forbidden';
+                      | 'hosted_service_failed' | 'scenario_notice' | 'outbound_forbidden' | 'round_already_delivered';
 ```
 
 - 存储层接口（`src/store/*`）每个模块导出一个以 `link_id` 为参数的对象，签名在对应实现里定；跨模块只通过 §2.3 的类型。**同一链接的所有写操作 MUST 经 `withLink(id, fn)` 互斥**。
@@ -753,8 +755,10 @@ tick(link):                                   # 持链接锁
         link.agent.session_name = ref.name; round_before = 0
       else:
         round_before = snapshot.round; runner.send(ref, batch.text)
+      delivered = deliveredRound(link, t)        # 换算到发话的会话上，见下「回合号按会话」
+      round_before = max(round_before, delivered)   # 取结果出错时 snapshot.round 为 0，不能把已交付回合的结果当本批回复
       queue.markSent(items, batch.id)
-      turn.set(phase='sending', batch, verify_deadline=now+20s, resend_done=false)
+      turn.set(phase='sending', batch, verify_deadline=now+20s, resend_done=false, delivered_round=delivered, delivered_session=link.agent.session_name)
     sending:
       s = runner.poll(ref)
       if staleResult(t, s): handleRunnerFailure(link)                  # 见下「旧结果」
@@ -765,19 +769,24 @@ tick(link):                                   # 持链接锁
     running:
       s = runner.poll(ref)
       if staleResult(t, s): handleRunnerFailure(link)
-      elif s.state=='idle' and s.round > t.round_before: finish(link, t, s)
+      elif s.state=='idle' and s.round > t.round_before:
+        if s.round <= deliveredRound(link, t):            # 已交付回合的结果，见下「回合号按会话」
+          alert('round_already_delivered')
+          if 存档里没有当前会话第 s.round 回合的回复 and (s.ended_at 晚于 t.sent_at 1 秒以上 or (s.ended_at 缺省 and s.round < deliveredRound(link, t))): finish(link, t, s)   # 本批的回复
+          else: turn.set(phase='sending', round_before=s.round, resend_done=false, verify_deadline=now+20s)   # 条目保持 sent，走核验与补发
+        else: finish(link, t, s)
       elif s.state in ('failed','gone'): handleRunnerFailure(link)       # 同起会话失败的重试与告警；见下「首个回合前会话结束」
       elif now - t.sent_at > turnMinutes: alertOnce('turn_timeout')      # 不自动杀
 
 finish(link, t, s):
-  if s.round <= t.delivered_round: markDone(items); turn.set(idle); return     # 回合去重
-  reply = s.reply
+  reply = s.reply                                    # 调用前已确认是本批的回复：s.round 大于本会话已交付号，或经「已交付回合的结果」判为本批（已交付号随之改成这一回合号）
   if t.deliver_reply and reply nonempty:
      reply = outbound.scan(link, reply)               # §4.8，命中则换成固定等待语并告警
      if len(reply) > 64KB: reply = archiveAsFile(reply) + 摘要
-     messages.append(role='agent', kind='chat', client_visible=true, takeover=false, turn=s.round)
-  else: messages.append(role='agent', kind='chat', client_visible=false, ...)      # 同步消息的回应只存档
-  queue.markDone(t.item_ids); turn.set(idle, delivered_round=s.round)
+     unless 存档里已有当前会话第 s.round 回合的代理回复（判定见下「回合号按会话」）:     # 写入与记进度之间崩溃后重进不重复
+       messages.append(role='agent', kind='chat', client_visible=true, takeover=false, turn=s.round, session=当前会话名)
+  else: messages.append(role='agent', kind='chat', client_visible=false, turn=s.round, session=当前会话名, ...)      # 同步消息的回应只存档
+  queue.markDone(t.item_ids); turn.set(idle, delivered_round=s.round, delivered_session=当前会话名)
   link.agent.turns += 1; link.agent.running_ms += elapsed
   usage.afterTurn(link)                               # §4.12：当日回合数、磁盘占用任一超限 → 暂停并发系统求助
   if link.mode == 'takeover_pending': link.mode='manual'; moveUnsentToTakeoverBuffer()
@@ -786,6 +795,7 @@ finish(link, t, s):
 
 - 起会话失败：`RunnerRefused` 不重试，直接置 `runner_failed` 并告警（fail-closed）；选不出席位（无可用席位）按「其他错误」同样重试并告警 `no_seat`；其他错误按 5 秒、30 秒、2 分钟重试，三次后置 `runner_failed`，对方侧交付 T12（一次）。管理员在详情页「重试」清除 `runner_failed` 后恢复调度。重试计数（`start_failures`）只在回合完成与管理员重试时清零，新会话起成功与续聊发送成功都不清零，持续的旧结果与起了就失败的会话因此会用尽重试而不是无限重试。
 - 首个回合前会话结束：poll 得到 `failed` 或 `gone`（运行器报告会话已结束，不含 poll 本身出错）、`link.agent.turns == 0` 且 `link.agent.acted_at` 为空时，记链接事件 `session_discarded`（带旧会话名、席位、日志路径），丢弃 `session_name`、`started_at`、`log_path` 与 `link.seat`，之后的重试（自动退避与管理员重试）按当时额度重新选座并新起会话，不续聊原会话：对方没看到这个会话的任何东西，任务书与退回的条目会重新发出，工作区文件保留；在原会话续聊会一直撞上同一原因（如席位额度用尽）。场景固定席位时选座原样返回固定席位。`acted_at` 是首个回合完成前代理第一次经代理接口发话、发文件、求助或跑宿主动作（开跑即算）的时刻，新会话起成功时清掉；有它时照旧续聊并记链接事件 `session_kept`（该席位恢复前重试仍会失败，交管理员）：新会话不知道已发出的话与文件，求助答复与求助期间折叠的对方消息也到不了新会话；产物登记与给管理员的提醒（notice）不算：前者重复登记只更新原记录，后者重复一次无害。完成过回合的会话照旧续聊原席位，换席位会丢上下文。poll 本身出错、旧结果、补发失败不丢弃：会话可能仍在跑。
+- 回合号按会话：运行器的 `round` 按会话各自从 1 数起，换会话（「首个回合前会话结束」丢弃后重起、管理员在门户外清掉 `session_name` 后重起）后新会话又从 1 数。`deliveredRound(link, t)`：`t.delivered_session` 存在时，等于当前 `session_name` 取 `t.delivered_round`，否则为 0；缺省（升级前写下的 `turn.json`）时，`link.agent.last_turn_at` 晚于 `link.agent.started_at`（最近一次完成回合发生在当前会话里）取 `t.delivered_round`，否则为 0，两者缺一也为 0。回合回到空闲（运行器失败、管理员重试）时保留 `delivered_round` 与 `delivered_session`。存档去重按「会话名 + turn」比对；没有 `session` 的旧消息只在写入时间晚于当前会话 `started_at` 时算当前会话的，其余算别的会话。旧 `turn.json` 的已交付号按此判为别的会话、按 0 算时记链接事件 `delivered_round_reset`（带原已交付号、`started_at`、`last_turn_at`）。会话报告结束的回合号不超过本会话已交付号（已交付回合的结果；发话时起算号已不低于已交付号，只有升级前写下的回合状态或已交付号记错了会话才出现）时告警 `round_already_delivered`（写明结束时间、发话时间、起算号与已交付号的来源），再分两种：存档里没有当前会话这一回合的回复，并且 `ended_at` 晚于本次发话 1 秒以上（`ended_at` 缺省时，回合号小于已交付号也算：同一会话的回合号只增不减）的，判为本批的回复并交付，已交付号随之改成这一回合号；其余（已交付过的回合、在本次发话之前结束的回合、`ended_at` 缺省而回合号等于已交付号）回合退回 `sending`、起算号取会话报告的回合号，走核验与补发，补发后仍不跑新回合则告警 `send_unverified`、置 `runner_failed`，管理员可重试。`ended_at` 早于发话 10 秒以上的先按下文「旧结果」处置，不走这里。都不在没有交付回复的情况下把本批条目置 `done`（那会吞掉对方这一批消息）。会话名在同一链接上不得复用（`RunnerRef.name`），复用时这套区分失效。
 - 合并规则：一次发送包含队列里全部 pending 条目（有带 `solo` 标记的条目时只发那一条，其余留在队列，下一回合照常合并发出），按时间顺序，条目间空行分隔；`deliver_reply` 取「任一条目为 true」；批次里同时有 `sync` 与别的条目时，整批 `deliver_reply=true`。
 - 回合在跑时到达的消息只入队，MUST NOT 直接调用 `send`（D8）。
 - 求助期间到达的条目：`awaitAsk` 返回 `answered` 时，把此刻全部 pending 的 `chat` 条目随答复返回并置 `folded`（代理已收到，之后不再发送）；回合结束时若这些条目已 folded，不再重复发送。
@@ -1121,7 +1131,8 @@ pause(link, reason):
 | 建链接参数非法 | 一次返回全部错误，不落盘 | 无状态 | 修正参数重提 |
 | 工作区准备失败（克隆失败、磁盘满） | 回滚、`prepare_failed`、对方 503 | 状态存活 | 管理台「重试准备」 |
 | 起会话失败（含 RunnerRefused、选不出席位；续聊时的旧结果同此处置） | 重试 3 次后 `runner_failed`，消息保留在队列；放行未装入（`inbound_unavailable`）同时置「端口池未装」并禁止建链接 | 状态与队列存活；重启后不自动重试已 failed 链接 | 管理台「重试」；检查 dwc、限定能力与防火墙安装 |
-| send 丢失 | 20 秒核验、重发一次、再失败告警，条目保持 sent | 存活：重启后先 `poll` 核对再决定是否重发 | 告警后人工查看日志 |
+| 已交付回合的结果（会话报告的回合号不超过本会话已交付号） | 告警 `round_already_delivered`；存档里没有这一回合的回复、且在本次发话之后结束（结束时间缺省时回合号小于已交付号）的按本批回复交付，否则退回核验与补发（同下行 send 丢失）；结束时间早于发话 10 秒以上的按「旧结果」走起会话失败一行 | 存活 | 看告警写明的已交付号来源；补发仍不跑时管理台「重试」 |
+| send 丢失 | 20 秒核验、重发一次、再失败告警 `send_unverified`、置 `runner_failed`，条目保持 sent | 存活：重启后先 `poll` 核对再决定是否重发 | 管理台「重试」；告警后查看日志 |
 | 回合超时 | 告警一次，不杀会话 | 存活 | 管理员决定等或收回 |
 | 求助命令断开（会话被杀） | 提问保持 pending，管理员可答复；答复在命令不存在时留存 | 存活 | 管理员可手动关闭该求助 |
 | 外部事件风暴（预览工具故障循环上报） | 单链接每分钟 >30 条丢弃并告警 `event_flood` | — | 修场景工具 |
@@ -1231,7 +1242,7 @@ Invariant 8: 对方不能冒充管理员或系统
 
 ### 8.3 数据迁移
 
-无。数据目录首次启动时按 §2.1 创建；不迁移 remote-testing 的数据。
+无。数据目录首次启动时按 §2.1 创建；不迁移 remote-testing 的数据。升级前写下的 `turn.json`（缺 `delivered_session`）与存档代理回复（缺 `session`）不迁移，读取时按 §4.1「回合号按会话」判定；兼容分支的到期日与到期动作见 `docs/TODO.md`。
 
 ### 8.4 管理员一次性安装（防火墙端口池）
 
@@ -1264,13 +1275,14 @@ stateDiagram-v2
   sending --> idle: 旧结果 按运行器失败处置
   running --> idle: 回合完成 交付 去重
   running --> idle: 会话失败或旧结果 重试或 runner_failed
+  running --> sending: 已交付回合的结果 退回核验与补发
 ```
 
 | 状态 | 含义 | 允许的转移 | 幂等 / 恢复 |
 |---|---|---|---|
 | idle | 无回合 | → sending | 重启后 tick 重新评估队列 |
 | sending | 已发出，待核验 | → running / sending / idle | 重启后先 poll 核对：已 running 则转 running；无变化且未重发则重发一次 |
-| running | 回合在跑 | → idle | 重启后 poll：已完成则按 delivered_round 去重交付 |
+| running | 回合在跑 | → idle / sending | 重启后 poll：已完成则按本会话已交付号（`deliveredRound`）与存档「会话名 + turn」去重交付 |
 
 ## 11. 完成定义
 
@@ -1282,7 +1294,7 @@ stateDiagram-v2
 | AC-004 | 同一请求带 Accept: text/html 或 Sec-Fetch-Dest: document 得到提示页（含提示词、底部小字）；curl 默认头、Accept: */* 得到纯 Markdown（无 HTML 标签）；`?format=` 覆盖判据。 | FR-003 |
 | AC-005 | 每次入口请求的头被记录，不含 Cookie 与 Authorization；日志抽屉「访问记录」页签可见最近记录。 | FR-004 |
 | AC-006 | say、wait（有回复 200、无回复 204）、upload（超限 413、可执行扩展名拒收、重复文件提示 dup_of）、messages、files 全部可用；带 BOM 的 UTF-8 请求体被正确读取；令牌错 401、过期与收回 410。 | FR-005 |
-| AC-007 | 客户端游标丢失或过旧：wait 与 messages 仍不丢不重地补发；同一回合回复只交付一次。 | FR-005、FR-034 |
+| AC-007 | 客户端游标丢失或过旧：wait 与 messages 仍不丢不重地补发；同一会话的同一回合回复只交付一次，换会话后新会话的回复照常交付。 | FR-005、FR-034 |
 | AC-008 | 首条消息才起代理（建链接后无会话；对方还没打开链接时管理员插话同样起会话，代理回复对方可见）；会话在跑时连发 3 条消息，本轮结束后只发出一条合并消息，顺序与内容完整；假运行器模拟 send 丢失时 20 秒内重发一次，最终每条恰好被处理一次。 | FR-006 |
 | AC-009 | 起会话失败三次（5 秒、30 秒、2 分钟，测试用假时钟）后置 runner_failed、events.log 一行、对方收到「稍等，我这边处理一下」；消息仍在队列，管理员重试后恢复。续聊时运行器报 round 加一但 ended_at 早于发话（旧结果）同样按此处置，旧回复不交付；ended_at 缺省或不早于发话则照常交付。 | FR-006 |
 | AC-010 | 服务重启后链接状态、队列、已交付进度全部恢复；sent 未回复的批次先 result 核对再决定是否重发；隔天用同一令牌续聊进入同一会话名，存档 seq 连续。 | FR-007、FR-034 |

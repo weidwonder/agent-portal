@@ -9,6 +9,7 @@ export interface MessageRecord {
   client_visible: boolean // agent 与 admin 角色对客户端都表现为 role='agent'
   takeover: boolean // 发生在接管期间
   turn?: number; ask_id?: string
+  session?: string // 写下 turn 的会话名：运行器的回合号按会话各自从 1 数起，turn 只在同一会话内有意义；旧记录缺省
 }
 export interface FileRecord {
   id: string; name: string; bytes: number; sha256: string; ts: IsoTime
@@ -30,7 +31,8 @@ export interface TurnState {
   phase: 'idle' | 'sending' | 'running'
   batch_id?: string; item_ids: string[]; deliver_reply: boolean
   round_before: number; sent_at?: IsoTime; verify_deadline?: IsoTime; resend_done: boolean
-  delivered_round: number // 已交付的最大回合号，回复按它去重
+  delivered_round: number // delivered_session 这个会话已交付的最大回合号
+  delivered_session?: string // delivered_round 所属的会话名；与当前会话不同时已交付号按 0 算（engine/turns.ts#deliveredRound），旧 turn.json 缺省
   blocked?: 'runner_failed'
 }
 export interface ArtifactRecord {

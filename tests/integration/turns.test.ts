@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { renderT13 } from '../../src/guard/texts.js'
 import { createDwcRunner } from '../../src/runner/dwc.js'
 import { retryRunner, recoverActiveLinks } from '../../src/engine/lifecycle.js'
-import type { MessageRecord } from '../../src/types/message.js'
+import type { MessageRecord, QueueItem } from '../../src/types/message.js'
 import type { LinkRecord } from '../../src/types/link.js'
 import { makeWorld, type World } from './turn-harness.js'
 
@@ -188,17 +188,83 @@ test('完成过回合后续聊沿用已选席位：不再选座', async () => wi
   assert.ok(!w.events.some((e) => e.type === 'alert' && e.code === 'no_seat'))
 }))
 
-test('回合去重：已交付的回合号不会再次交付（AC-007）', async () => withWorld(async (w) => {
+test('回合去重：本会话已交付的回合号不会再次交付，也不把本批条目当完成吞掉；告警，管理员重试后本批照常得到回复（AC-007）', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   await say(w, id, '你好'); await w.drive(id, 1)
   assert.equal((await visibleAgent(w, id)).length, 1)
   const item = await w.enqueue(id, '重复处理')
   await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = 'b_x' })
-  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_x', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 1 })
+  // 起算号 0（取结果出错）而会话报告的仍是已交付的第 1 回合
+  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_x', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 1, delivered_session: 'fake-1' })
   await w.engine.tick(id)
   assert.equal((await visibleAgent(w, id)).length, 1, 'round 1 已交付过，不重复')
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent', '本批没得到回复，不能置 done')
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'sending', '退回核验与补发'); assert.equal(t.round_before, 1, '起算号取会话报告的回合号，之后只认新回合')
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'round_already_delivered' && e.link_id === id))
+  assert.ok((await w.stores.events.read(id)).some((e) => e.kind === 'alert:round_already_delivered'))
+  await w.engine.tick(id)
+  assert.equal(w.events.filter((e) => e.type === 'alert' && e.code === 'round_already_delivered').length, 1, '只告警一次')
+  // 核验期满补发本批，会话跑起新回合，本批得到回复
+  w.runner.reply('第二回合回复')
+  await w.drive(id, 22)
+  assert.ok(w.runner.received.some((r) => r.kind === 'send' && r.text.startsWith('[批次 b_x]')))
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text).slice(1), ['第二回合回复'])
   assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'done')
-  assert.equal((await w.stores.turn.get(id)).phase, 'idle')
+}))
+
+test('已交付回合的结果、补发后会话仍不跑新回合：告警 send_unverified、置 runner_failed，管理员可重试', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await say(w, id, '你好'); await w.drive(id, 1)
+  const item = await w.enqueue(id, '重复处理')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = 'b_x' })
+  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_x', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 1, delivered_session: 'fake-1' })
+  w.runner.dropNextSend()
+  await w.engine.tick(id); await w.drive(id, 21)
+  w.runner.dropNextSend()
+  await w.drive(id, 21)
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'send_unverified' && e.link_id === id))
+  assert.equal((await w.link(id)).agent.runner_failed, true, '管理台出现「重试」')
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  assert.equal((await visibleAgent(w, id)).length, 1)
+}))
+
+test('已交付回合的结果但该回合在本次发话之后才结束（回合号等于已交付号，已交付号记错了会话）：按本批回复交付并告警', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('本批的回复', { afterMs: 5000 })
+  await say(w, id, '你好')
+  // 已交付号被记成本会话的第 1 回合（如旧 turn.json 判定失误）；会话为本批跑完的也是第 1 回合，结束时间晚于发话
+  const running = await w.stores.turn.get(id)
+  await w.stores.turn.save(id, { ...running, round_before: 0, delivered_round: 1, delivered_session: 'fake-1' })
+  const poll = w.runner.poll.bind(w.runner)
+  w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' ? { ...s, ended_at: Math.floor(w.clock.now().getTime() / 1000) } : s }
+  await w.drive(id, 6)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['本批的回复'])
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'round_already_delivered'))
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'idle'); assert.equal(t.delivered_round, 1); assert.equal(t.delivered_session, 'fake-1')
+}))
+
+test('发话前取结果出错（round 为 0）：起算号取本会话已交付号，会话报告的上一回合不被当成本批回复、也不告警', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('回复1'); await say(w, id, '问1'); await w.drive(id, 1)
+  w.runner.failPoll(1)
+  w.runner.reply('回复2', { afterMs: 3000 })
+  await say(w, id, '问2')
+  assert.equal((await w.stores.turn.get(id)).round_before, 1)
+  await w.drive(id, 4)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['回复1', '回复2'])
+  assert.ok(!w.events.some((e) => e.type === 'alert' && e.code === 'round_already_delivered'))
+}))
+
+test('回合中会话失败退回空闲：已交付进度连同会话名保留', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('回复1'); await say(w, id, '问1'); await w.drive(id, 1)
+  w.runner.reply('回复2', { afterMs: 10_000 })
+  await say(w, id, '问2')
+  w.runner.failRunning('崩了'); await w.drive(id, 1)
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'idle'); assert.equal(t.delivered_round, 1); assert.equal(t.delivered_session, 'fake-1')
 }))
 
 test('重启恢复：回合在跑时换一个引擎实例，同一数据目录继续，完成后只交付一次、不重复起会话（AC-010）', async () => withWorld(async (w) => {
@@ -341,7 +407,7 @@ test('重启窗口：回复已写入存档但回合进度没记上时，重进�
   w.runner.reply('第一回合回复', { afterMs: 5_000 })
   await say(w, id, '你好')
   // 模拟崩溃前已把第 1 回合的回复写进存档
-  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '第一回合回复', file_ids: [], client_visible: true, takeover: false, turn: 1 })
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '第一回合回复', file_ids: [], client_visible: true, takeover: false, turn: 1, session: 'fake-1' })
   await w.drive(id, 10)
   const replies = (await visibleAgent(w, id)).filter((m) => m.text === '第一回合回复')
   assert.equal(replies.length, 1)
@@ -566,6 +632,109 @@ test('旧结果在 sending 阶段就被识别：发话当次 tick 即退回 pend
   assert.equal((await visibleAgent(w, id)).length, 1)
 }))
 
+// 运行器的回合号按会话各自从 1 数起；已交付进度与存档 turn 只在同一会话内比较（2026-12-09 lk_2ea8cd2e）。
+test('换会话：旧会话已交付到第 11 回合，门户外清掉会话名后新起的会话从第 1 回合起照常交付；回合完成后排队条目接着发出（lk_2ea8cd2e）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await w.stores.turn.save(id, { ...(await w.stores.turn.get(id)), delivered_round: 11, delivered_session: 'dwc-sub-old' })
+  w.runner.reply('新会话的第一条回复', { afterMs: 3000 })
+  await say(w, id, '重新搞，按我的原型来')
+  await w.clock.advance(1000)
+  await w.enqueue(id, 'UI 风格遵循规范') // 回合在跑时到达，只入队
+  await w.clock.advance(2000); await w.engine.whenIdle() // 只靠回合自己的轮询定时器，不额外 tick
+  // 排队条目在回合完成后由同一次调度发出（假运行器默认立即回 '(fake) ok'）
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['新会话的第一条回复', '(fake) ok'])
+  assert.equal(w.sendCalls, 1)
+  assert.ok((await w.stores.queue.read(id)).every((q) => q.status === 'done'))
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.delivered_session, 'fake-1'); assert.equal(t.delivered_round, 2)
+  assert.equal((await w.link(id)).agent.turns, 2)
+  const archived = (await visibleAgent(w, id))[0]
+  assert.equal(archived.turn, 1); assert.equal(archived.session, 'fake-1')
+}))
+
+test('换会话：存档里旧会话（没记会话名）的同号回复不挡新会话的回复', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '旧会话第 1 回合', file_ids: [], client_visible: true, takeover: false, turn: 1 })
+  w.runner.reply('新会话的第一条回复', { afterMs: 3000 })
+  await say(w, id, '你好'); await w.drive(id, 5)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['旧会话第 1 回合', '新会话的第一条回复'])
+}))
+
+test('换会话：存档里别的会话记过会话名的同号回复也不挡', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '旧会话第 1 回合', file_ids: [], client_visible: true, takeover: false, turn: 1, session: 'dwc-sub-old' })
+  await w.stores.turn.save(id, { ...(await w.stores.turn.get(id)), delivered_round: 1, delivered_session: 'dwc-sub-old' })
+  w.runner.reply('新会话的第一条回复')
+  await say(w, id, '你好'); await w.drive(id, 2)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['旧会话第 1 回合', '新会话的第一条回复'])
+}))
+
+/** 在当前会话上跑完 n 个回合（每回合一问一答）。 */
+async function runRounds(w: World, id: string, n: number): Promise<void> {
+  for (let i = 1; i <= n; i++) { w.runner.reply('回复' + i); await say(w, id, '问' + i); await w.drive(id, 1) }
+}
+
+test('升级前的旧 turn.json（没有 delivered_session）：已交付号来自旧会话、当前会话跑到第 10 回合，第 11 回合的回复照常交付（lk_2ea8cd2e 线上现场）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await runRounds(w, id, 10)
+  const link = await w.link(id)
+  // 现场：新会话的第 1～10 回合都被当成已交付吞掉，最近一次完成回合停在旧会话里（早于新会话起会话）；turn.json 只有 delivered_round=11
+  await w.stores.links.update(id, (l) => { l.agent.last_turn_at = new Date(Date.parse(link.agent.started_at!) - 60_000).toISOString() })
+  await w.stores.turn.save(id, { phase: 'idle', item_ids: [], deliver_reply: false, round_before: 0, resend_done: false, delivered_round: 11 })
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '旧会话第 11 回合', file_ids: [], client_visible: true, takeover: false, turn: 11, ts: new Date(Date.parse(link.agent.started_at!) - 120_000).toISOString() })
+  w.runner.reply('新会话第 11 回合的回复')
+  await say(w, id, '第 11 问'); await w.drive(id, 2)
+  const texts = (await visibleAgent(w, id)).map((m) => m.text)
+  assert.equal(texts.filter((x) => x === '新会话第 11 回合的回复').length, 1)
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.delivered_round, 11); assert.equal(t.delivered_session, 'fake-1')
+}))
+
+test('升级前的旧 turn.json（没有 delivered_session）且回合正在跑：完成时按同样规则判断，不吞新会话的回复', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await runRounds(w, id, 10)
+  const link = await w.link(id)
+  await w.stores.links.update(id, (l) => { l.agent.last_turn_at = new Date(Date.parse(link.agent.started_at!) - 60_000).toISOString() })
+  w.runner.reply('第 11 回合回复', { afterMs: 5000 })
+  await say(w, id, '第 11 问')
+  const running = await w.stores.turn.get(id)
+  assert.equal(running.phase, 'running')
+  // 线上现场：升级前发出的回合，turn.json 只有 delivered_round=11、起算号 10
+  const { delivered_session: _drop, ...legacy } = running
+  await w.stores.turn.save(id, { ...legacy, delivered_round: 11, round_before: 10 })
+  const queued = await w.enqueue(id, '回合在跑时追加的一句') // 只入队，不额外 tick
+  await w.clock.advance(6000); await w.engine.whenIdle()
+  assert.equal((await visibleAgent(w, id)).filter((m) => m.text === '第 11 回合回复').length, 1)
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === queued.id)!.status, 'done', '回合完成后排队条目接着发出')
+  assert.ok((await w.stores.events.read(id)).some((e) => e.kind === 'delivered_round_reset'))
+}))
+
+test('升级前的旧 turn.json（没有 delivered_session）且已交付号属于当前会话：照旧去重，下一回合照常交付并补记会话名', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await runRounds(w, id, 2)
+  const { delivered_session: _drop, ...legacy } = await w.stores.turn.get(id)
+  await w.stores.turn.save(id, legacy)
+  w.runner.reply('回复3', { afterMs: 3000 })
+  await say(w, id, '问3')
+  assert.equal((await w.stores.turn.get(id)).round_before, 2)
+  assert.equal((await w.stores.turn.get(id)).delivered_session, 'fake-1')
+  await w.drive(id, 4)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['回复1', '回复2', '回复3'])
+}))
+
+test('首个回合前会话失败被丢弃、重新起会话：已交付进度不带到新会话（seat-repick 丢弃路径）', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  await runRounds(w, id, 1)
+  // 门户外清掉会话名，下一条消息起新会话；新会话首个回合前就失败并被丢弃（turns 置 0 模拟升级前从未完成回合的链接）
+  await w.stores.links.update(id, (l) => { delete l.agent.session_name; l.agent.turns = 0 })
+  w.runner.failSessions(1, '额度用尽')
+  await say(w, id, '再来'); await w.drive(id, 3)
+  assert.ok((await w.stores.events.read(id)).some((e) => e.kind === 'session_discarded'))
+  w.runner.reply('第三个会话的回复')
+  await w.drive(id, 10)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['回复1', '第三个会话的回复'])
+}))
+
 test('管理台读得到的运行期信息：重试等待中给出下次重试时间与共几次；失败转入重试、进入起会话、发出与开始干活都推送链接有变化', async () => withWorld(async (w) => {
   const { id } = await w.addLink()
   w.runner.failStart(1)
@@ -658,4 +827,109 @@ test('并发不限时也记下「正在起会话」：起会话命令执行期�
   await say(w, id, '你好')
   assert.deepEqual(seen, [true])
   assert.equal(w.engine.agentLive(id).starting, false)
+}))
+
+test('升级前在途的回合（同一会话、起算号 0）：会话报告的是已交付的那一回合、结束于发话前 3 秒，不当成本批回复、不置 done，退回核验', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('', { afterMs: 2000 }); await say(w, id, '问1'); await w.drive(id, 3) // 第 1 回合已交付（空回复，存档里没有）
+  await w.clock.advance(30_000)
+  const item = await w.enqueue(id, '问2')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = 'b_y' })
+  // 升级前写下的在途回合：没有会话名，发话时取结果出错所以起算号为 0
+  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_y', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 1 })
+  const ended = Math.floor((w.clock.now().getTime() - 3000) / 1000)
+  const poll = w.runner.poll.bind(w.runner)
+  w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' && s.round === 1 ? { ...s, ended_at: ended, reply: '上一回合的旧回复' } : s }
+  await w.engine.tick(id)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), [], '不把上一回合当本批回复交付')
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  assert.equal((await w.stores.turn.get(id)).phase, 'sending')
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'round_already_delivered'))
+}))
+
+test('升级窗口：旧代码已写入回复（没有会话名）、没来得及记已交付号就升级，重进不重复交付', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('回复1'); await say(w, id, '问1'); await w.drive(id, 1)
+  w.runner.reply('回复2', { afterMs: 5000 })
+  await w.clock.advance(1000)
+  await say(w, id, '问2')
+  const { delivered_session: _d, ...legacy } = await w.stores.turn.get(id)
+  await w.stores.turn.save(id, legacy)
+  await w.stores.messages.append(id, { role: 'agent', kind: 'chat', text: '回复2', file_ids: [], client_visible: true, takeover: false, turn: 2 })
+  await w.drive(id, 6)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['回复1', '回复2'])
+}))
+
+test('已交付回合的结果：回合号小于本会话已交付号（已交付号记错了会话）且结束时间缺省，按本批回复交付', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('本批的回复', { afterMs: 5000 })
+  await say(w, id, '你好')
+  const running = await w.stores.turn.get(id)
+  await w.stores.turn.save(id, { ...running, round_before: 0, delivered_round: 3, delivered_session: 'fake-1' })
+  await w.drive(id, 6)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['本批的回复'])
+  assert.ok(w.events.some((e) => e.type === 'alert' && e.code === 'round_already_delivered'))
+}))
+
+test('已交付回合的结果：回合号小于已交付号但结束于本次发话前 3 秒，不判为本批，退回核验', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('', { afterMs: 2000 }); await say(w, id, '问1'); await w.drive(id, 3)
+  await w.clock.advance(30_000)
+  const item = await w.enqueue(id, '问2')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = 'b_z' })
+  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_z', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 3, delivered_session: 'fake-1' })
+  const ended = Math.floor((w.clock.now().getTime() - 3000) / 1000)
+  const poll = w.runner.poll.bind(w.runner)
+  w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' && s.round === 1 ? { ...s, ended_at: ended, reply: '更早一回合的旧回复' } : s }
+  await w.engine.tick(id)
+  assert.equal((await visibleAgent(w, id)).length, 0)
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'sending'); assert.equal(t.round_before, 1)
+}))
+
+test('已交付回合的结果：回合号小于已交付号、结束时间缺省，但存档里已有当前会话这一回合的回复，不重复交付，退回核验', async () => withWorld(async (w) => {
+  const { id } = await w.addLink()
+  w.runner.reply('回复1'); await say(w, id, '问1'); await w.drive(id, 1)
+  const item = await w.enqueue(id, '问2')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = 'b_w' })
+  await w.stores.turn.save(id, { phase: 'running', batch_id: 'b_w', item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 3, delivered_session: 'fake-1' })
+  await w.engine.tick(id)
+  assert.deepEqual((await visibleAgent(w, id)).map((m) => m.text), ['回复1'])
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'sending'); assert.equal(t.round_before, 1, '起算号取会话报告的回合号')
+}))
+
+/** 第 1 回合空回复（存档里没有）已交付；本批条目在途、起算号 0（升级前发话时取结果出错）。 */
+async function deliveredEmptyRoundThenSent(w: World, batch: string): Promise<{ id: string; item: QueueItem }> {
+  const { id } = await w.addLink()
+  w.runner.reply('', { afterMs: 2000 }); await say(w, id, '问1'); await w.drive(id, 3)
+  await w.clock.advance(30_000)
+  const item = await w.enqueue(id, '问2')
+  await w.stores.queue.update(id, item.id, (q) => { q.status = 'sent'; q.batch_id = batch })
+  await w.stores.turn.save(id, { phase: 'running', batch_id: batch, item_ids: [item.id], deliver_reply: true, round_before: 0, sent_at: w.clock.now().toISOString(), resend_done: false, delivered_round: 1, delivered_session: 'fake-1' })
+  return { id, item }
+}
+
+test('已交付回合的结果：回合号等于已交付号、结束时间缺省、存档里没有这一回合，不判为本批，退回核验', async () => withWorld(async (w) => {
+  const { id, item } = await deliveredEmptyRoundThenSent(w, 'b_e')
+  const poll = w.runner.poll.bind(w.runner)
+  w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' && s.round === 1 ? { ...s, reply: '上一回合的旧回复' } : s }
+  await w.engine.tick(id)
+  assert.equal((await visibleAgent(w, id)).length, 0)
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  const t = await w.stores.turn.get(id)
+  assert.equal(t.phase, 'sending'); assert.equal(t.round_before, 1)
+}))
+
+test('已交付回合的结果：结束时间与发话在同一秒（ended_at 截断到秒），分不出先后，不判为本批', async () => withWorld(async (w) => {
+  const { id, item } = await deliveredEmptyRoundThenSent(w, 'b_p')
+  const sentMs = Date.parse((await w.stores.turn.get(id)).sent_at!)
+  const poll = w.runner.poll.bind(w.runner)
+  w.runner.poll = async (r) => { const s = await poll(r); return s.state === 'idle' && s.round === 1 ? { ...s, ended_at: Math.floor(sentMs / 1000) + 1, reply: '上一回合的旧回复' } : s }
+  await w.engine.tick(id)
+  assert.equal((await visibleAgent(w, id)).length, 0)
+  assert.equal((await w.stores.queue.read(id)).find((q) => q.id === item.id)!.status, 'sent')
+  assert.equal((await w.stores.turn.get(id)).phase, 'sending')
 }))
