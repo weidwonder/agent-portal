@@ -29,7 +29,7 @@ export interface LinkRecord {
   ended_at?: IsoTime; ended_reason?: 'expired' | 'revoked'; cleanup_at?: IsoTime
   stop_pending?: boolean // 到期或收回时会话没能停下：生命周期检查每分钟重试，停下后清除
   status: LinkStatus; mode: Mode
-  runner: RunnerKind; self_test: boolean; seat?: string // seat：首次起会话前选定，续聊沿用
+  runner: RunnerKind; self_test: boolean; seat?: string // seat：起会话前选定，续聊沿用；从未完成过回合的会话结束时随会话名一起丢弃、下次重新选
   paused?: { reason: UsageLimit; at: IsoTime; ask_id: string }
   preview_port: number
   /** 预览密钥（base64url）：开启 preview_proxy 时对方经 /pv/<预览密钥>/ 访问预览。建链接时生成；本字段出现之前建的链接在开启 preview_proxy 的门户启动时补上。 */
@@ -43,6 +43,8 @@ export interface LinkRecord {
     session_name?: string; started_at?: IsoTime; turns: number; resumes: number; running_ms: number
     last_turn_at?: IsoTime; start_failures: number; runner_failed: boolean
     log_path?: string // 运行器会话日志路径（详情页日志抽屉读它的尾部）
+    /** 首个回合完成前代理第一次发话、发文件、求助或跑宿主动作的时刻；有它时首个回合前失败的会话不丢弃（engine/turns.ts#handleRunnerFailure）。 */
+    acted_at?: IsoTime
   }
   /** ip：第一次业务请求的来源；ips_seen 最近 20 个不同来源。 */
   client: { first_seen?: IsoTime; last_seen?: IsoTime; ip?: string; host_name?: string; user_agent?: string; ips_seen: string[] }

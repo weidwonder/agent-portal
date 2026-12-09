@@ -28,7 +28,7 @@ export interface TurnDeps {
   /** 该链接的回合时限（分钟）：场景清单的 limits.turn_minutes 覆盖全局；缺省取 config.limits.turn_minutes。 */
   turnMinutes?(link: LinkRecord): number
   runnerFor(link: LinkRecord): Runner
-  /** 首次起会话前选座；选不出返回 null。 */
+  /** 起新会话前选座（链接还没有席位时）；选不出返回 null。 */
   selectSeat(link: LinkRecord): Promise<string | null>
   /** 任务书的渲染输入：场景清单、通用说明与场景 instruction（均已渲染）。 */
   taskContext(link: LinkRecord): Promise<{ manifest: ScenarioManifest; texts: { preamble: string; instruction?: string } }>
@@ -145,9 +145,10 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     return s.ended_at * 1000 < Date.parse(t.sent_at) - ENDED_AT_SKEW_MS
   }
 
-  async function safePoll(link: LinkRecord): Promise<TurnSnapshot> {
+  /** poll 本身出错时按失败处理，并标 pollError：这时会话可能仍在跑，不能当作运行器报告了会话结束。 */
+  async function safePoll(link: LinkRecord): Promise<TurnSnapshot & { pollError?: true }> {
     try { return await d.runnerFor(link).poll(ref(link)) } catch (e) {
-      return { state: 'failed', round: 0, reply: null, detail: e instanceof Error ? e.message : String(e) }
+      return { state: 'failed', round: 0, reply: null, detail: e instanceof Error ? e.message : String(e), pollError: true }
     }
   }
 
@@ -201,8 +202,10 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
         try {
           started = await runner.start(await d.buildSpec(link, { task_text: taskText, task_file: taskFile, seat }))
         } catch (e) { await onFailure(link, e); return 'stop' }
+        // 起会话成功不清零 start_failures：起了就失败的会话每次重试都走这里，清零会让重试永远用不尽；只在回合完成与管理员重试时清零。
         link = await stores.links.update(link.id, (l) => {
-          l.agent.session_name = started.name; l.agent.started_at = iso(); l.agent.start_failures = 0; l.seat = seat
+          l.agent.session_name = started.name; l.agent.started_at = iso(); l.seat = seat
+          delete l.agent.acted_at // 新会话还没做过事；丢弃旧会话之后才落定的代理请求可能留下过它
           if (started.log_path) l.agent.log_path = started.log_path
         })
       } else {
@@ -225,7 +228,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     const s = await safePoll(link)
     if (staleResult(t, s)) { await handleRunnerFailure(link, t, STALE_DETAIL); return 'stop' }
     if (s.state === 'running' || s.round > t.round_before) { await setTurn(link.id, { ...t, phase: 'running' }); return 'again' }
-    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail); return 'stop' }
+    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail, { ended: !s.pollError }); return 'stop' }
     if (t.verify_deadline && now().getTime() <= Date.parse(t.verify_deadline)) return 'stop'
     if (!t.resend_done) {
       const items = (await stores.queue.read(link.id)).filter((q) => t.item_ids.includes(q.id))
@@ -241,13 +244,27 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     return 'stop'
   }
 
-  /** 回合中会话失败或消失：本批条目退回 pending、回合回到空闲，再按起会话失败的计数与退避处理。 */
-  async function handleRunnerFailure(link: LinkRecord, t: TurnState, detail?: string): Promise<void> {
+  /**
+   * 回合中会话失败或消失：本批条目退回 pending、回合回到空闲，再按起会话失败的计数与退避处理。
+   * o.ended：运行器报告会话已结束（poll 得到 failed / gone）；poll 出错、旧结果、补发失败都不算，这时会话可能仍在跑。
+   * 已结束的会话「干净」——从未完成过回合（turns === 0）且代理没做过外部可见动作（没有 acted_at，见 core/agent.ts#noteActed）——时，
+   * 丢掉会话名与席位并记事件，重试（自动退避与管理员重试）按当时额度重新选座起新会话：任务书连同退回的条目重新发出，工作区文件留在原处；
+   * 在原会话续聊会一直撞上同一原因（如席位额度用尽）。场景固定席位由选座原样返回。
+   * 不干净的照旧续聊原会话：完成过回合的换席位会丢上下文；做过动作的，新会话不知道已发出的话与文件，求助答复与求助期间折叠的对方消息也到不了新会话。
+   */
+  async function handleRunnerFailure(link: LinkRecord, t: TurnState, detail?: string, o: { ended?: boolean } = {}): Promise<void> {
     await markItems(link.id, t.item_ids, ['sent'], { status: 'pending' }, ['batch_id'])
     await setTurn(link.id, { ...idleTurn(), delivered_round: t.delivered_round })
-    // 会话一启动就失败（没有拿到会话 id）且从未完成过回合：这个会话名无法续聊，丢掉它，下次重新起会话
-    if (detail === 'failed_to_start' && link.agent.turns === 0) {
-      link = await stores.links.update(link.id, (l) => { delete l.agent.session_name; delete l.agent.started_at; delete l.agent.log_path })
+    const cur = o.ended ? await stores.links.get(link.id) : null // 重读：代理接口在回合中途可能刚写下 acted_at
+    if (cur && cur.agent.turns === 0 && !cur.agent.acted_at && cur.agent.session_name) {
+      await stores.events.append(link.id, {
+        kind: 'session_discarded', text: '会话 ' + cur.agent.session_name + '（席位 ' + (cur.seat ?? '无') + '）未完成首个回合即结束，丢弃后重新选座：' + (detail ?? ''),
+        data: { session_name: cur.agent.session_name, ...(cur.seat ? { seat: cur.seat } : {}), ...(cur.agent.log_path ? { log_path: cur.agent.log_path } : {}) },
+      })
+      link = await stores.links.update(link.id, (l) => { delete l.agent.session_name; delete l.agent.started_at; delete l.agent.log_path; delete l.seat })
+    } else if (cur && cur.agent.turns === 0 && cur.agent.acted_at) {
+      // 留给管理员：这个会话不换席位，原因若是席位额度用尽，该席位恢复前重试仍会失败。
+      await stores.events.append(link.id, { kind: 'session_kept', text: '会话 ' + (cur.agent.session_name ?? '') + '（席位 ' + (cur.seat ?? '无') + '）未完成首个回合即结束，代理已对外发过话、文件、求助或宿主动作，保留原会话续聊、不换席位；该席位恢复前重试仍会失败：' + (detail ?? '') })
     }
     await onFailure(link, new Error(detail ?? 'session failed'))
   }
@@ -256,7 +273,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     const s = await safePoll(link)
     if (staleResult(t, s)) { await handleRunnerFailure(link, t, STALE_DETAIL); return 'stop' }
     if (s.state === 'idle' && s.round > t.round_before) { await finish(link, t, s); return 'stop' }
-    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail); return 'stop' }
+    if (s.state === 'failed' || s.state === 'gone') { await handleRunnerFailure(link, t, s.detail, { ended: !s.pollError }); return 'stop' }
     const key = link.id + ':' + t.batch_id
     const limitMin = d.turnMinutes?.(link) ?? d.config.limits.turn_minutes
     if (t.sent_at && !timedOut.has(key) && now().getTime() - Date.parse(t.sent_at) > limitMin * 60_000) {
