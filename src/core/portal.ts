@@ -17,6 +17,7 @@ import { createTurnEngine } from '../engine/turns.js'
 import { createSystemNotifier } from '../engine/sysnotify.js'
 import { createUsageGuard } from '../engine/usage.js'
 import { checkFirewall } from '../guard/firewall.js'
+import { withLink } from '../util/mutex.js'
 import { A, ensureGuardFiles, loadCoreTexts, verifyGuardFiles, type CoreTexts } from '../guard/texts.js'
 import { createRunnerRegistry, type RunnerRegistry } from '../runner/registry.js'
 import { nodeExec, type Exec } from '../runner/dwc.js'
@@ -135,6 +136,8 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
   /** 端口池未装的告警只在进入该状态时发一次；自检通过后复位。 */
   let poolAlerted = false
   async function refreshPortPool(): Promise<PortPoolState> {
+    // 经门户转发预览时预览端口不对外开放，不需要防火墙放行：端口池视为就绪，不自检、不告警。
+    if (cfg().preview_proxy) { pool = { ready: true, missing: [] }; poolAlerted = false; return pool }
     const r = await checkFirewall(cfg())
     pool = { ready: r.ok, missing: r.missing }
     if (r.ok) poolAlerted = false
@@ -280,7 +283,8 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       return {
         link_id: link.id, task_text: a.task_text, task_file: a.task_file,
         cwd: ws.repo ?? ws.root, confine_rw: rw, confine_ro: [...ro], guard_file: guard.guardFile, global_file: guard.globalFile,
-        allow_inbound: link.self_test ? [] : c.inbound.cidrs.map((cidr) => link.preview_port + '@' + cidr),
+        // 自测链接与经门户转发预览时都不对外开放预览端口
+        allow_inbound: link.self_test || c.preview_proxy ? [] : c.inbound.cidrs.map((cidr) => link.preview_port + '@' + cidr),
         seat: a.seat, model: m.runner?.model ?? 'sonnet', ...(m.runner?.effort ? { effort: m.runner.effort } : {}),
         ...(unconfined ? { unconfined: true } : {}),
       }
@@ -331,6 +335,14 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
     if (r.exitCode !== 0) throw new Error('dwc 命令 --help 以退出码 ' + r.exitCode + ' 结束（' + dwc.command.join(' ') + '）')
   }
 
+  /** 开启 preview_proxy 时给还没有预览密钥的链接补上（新链接建时即有，只有本字段出现之前建的链接缺）；preview_proxy 只在重启时变化，启动时补一次即可。 */
+  async function backfillPreviewKeys(): Promise<void> {
+    if (!cfg().preview_proxy) return
+    for (const l of await stores.links.list()) {
+      if (!l.preview_key) await withLink(l.id, () => stores.links.update(l.id, (x) => { x.preview_key ??= ids.previewKey() }))
+    }
+  }
+
   /** 上次运行在准备工作区的过程中中断的链接：转 prepare_failed，管理台才有「重试」可点。 */
   async function failInterruptedPreparations(): Promise<void> {
     for (const l of await stores.links.list()) {
@@ -369,6 +381,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       await ensureGuardFiles(cfg().data_dir, coreTextDir)
       await refreshPortPool()
       await failInterruptedPreparations()
+      await backfillPreviewKeys()
       await lifecyclePass(core)
       await recoverActiveLinks({ stores, engine: turns })
       await hosted.recover()

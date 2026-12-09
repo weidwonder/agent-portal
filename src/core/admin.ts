@@ -14,7 +14,7 @@ import { HttpError, ValidationError } from '../util/errors.js'
 import { withLink } from '../util/mutex.js'
 import type { Core } from './context.js'
 import { endLink, extendLink, purgeLink, purgeLinks, refreshSelfTestBanner, restoreLink } from './lifecycle.js'
-import { clientVars, templateVars } from './vars.js'
+import { clientVars, previewUrl, templateVars } from './vars.js'
 import { linkBase } from '../http/client/entry.js'
 
 const DAY = 86_400_000
@@ -54,7 +54,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
   }
 
   function checkTemplates(m: ScenarioManifest, req: CreateLinkRequest, errors: string[]): Promise<void> {
-    const draft = { id: 'lk_draft', params: req.params ?? {}, envelope_tag: 'draft0', preview_port: 0, self_test: !!req.self_test, workspace: undefined } as unknown as LinkRecord
+    const draft = { id: 'lk_draft', params: req.params ?? {}, envelope_tag: 'draft0', preview_port: 0, preview_key: 'draft', self_test: !!req.self_test, workspace: undefined } as unknown as LinkRecord
     return (async () => {
       try {
         renderTemplate(await core.scenarioText(m.name, 'instruction.md'), templateVars(core, draft, m))
@@ -102,7 +102,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
   async function createLinkOnce(req: CreateLinkRequest): ReturnType<AdminFacade['createLink']> {
     const cfg = core.cfg()
     const pool = core.portPool()
-    // 自测链接不分配局域网放行（派发时 allow_inbound 为空），端口池未装不影响它。
+    // 自测链接不分配局域网放行（派发时 allow_inbound 为空），端口池未装不影响它；经门户转发预览时端口池不对外，同样不看（portal.ts 的 refreshPortPool 直接置就绪）。
     if (!pool.ready && !req.self_test) throw new HttpError(409, A.firewallSteps(cfg, pool.missing))
     const errors: string[] = []
     const m = core.scenarios().get(req.scenario)
@@ -130,7 +130,7 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       limits: { ...cfg.link_limits, ...scenarioLimits, ...(req.limits ?? {}) } as LinkLimits,
       envelope_tag: core.ids.envelopeTag(), label, ttl_days: req.ttl_days,
       created_at: created.toISOString(), expires_at: new Date(created.getTime() + req.ttl_days * DAY).toISOString(),
-      status: 'preparing', mode: 'auto', runner: req.runner, self_test: !!req.self_test, preview_port: 0,
+      status: 'preparing', mode: 'auto', runner: req.runner, self_test: !!req.self_test, preview_port: 0, preview_key: core.ids.previewKey(),
       agent: { turns: 0, resumes: 0, running_ms: 0, start_failures: 0, runner_failed: false },
       client: { ips_seen: [] }, ip_lock: { locked: false }, version: 1,
     }
@@ -211,9 +211,12 @@ export function createAdminFacade(core: Core): AdminFacade & { logTail(id: strin
       }
       const actionLog: ActionLogEntry[] = (await stores.events.read(id)).filter((e) => e.kind === 'host_action' && e.data).slice(-50)
         .map((e) => ({ ts: e.ts, ...(e.data as Omit<ActionLogEntry, 'ts'>) }))
+      // 经门户转发预览时，预览地址按当前配置与预览密钥现算（登记时存下的可能是端口地址）。
+      const cfg = core.cfg()
+      const shown = cfg.preview_proxy && l.preview_key ? artifacts.map((a) => (a.kind === 'preview' ? { ...a, url: previewUrl(cfg, l, a.path_rel) } : a)) : artifacts
       const detail: LinkDetail = {
         action_log: actionLog,
-        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, url: r.url, artifacts, files, files_dir: l.workspace?.transfer?.dir ?? stores.paths.filesDir(id), asks, actions,
+        link: forAdmin(l), messages, display_status: r.display_status, queued: r.queued, url: r.url, artifacts: shown, files, files_dir: l.workspace?.transfer?.dir ?? stores.paths.filesDir(id), asks, actions,
         session: {
           ...(l.agent.session_name ? { name: l.agent.session_name } : {}), ...(l.agent.started_at ? { started_at: l.agent.started_at } : {}),
           turns: l.agent.turns, resumes: l.agent.resumes, running_ms: l.agent.running_ms, runner_failed: l.agent.runner_failed,

@@ -25,6 +25,8 @@ export interface ClientFrom { ip: string }
 
 export interface ClientFacade {
   resolve(token: Token, ip: string): Promise<{ link: LinkRecord } | { error: 401 | 403 | 410 | 429 | 503; self_test?: boolean }>
+  /** 预览代理的密钥解析（只在 preview_proxy 开启时有路由调用）；错误码含义见 engine/ipguard.ts 的 resolvePreview。 */
+  resolvePreview(key: string, ip: string): Promise<{ link: LinkRecord } | { error: 403 | 404 | 410 | 429; self_test?: boolean }>
   /** meta 只在入口页请求带：path 是已把令牌换成占位的路径，verdict 是人 / AI 判据的结果（判据要看 ?format，只有路由层知道）。 */
   noteRequest(link: LinkRecord, ip: string, headers: Record<string, string>, entry: boolean, meta?: { path: string; verdict: 'human' | 'ai' }): Promise<void>
   hello(link: LinkRecord, hostName: string): Promise<void>

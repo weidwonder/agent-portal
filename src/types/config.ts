@@ -9,6 +9,10 @@ export interface PortalConfig {
   agent_api_base: string
   preview_ports: { from: number; to: number }
   inbound: { cidrs: string[]; anchor_file: string }
+  /** 客户端监听前的受信反向代理（IP 或 CIDR）：TCP 对端在名单内时来源 IP 取 X-Real-IP。缺省空。 */
+  trusted_proxies: string[]
+  /** 开启时预览经客户端监听 /pv/<预览密钥>/ 由门户转发，不再对外开放预览端口。缺省 false；需重启生效。 */
+  preview_proxy: boolean
   admin: { display_name: string; password_hash: string }
   runner: {
     default: Extract<RunnerKind, 'dwc' | 'claude'>

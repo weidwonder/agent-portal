@@ -1,14 +1,22 @@
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
+import { isIP } from 'node:net'
 import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { TooLargeError } from '../util/errors.js'
+import { normalizeIp } from '../util/ids.js'
+import { compileIpList, type IpList } from '../util/iplist.js'
 
 /** 路由表原语：三个监听（客户端、代理、管理）共用。 */
 export interface RouteRequest {
   method: string
   path: string // 已去掉查询串与末尾斜杠
+  /** 请求目标的路径部分（未解码、保留末尾斜杠，点段已由 URL 解析归一），转发请求时用。 */
+  rawPath: string
+  /** 原样查询串（含开头的 ?；没有时为空串）。 */
+  search: string
   query: Record<string, string>
   headers: Record<string, string> // 键小写；重复头取第一个
+  /** 来源 IP：TCP 对端（IPv4-mapped 归一为 IPv4）；对端是受信反向代理时取 X-Real-IP（见 clientIp）。 */
   ip: string
   params: Record<string, string> // 路由模式里的 :名 与 *名
   body: Readable
@@ -76,19 +84,37 @@ export async function readText(body: Readable, limit: number): Promise<string> {
   return buf.toString('utf8')
 }
 
-function remoteIp(req: IncomingMessage): string {
-  const a = req.socket.remoteAddress ?? ''
-  return a.startsWith('::ffff:') ? a.slice(7) : a
+export interface ServeOptions {
+  /** 受信反向代理名单（IP 或 CIDR），每次请求读一次，配置重载即生效；缺省不信任任何转发头。 */
+  trustedProxies?: () => readonly string[]
+}
+
+/**
+ * 来源 IP：TCP 对端在受信名单内、且 X-Real-IP 只有一个合法 IP 时取 X-Real-IP，否则取 TCP 对端。
+ * 名单外的对端带来的转发头一律忽略。代理 MUST 用覆盖方式写 X-Real-IP，不能沿用客户端发来的值。
+ */
+export function clientIp(peer: string, realIp: string | string[] | undefined, trusted: IpList): string {
+  const p = normalizeIp(peer)
+  if (typeof realIp !== 'string' || !trusted.has(p)) return p
+  const v = realIp.trim()
+  return isIP(v) === 0 ? p : normalizeIp(v)
 }
 
 /** 把路由表变成 http 监听器。处理函数抛出的异常一律 500，正文不含内部信息。 */
-export function serve(table: RouteTable): RequestListener {
+export function serve(table: RouteTable, opts: ServeOptions = {}): RequestListener {
+  // 名单数组随配置对象整体替换：按数组身份缓存编译结果，重载后自动换新。
+  let cached: { src: readonly string[]; list: IpList } | null = null
+  const trusted = (): IpList => {
+    const src = opts.trustedProxies?.() ?? []
+    if (cached?.src !== src) cached = { src, list: compileIpList(src) }
+    return cached.list
+  }
   return (req: IncomingMessage, res: ServerResponse): void => {
-    void handle(table, req, res)
+    void handle(table, req, res, trusted)
   }
 }
 
-async function handle(table: RouteTable, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handle(table: RouteTable, req: IncomingMessage, res: ServerResponse, trusted: () => IpList): Promise<void> {
   const ac = new AbortController()
   res.on('close', () => { if (!res.writableEnded) ac.abort() })
   try {
@@ -99,7 +125,8 @@ async function handle(table: RouteTable, req: IncomingMessage, res: ServerRespon
     const headers: Record<string, string> = {}
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers[k] = Array.isArray(v) ? v[0] : v
     const out = await m.route.handler({
-      method: req.method ?? 'GET', path, query: Object.fromEntries(url.searchParams), headers, ip: remoteIp(req),
+      method: req.method ?? 'GET', path, rawPath: url.pathname, search: url.search, query: Object.fromEntries(url.searchParams), headers,
+      ip: clientIp(req.socket.remoteAddress ?? '', req.headers['x-real-ip'], trusted()),
       params: m.params, body: req, signal: ac.signal,
     })
     await sendAsync(res, out)

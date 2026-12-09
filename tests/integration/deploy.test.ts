@@ -60,6 +60,11 @@ test('AC-041 init-admin 写入口令哈希、check-config 报可读错误、chec
     const fw = await cli(['check-firewall', '--config', path])
     assert.equal(fw.code, 1); assert.match(fw.err, /dwc install --system/)
     assert.equal(PASSWORD.length > 0, true)
+
+    // 开启 preview_proxy：预览不对外开放端口，自检直接通过
+    await writeFile(copy, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), preview_proxy: true }))
+    const viaPortal = await cli(['check-firewall', '--config', copy])
+    assert.equal(viaPortal.code, 0, viaPortal.err); assert.match(viaPortal.out, /preview_proxy/)
   } finally { await e.close() }
 })
 

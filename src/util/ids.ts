@@ -11,6 +11,8 @@ export interface Ids {
   agentKey(): string
   fileId(): string
   envelopeTag(): string
+  /** 预览密钥：24 字节随机的 base64url（192 位），与令牌各自独立取随机数。 */
+  previewKey(): string
   /** `<前缀>_<8 位十六进制>`，用于队列项、求助、产物等内部编号。 */
   generic(prefix: string): string
 }
@@ -23,6 +25,7 @@ export function createIds(random: RandomSource = randomBytes): Ids {
     agentKey: () => hex(32),
     fileId: () => 'f_' + hex(4),
     envelopeTag: () => hex(3),
+    previewKey: () => random(24).toString('base64url'),
     generic: (prefix) => prefix + '_' + hex(4),
     token() {
       let out = ''

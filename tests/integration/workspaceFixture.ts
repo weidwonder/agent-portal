@@ -8,7 +8,7 @@ export function testConfig(dataDir: string, projects: Record<string, { path: str
     public_base: 'http://127.0.0.1:7300', data_dir: dataDir,
     listen: { client: { host: '127.0.0.1', port: 7300 }, admin: { host: '127.0.0.1', port: 7301 }, agent: { host: '127.0.0.1', port: 7302 } },
     agent_api_base: 'http://127.0.0.1:7302', preview_ports: { from: 7310, to: 7312 },
-    inbound: { cidrs: ['192.168.0.0/16'], anchor_file: join(dataDir, 'anchor') },
+    inbound: { cidrs: ['192.168.0.0/16'], anchor_file: join(dataDir, 'anchor') }, trusted_proxies: [], preview_proxy: false,
     admin: { display_name: '管理员', password_hash: 'x' },
     runner: { default: 'dwc', dwc: { command: ['dwc', 'sub'], quota_command: ['dwc', 'quota'], seats: ['a'] }, claude: { enabled: false, command: 'claude' } },
     allow_unconfined: false, projects, skills_dir: dataDir,

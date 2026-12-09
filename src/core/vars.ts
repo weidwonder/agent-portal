@@ -1,16 +1,32 @@
 import { join } from 'node:path'
+import type { PortalConfig } from '../types/config.js'
 import type { LinkRecord } from '../types/link.js'
 import type { ScenarioManifest } from '../types/scenario.js'
 import type { Core } from './context.js'
 import { renderTemplate } from '../scenario/render.js'
 
-/** 回环网段：自测链接的预览工具要放行本机管理员，把它们并进 {allow_cidrs}。 */
+/** 回环网段：自测链接的预览工具要放行本机管理员，经门户转发预览时要放行门户自己，把它们并进 {allow_cidrs}。 */
 const LOOPBACK_CIDRS = ['127.0.0.0/8', '::1/128']
 
-/** 对方可访问的预览根地址：public_base 的协议与主机，端口换成预览端口。 */
-function previewBase(publicBase: string, port: number): string {
-  const u = new URL(publicBase)
-  return u.protocol + '//' + u.hostname + ':' + port + '/'
+/**
+ * 对方可访问的预览地址（path 为预览根下的相对路径，缺省是预览根）。
+ * preview_proxy 关：public_base 的协议与主机，端口换成该链接的预览端口；
+ * preview_proxy 开：public_base（去尾斜杠）+ /pv/<预览密钥>/，经客户端监听转发。
+ */
+export function previewUrl(cfg: Pick<PortalConfig, 'public_base' | 'preview_proxy'>, link: Pick<LinkRecord, 'id' | 'preview_port' | 'preview_key'>, path?: string): string {
+  const rel = (path ?? '').replace(/^\/+/, '')
+  if (cfg.preview_proxy) {
+    if (!link.preview_key) throw new Error('link has no preview_key: ' + link.id)
+    return cfg.public_base.replace(/\/+$/, '') + '/pv/' + link.preview_key + '/' + rel
+  }
+  const u = new URL(cfg.public_base)
+  return u.protocol + '//' + u.hostname + ':' + link.preview_port + '/' + rel
+}
+
+/** 托管预览服务放行的来源网段：经门户转发时只放行回环（对外只剩带密钥的转发入口），否则是入站网段（自测链接再加回环）。 */
+function allowCidrs(cfg: PortalConfig, link: LinkRecord): string[] {
+  if (cfg.preview_proxy) return LOOPBACK_CIDRS
+  return [...cfg.inbound.cidrs, ...(link.self_test ? LOOPBACK_CIDRS : [])]
 }
 
 /** templateVars 产出的固定变量名（不含 params.<key>）；场景加载时据此校验托管服务命令。 */
@@ -33,9 +49,9 @@ export function templateVars(core: Core, link: LinkRecord, m: ScenarioManifest):
     transfer_in: link.workspace?.transfer?.in ?? link.workspace?.inbox ?? join(root, 'inbox'),
     preview_dir: link.workspace?.preview ?? join(root, 'preview'),
     preview_port: String(link.preview_port),
-    allow_cidrs: [...cfg.inbound.cidrs, ...(link.self_test ? LOOPBACK_CIDRS : [])].join(' '),
+    allow_cidrs: allowCidrs(cfg, link).join(' '),
     node_path: core.nodePath,
-    preview_url: previewBase(cfg.public_base, link.preview_port),
+    preview_url: previewUrl(cfg, link),
     agent_cli: core.nodePath + ' ' + join(core.repoRoot, 'agent-cli', 'portal.mjs'),
     scenario_dir: core.scenarioDir(m.name),
     skills_dir: cfg.skills_dir,

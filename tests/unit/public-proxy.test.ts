@@ -1,0 +1,148 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile, mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { loadConfig, reloadConfig } from '../../src/config/load.js'
+import { previewUrl, templateVars } from '../../src/core/vars.js'
+import type { Core } from '../../src/core/context.js'
+import { PREVIEW_MAX_BODY, previewReferer } from '../../src/http/client/preview.js'
+import { clientIp } from '../../src/http/router.js'
+import { compileIpList, ipEntryProblem } from '../../src/util/iplist.js'
+import { createIds } from '../../src/util/ids.js'
+import type { LinkRecord } from '../../src/types/link.js'
+import type { ScenarioManifest } from '../../src/types/scenario.js'
+import { makeTmp } from '../helpers/tmpData.js'
+import { makeGitRepo } from '../helpers/gitFixture.js'
+
+test('受信代理名单：IP、CIDR（IPv4 与 IPv6）合法，其余报原因', () => {
+  for (const ok of ['10.14.0.1', '10.14.0.0/24', '0.0.0.0/0', '::1', 'fd00::/8', '::ffff:10.14.0.1']) assert.equal(ipEntryProblem(ok), null, ok)
+  for (const bad of ['', 'portal.example.com', '10.14.0.256', '10.14.0.0/33', 'fd00::/129', '10.0.0.0/8/1', '10.0.0.0/x', 1, null]) assert.notEqual(ipEntryProblem(bad), null, String(bad))
+  const l = compileIpList(['10.14.0.1', '192.168.0.0/16', 'fd00::/8'])
+  assert.equal(l.has('10.14.0.1'), true)
+  assert.equal(l.has('::ffff:10.14.0.1'), true, 'IPv4-mapped 当 IPv4')
+  assert.equal(l.has('10.14.0.2'), false)
+  assert.equal(l.has('192.168.3.4'), true)
+  assert.equal(l.has('fd12::1'), true)
+  assert.equal(l.has('garbage'), false)
+  assert.equal(compileIpList([]).has('127.0.0.1'), false)
+})
+
+test('来源 IP：受信对端 × 有 / 无 / 非法 X-Real-IP；不受信对端一律取 TCP 对端', () => {
+  const trusted = compileIpList(['10.14.0.1'])
+  const none = compileIpList([])
+  assert.equal(clientIp('10.14.0.1', '203.0.113.5', trusted), '203.0.113.5')
+  assert.equal(clientIp('::ffff:10.14.0.1', ' 203.0.113.5 ', trusted), '203.0.113.5', '对端归一后比对，头值去空白')
+  assert.equal(clientIp('10.14.0.1', '::ffff:203.0.113.5', trusted), '203.0.113.5', '头值同样归一')
+  assert.equal(clientIp('10.14.0.1', '2001:db8::1', trusted), '2001:db8::1')
+  assert.equal(clientIp('10.14.0.1', undefined, trusted), '10.14.0.1', '没有头取对端')
+  for (const bad of ['', 'unknown', '203.0.113.5, 198.51.100.1', '203.0.113.5:443', ['203.0.113.5']]) assert.equal(clientIp('10.14.0.1', bad, trusted), '10.14.0.1', JSON.stringify(bad))
+  assert.equal(clientIp('10.14.0.9', '203.0.113.5', trusted), '10.14.0.9', '名单外的对端：忽略转发头')
+  assert.equal(clientIp('10.14.0.1', '203.0.113.5', none), '10.14.0.1', '名单为空：忽略转发头')
+  assert.equal(clientIp('::ffff:192.168.1.2', undefined, none), '192.168.1.2')
+})
+
+async function setup(patch: Record<string, unknown> = {}) {
+  const tmp = await makeTmp('public-proxy-config')
+  const skills = join(tmp.dir, 'skills'); await mkdir(skills)
+  const repo = await makeGitRepo(join(tmp.dir, 'proj'), { 'a.txt': 'x' })
+  const base = { public_base: 'https://portal.example', admin: { password_hash: 'scrypt$16384$8$1$c2FsdA$aGFzaA' }, runner: { dwc: { seats: ['s'] } }, projects: { P: { path: repo } }, skills_dir: skills, ...patch }
+  const path = join(tmp.dir, 'config.json')
+  await writeFile(path, JSON.stringify(base))
+  return { tmp, path, base }
+}
+
+test('配置：trusted_proxies 缺省空、preview_proxy 缺省 false；非法值报错', async () => {
+  const s = await setup()
+  try {
+    const r = loadConfig(s.path)
+    assert.ok('config' in r, JSON.stringify(r))
+    assert.deepEqual(r.config.trusted_proxies, [])
+    assert.equal(r.config.preview_proxy, false)
+  } finally { await s.tmp.cleanup() }
+  const bad = await setup({ trusted_proxies: ['10.14.0.1', 'portal.example.com', '10.0.0.0/40'], preview_proxy: 'yes' })
+  try {
+    const r = loadConfig(bad.path)
+    assert.ok('error' in r)
+    const t = r.error.join('\n')
+    assert.match(t, /trusted_proxies: "portal\.example\.com"/)
+    assert.match(t, /trusted_proxies: "10\.0\.0\.0\/40"/)
+    assert.doesNotMatch(t, /"10\.14\.0\.1"/)
+    assert.match(t, /preview_proxy: 必须是 true 或 false/)
+  } finally { await bad.tmp.cleanup() }
+  const notArray = await setup({ trusted_proxies: '10.14.0.1' })
+  try { const r = loadConfig(notArray.path); assert.ok('error' in r); assert.match(r.error.join(), /trusted_proxies: 必须是/) } finally { await notArray.tmp.cleanup() }
+})
+
+test('重载：trusted_proxies 立即生效，preview_proxy 需重启（沿用旧值并列入 ignored）', async () => {
+  const s = await setup()
+  try {
+    const first = loadConfig(s.path)
+    assert.ok('config' in first)
+    await writeFile(s.path, JSON.stringify({ ...s.base, trusted_proxies: ['10.14.0.1'], preview_proxy: true }))
+    const r = reloadConfig(s.path, first.config)
+    assert.deepEqual(r.config.trusted_proxies, ['10.14.0.1'])
+    assert.equal(r.config.preview_proxy, false)
+    assert.deepEqual(r.ignored, ['preview_proxy'])
+  } finally { await s.tmp.cleanup() }
+})
+
+test('预览密钥：24 字节随机的 base64url（192 位），与令牌各自取随机数', () => {
+  const ids = createIds()
+  const k = ids.previewKey()
+  assert.match(k, /^[A-Za-z0-9_-]{32}$/)
+  assert.notEqual(ids.previewKey(), k)
+  // 固定随机源下也不等于、不含令牌：两者各取一次随机数
+  let n = 0
+  const fixed = createIds((bytes) => Buffer.alloc(bytes, ++n))
+  const token = fixed.token(); const key = fixed.previewKey()
+  assert.ok(!key.includes(token) && key !== token)
+})
+
+const link = (over: Partial<LinkRecord> = {}): LinkRecord =>
+  ({ id: 'lk_1', preview_port: 7311, preview_key: 'KEY_abc-123', self_test: false, envelope_tag: 'tag', params: {}, ...over }) as unknown as LinkRecord
+
+test('预览地址：关闭时与现状一致（public_base 主机 + 预览端口），开启时 /pv/<预览密钥>/', () => {
+  const off = { public_base: 'http://192.168.50.20:7300', preview_proxy: false }
+  assert.equal(previewUrl(off, link()), 'http://192.168.50.20:7311/')
+  assert.equal(previewUrl(off, link(), '/docs/a.html'), 'http://192.168.50.20:7311/docs/a.html')
+  const on = { public_base: 'https://portal.example.com/', preview_proxy: true }
+  assert.equal(previewUrl(on, link()), 'https://portal.example.com/pv/KEY_abc-123/')
+  assert.equal(previewUrl(on, link(), 'proto.html'), 'https://portal.example.com/pv/KEY_abc-123/proto.html')
+  assert.throws(() => previewUrl(on, link({ preview_key: undefined })), /preview_key/)
+})
+
+function core(cfg: Record<string, unknown>): Core {
+  return {
+    cfg: () => ({ data_dir: '/data', public_base: 'http://192.168.50.20:7300', skills_dir: '/s', inbound: { cidrs: ['192.168.0.0/16', '10.20.0.0/24'] }, limits: { ask_cli_wait_seconds: 1 }, preview_proxy: false, ...cfg }),
+    nodePath: '/n', repoRoot: '/r', scenarioDir: (n: string) => '/sc/' + n,
+  } as unknown as Core
+}
+const M = { name: 'x' } as ScenarioManifest
+
+test('模板变量：关闭时 preview_url 与 allow_cidrs 不变；开启时 preview_url 走 /pv/，allow_cidrs 只有回环', () => {
+  const off = templateVars(core({}), link(), M)
+  assert.equal(off.preview_url, 'http://192.168.50.20:7311/')
+  assert.equal(off.allow_cidrs, '192.168.0.0/16 10.20.0.0/24')
+  assert.equal(templateVars(core({}), link({ self_test: true }), M).allow_cidrs, '192.168.0.0/16 10.20.0.0/24 127.0.0.0/8 ::1/128')
+  const on = templateVars(core({ preview_proxy: true, public_base: 'https://portal.example.com' }), link(), M)
+  assert.equal(on.preview_url, 'https://portal.example.com/pv/KEY_abc-123/')
+  assert.equal(on.allow_cidrs, '127.0.0.0/8 ::1/128')
+})
+
+test('Referer 改写：同源且在本预览下才转，去掉 /pv/<预览密钥> 前缀', () => {
+  const p = '/pv/KEY'
+  assert.equal(previewReferer('https://portal.example.com/pv/KEY/a/proto.html?x=1', 'portal.example.com', p), 'https://portal.example.com/a/proto.html?x=1')
+  assert.equal(previewReferer('http://10.0.0.5:7300/pv/KEY', '10.0.0.5:7300', p), 'http://10.0.0.5:7300/')
+  assert.equal(previewReferer('https://portal.example.com/l/TOKEN/chat', 'portal.example.com', p), undefined, '对话页地址（含令牌）不转')
+  assert.equal(previewReferer('https://portal.example.com/pv/KEYX/a.html', 'portal.example.com', p), undefined, '别的预览不转')
+  assert.equal(previewReferer('https://evil.example/pv/KEY/a.html', 'portal.example.com', p), undefined, '跨站不转')
+  assert.equal(previewReferer('not a url', 'portal.example.com', p), undefined)
+  assert.equal(previewReferer(undefined, 'portal.example.com', p), undefined)
+})
+
+test('预览转发的请求体上限与 serve.mjs 的 MAX_BODY 同值', async () => {
+  const src = await readFile(join(import.meta.dirname, '..', '..', 'scenarios', 'prd', 'tools', 'serve.mjs'), 'utf8')
+  const m = /const MAX_BODY = ([\d\s*]+)\n/.exec(src)
+  assert.ok(m, 'serve.mjs 里找不到 MAX_BODY')
+  assert.equal(PREVIEW_MAX_BODY, m[1].split('*').reduce((a, x) => a * Number(x.trim()), 1))
+})

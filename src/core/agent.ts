@@ -14,6 +14,7 @@ import { storeBody, type BodyWritten } from '../store/transfer.js'
 import { TransferError } from '../workspace/transfer.js'
 import type { Core } from './context.js'
 import { endLink } from './lifecycle.js'
+import { previewUrl } from './vars.js'
 
 const MiB = 1024 * 1024
 const PROBE_TIMEOUT_MS = 3000
@@ -31,12 +32,6 @@ export function probePreview(port: number): Promise<boolean> {
     req.on('error', () => { resolve(false) })
     req.end()
   })
-}
-
-/** 对方可访问的预览地址：public_base 的协议与主机，端口换成预览端口。 */
-function previewUrl(publicBase: string, port: number, path?: string): string {
-  const u = new URL(publicBase)
-  return u.protocol + '//' + u.hostname + ':' + port + '/' + (path ?? '').replace(/^\/+/, '')
 }
 
 /** 代理门面（监听 C 的业务实现）。 */
@@ -155,7 +150,7 @@ export function createAgentFacade(core: Core): AgentFacade {
       }
       await core.hosted.ensure(cur)
       const reachable = await probePreview(req.port)
-      const url = previewUrl(core.cfg().public_base, req.port, req.path)
+      const url = previewUrl(core.cfg(), cur, req.path)
       const id = await withLink(cur.id, async () => {
         const all = await stores.artifacts.list(cur.id)
         const same = all.find((a) => a.kind === 'preview' && a.port === req.port && a.path_rel === req.path)

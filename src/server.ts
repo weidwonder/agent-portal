@@ -35,14 +35,17 @@ const listen = (server: Server, host: string, port: number): Promise<number> => 
  * 三张路由表互不包含对方的路由，所以客户端口上请求 /admin 与 /agent 得 404。
  */
 export async function startServers(portal: Portal, at: PortalConfig['listen']): Promise<RunningServers> {
-  const clientTable = buildClientRoutes(portal.client, { chatPage: chatPageProvider(portal.webRoot) })
+  // preview_proxy 需重启才生效（config/load.ts 的 STATIC_FIELDS），路由表按启动时的值建一次。
+  const clientTable = buildClientRoutes(portal.client, { chatPage: chatPageProvider(portal.webRoot), previewProxy: portal.core.cfg().preview_proxy })
   const adminTable: RouteTable = [
     ...buildAdminRoutes(portal.admin, portal.login, portal.adminDeps()).map(withAdminHeaders),
     { method: 'GET', pattern: '/', handler: async () => ({ status: 302, headers: { location: '/admin/' } }) },
   ]
   const agentTable = adaptAgentRoutes(buildAgentRoutes(portal.agent, { askCliWaitSeconds: portal.core.cfg().limits.ask_cli_wait_seconds }))
-  const servers = [clientTable, adminTable, agentTable].map((t) => {
-    const s = createServer(serve(t))
+  // 受信反向代理只作用于客户端监听；名单每次请求现读，配置重载即生效。
+  const listeners = [serve(clientTable, { trustedProxies: () => portal.core.cfg().trusted_proxies }), serve(adminTable), serve(agentTable)]
+  const servers = listeners.map((l) => {
+    const s = createServer(l)
     s.requestTimeout = 0 // 大文件上传不受默认 5 分钟请求超时限制
     return s
   })
