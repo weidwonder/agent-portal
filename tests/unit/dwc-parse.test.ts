@@ -23,6 +23,12 @@ test('parseResult：failed / failed_to_start 映射为 failed，detail 取 error
   assert.equal(g.state, 'failed'); assert.equal(g.detail, 'failed_to_start')
 })
 
+test('parseResult：续聊没跑起来（dwclaude 04d6ff7 起）报 failed，轮次不增、不带上一轮结果与结束时间', () => {
+  const s = parseResult(fixture('result-resume-not-started.json'))
+  assert.equal(s.state, 'failed'); assert.equal(s.round, 1); assert.equal(s.reply, null)
+  assert.equal(s.detail, '使用位登录已过期'); assert.equal(s.ended_at, undefined)
+})
+
 test('parseResult：stopped 与 unknown_name 都是 gone', () => {
   assert.equal(parseResult(fixture('result-stopped.json')).state, 'gone')
   assert.equal(parseResult(fixture('error-unknown-name.json')).state, 'gone')
