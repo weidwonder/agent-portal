@@ -120,6 +120,7 @@
     "done_after_hours": 24
   },
   "notify": {
-    "system": true
+    "system": true,
+    "notifier_path": ""
   }
 }

@@ -68,7 +68,7 @@ authority_refs:
 | `tests/integration/create-idempotent.test.ts` | `request_id` 并发与重发去重、失败不占编号、编号格式 | AC-064 |
 | `tests/integration/expiry-alert.test.ts` | 到期提醒提前量（24 小时与总有效期 25% 取小）、延期后重算、同一阶段只记一次 | AC-033 |
 | `tests/integration/seat-alerts.test.ts` | 单座位不读额度不告警，多座位读不到额度 1 小时内只告警一次 | AC-056 |
-| `tests/unit/sysnotify.test.ts`、`tests/integration/system-notify.test.ts`、`tests/unit/notify.test.ts` | 宿主系统通知（固定脚本、文字清洗、开关与失败只写 `events.log`）、测试通知接口鉴权、浏览器通知授权时机 | AC-019 |
+| `tests/unit/sysnotify.test.ts`、`tests/integration/system-notify.test.ts`、`tests/unit/notify.test.ts` | 宿主系统通知（osascript 固定脚本、terminal-notifier 参数数组与探测顺序、点击地址与分组、不可信文字不变成选项、回落 osascript、文字清洗、开关与失败只写 `events.log`）、测试通知接口鉴权、浏览器通知授权时机 | AC-019 |
 | `tests/integration/mergeback-deliverables.test.ts` | 场景 `deliverables` 声明下被源仓库忽略的交付物进清单与提交，声明之外的忽略文件与敏感路径不进，加载时拒绝非法模式 | AC-032 |
 | `tests/integration/serve-tool.test.ts` | prd 预览服务（以 dw-prd 快照 `tests/fixtures/dw-prd/skill/` 真跑）：发出的原型页与 `anno-base` 前缀、`/__anno/status|sync|ask` 各接口、版本冲突合并与越权改删、多页面、`save` 410 与 `wait` 404、路径防护、来源网段与 Origin 校验、事件上报与「让 AI 调整」、「让 AI 调整」的 10 秒冷却、10 分钟内写回事件的标题与刷新提示、接管中 503、去重键超长截断、Host 大写的同源判定、`--dw-prd` 缺失、载不进与在工作目录之内、链接结束后自检退出 | AC-046 AC-061（自动化部分） AC-082 |
 | `tests/unit/dwc-argv.test.ts`（`stop` 纯文字回执）、`tests/integration/turns.test.ts`（首个会话 `failed_to_start` 后重新起会话；首个回合前会话失败或消失后重新选座、完成过回合照旧续聊、poll 出错不丢会话；dwc 恢复会话失败的旧结果）、`tests/integration/seat-alerts.test.ts`（席位额度用尽后换席位、固定席位不换、代理已发话不换） | 真实 `dwc stop` 退出码 0 即成功；从未完成过回合、代理也没对外做过事就结束的会话不再续聊，重试按当时额度重新选座（固定席位不换）；`result` 的 round 加一但 `ended_at` 早于发话时不交付旧回复、走运行器失败路径、消息留队列、恢复后重送，`ended_at` 缺省或不早于发话照常交付 | AC-036 AC-009 AC-056 |

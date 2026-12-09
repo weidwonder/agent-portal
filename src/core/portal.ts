@@ -14,7 +14,7 @@ import { startEscalationTimer } from '../engine/escalation.js'
 import { scanOutbound, secretKinds } from '../engine/outbound.js'
 import { createTakeoverEngine, noteAdminActivity } from '../engine/takeover.js'
 import { createTurnEngine } from '../engine/turns.js'
-import { createSystemNotifier } from '../engine/sysnotify.js'
+import { adminBaseUrl, createSystemNotifier } from '../engine/sysnotify.js'
 import { createUsageGuard } from '../engine/usage.js'
 import { checkFirewall } from '../guard/firewall.js'
 import { withLink } from '../util/mutex.js'
@@ -62,6 +62,8 @@ export interface PortalOptions {
   exec?: Exec
   /** 弹 macOS 系统通知用的命令执行器；缺省真实执行。与 exec 分开，免得 dwc 替身收到 osascript。 */
   notifyExec?: Exec
+  /** 判断 terminal-notifier 路径是否可执行；缺省查文件系统，测试换成替身免得依赖本机有没有装。 */
+  notifierExists?: (path: string) => Promise<boolean>
   /** 缺省取 process.platform；只有 darwin 才弹系统通知。 */
   platform?: string
   /** 假运行器（测试与装配）；给了就能选 runner=fake。 */
@@ -109,20 +111,25 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
   const alert = createAlerter({ stores, emit })
 
   // 宿主（macOS）系统通知：新求助与所有告警（含求助超时升级）都经 emit 总线，这里统一订阅，失败只写 events.log。
+  // 点击打开（terminal-notifier 才有）：新求助与求助超时到求助收件箱，其他带链接的告警到该链接详情，其余到管理台首页；
+  // 同一链接的求助（含超时）、同一链接的其他告警、同一类无链接告警各自替换旧通知。
   const sysNotify = createSystemNotifier({
     enabled: () => cfg().notify.system,
+    notifierPath: () => cfg().notify.notifier_path,
+    adminUrl: () => adminBaseUrl(cfg().listen.admin),
     platform: opts.platform ?? process.platform,
     exec: opts.notifyExec ?? nodeExec,
+    ...(opts.notifierExists ? { isExecutable: opts.notifierExists } : {}),
     logFailure: (text) => stores.events.log({ type: 'system_notify_failed', text }),
   })
   async function announce(e: PortalEvent): Promise<void> {
     if (e.type === 'help_new') {
       const link = await stores.links.get(e.link_id)
       const ask = (await stores.asks.list(e.link_id)).find((a) => a.id === e.ask_id)
-      await sysNotify.notify({ title: '代理有事等你回答', body: (link ? link.label + '：' : '') + (ask?.reason ?? '有一条新的求助') })
+      await sysNotify.notify({ title: '代理有事等你回答', body: (link ? link.label + '：' : '') + (ask?.reason ?? '有一条新的求助'), group: 'help', linkId: e.link_id, inbox: true })
     } else if (e.type === 'alert') {
       const label = e.link_id ? (await stores.links.get(e.link_id))?.label : undefined
-      await sysNotify.notify({ title: e.code === 'ask_unanswered' ? '求助超时无人答复' : e.code === 'scenario_notice' ? '代理提醒' : '需要你处理', body: (label ? label + '：' : '') + e.text })
+      await sysNotify.notify({ title: e.code === 'ask_unanswered' ? '求助超时无人答复' : e.code === 'scenario_notice' ? '代理提醒' : '需要你处理', body: (label ? label + '：' : '') + e.text, group: e.code === 'ask_unanswered' ? 'help' : e.link_id ? 'link' : 'alert.' + e.code, linkId: e.link_id, inbox: e.code === 'ask_unanswered' })
     }
   }
   subscribe((e) => { void announce(e).catch(() => { /* 系统通知是附加提醒，出错不影响主流程 */ }) })
@@ -360,7 +367,7 @@ export async function createPortal(opts: PortalOptions): Promise<Portal> {
       return {
         clock, dataDir: cfg().data_dir, webRoot: join(webRoot, 'admin'), opener: systemOpener,
         notifyTest: () => { emit({ type: 'notify_test' }) },
-        systemNotifyTest: () => sysNotify.notify({ title: '测试通知', body: '收到这条说明 macOS 系统通知正常。' }),
+        systemNotifyTest: () => sysNotify.notify({ title: '测试通知', body: '收到这条说明 macOS 系统通知正常。', group: 'test' }),
         readLog: (id, tail) => admin.logTail(id, tail),
         requests: (id) => stores.requests.readAll(id),
         unpause: async (id) => {
