@@ -4,14 +4,14 @@ superseded_by: ''
 archived: ''
 last_confirmed: '2026-12-09'
 authority_refs:
-  - '宿主系统通知改用 terminal-notifier、点击打开管理台这组变更的取舍与理由（需求与配置的家在 core-eng-spec FR-014、§2.5 配置表）'
+  - '宿主系统通知改用 terminal-notifier、点击打开管理台这组变更的取舍与理由（需求与验收的家在 core-eng-spec FR-014 / AC-019、§2.5 配置表）'
 ---
 
 # Lean Change Spec — macOS 系统通知点击打开管理台
 
 - **Issue / 链接**：N/A（拍板人 weidwonder 经派发任务书给出现象与方案）
 - **Owner**：solo
-- **写作进度**：实现完成，基础验证已跑；评审门结论见文末
+- **写作进度**：实现完成，评审门已过（规范、忠实、残留轴无 P0/P1；文档轴 1 条 P1 已补覆盖度台账）；过稿记录里求助点击目标的改动待拍板人确认
 - **Triage 复核**：AI/LLM 行为？否　鉴权/安全/设备？否　跨服务/迁移/不可逆？否　指标/规则/对外承诺？否
   - borderline：第 2 问。点击地址指向只监听回环的管理台，仍要登录；通知文字仍是不可信文本，只多一条参数传递路径（terminal-notifier），清洗规则不放宽，判否。
 
@@ -73,7 +73,7 @@ authority_refs:
 - [x] `npx tsx --test tests/unit/sysnotify.test.ts tests/unit/config.test.ts tests/integration/system-notify.test.ts`：全绿
 - [x] `npm test`、`npm run test:e2e`、`npx tsc --noEmit`：全绿
 - [ ] 宿主实机：`brew install terminal-notifier` 后在管理台「设置」点「发一条测试通知」，点通知打开管理台首页；建一条自测链接发起求助，点通知打开求助收件箱（座位内不装软件、不向门户发信号，留给管理员）
-- [ ] **代码评审门**：按 `dw-review-gate` 推轴派子代理，P0/P1 修完
+- [x] **代码评审门**：对象面 P，轴 A/B/C 合派一个子代理、D 一个；无 P0，P1 一条（宿主实机未验证未入台账）已补进 `docs/report/测试场景覆盖度.md`；P2 已改：异常日志带通知器名、链接编号正则改名不导出、CHANGELOG 空行、AC-019 与 test-spec 补全、events.log 类型括注、deploy 回落说明；未改：`announce` 抽函数、`defaultIsExecutable` 单测
 
 ## 回滚方式
 

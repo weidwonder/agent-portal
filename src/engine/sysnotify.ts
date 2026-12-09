@@ -12,7 +12,7 @@ export interface SystemNotice {
   body: string
   /** 分组名：help、link、test 或 alert.<告警码>；不合 [a-z_] 段的按 misc。 */
   group: string
-  /** 相关链接；格式不符（见 LINK_ID）时当作没有，点击打开管理台首页。 */
+  /** 相关链接；格式不符（见 NOTICE_LINK_ID）时当作没有，点击打开管理台首页。 */
   linkId?: string
   /** 点击打开求助收件箱（求助在那里答，管理台没有单条求助的页面）；不看 linkId。 */
   inbox?: boolean
@@ -48,8 +48,8 @@ export const NOTIFY_SCRIPT = [
 ]
 /** notify.notifier_path 为空时按序探测的 terminal-notifier 位置（Apple 芯片与 Intel 的 Homebrew）。 */
 export const NOTIFIER_CANDIDATES = ['/opt/homebrew/bin/terminal-notifier', '/usr/local/bin/terminal-notifier']
-/** 链接编号格式（util/ids.ts 的 linkId）；只有合格的编号才拼进点击地址与分组名。 */
-export const LINK_ID = /^lk_[0-9a-f]{8}$/
+/** 门户生成的链接编号格式（util/ids.ts 的 linkId，比 store/paths.ts 收得严）；只有合格的编号才拼进点击地址与分组名。 */
+const NOTICE_LINK_ID = /^lk_[0-9a-f]{8}$/
 const GROUP = /^[a-z_]+(?:\.[a-z_]+)?$/
 
 const TITLE_MAX = 40
@@ -94,13 +94,13 @@ export function adminBaseUrl(listen: HostPort): string {
 /** 点击打开的地址（管理台前端路由）：求助到收件箱 #/inbox；有合格链接编号时到该链接详情 #/links/<编号>；否则管理台首页。 */
 export function clickUrl(adminUrl: string, n: Pick<SystemNotice, 'linkId' | 'inbox'>): string {
   if (n.inbox) return adminUrl + '#/inbox'
-  return n.linkId && LINK_ID.test(n.linkId) ? adminUrl + '#/links/' + n.linkId : adminUrl
+  return n.linkId && NOTICE_LINK_ID.test(n.linkId) ? adminUrl + '#/links/' + n.linkId : adminUrl
 }
 
 /** terminal-notifier 的分组：同组新通知替换旧通知，免得同一条链接或同一类告警刷屏。 */
 export function notifierGroup(n: SystemNotice): string {
   const g = GROUP.test(n.group) ? n.group : 'misc'
-  return 'agent-portal.' + g + (n.linkId && LINK_ID.test(n.linkId) ? '.' + n.linkId : '')
+  return 'agent-portal.' + g + (n.linkId && NOTICE_LINK_ID.test(n.linkId) ? '.' + n.linkId : '')
 }
 
 const defaultIsExecutable = async (p: string): Promise<boolean> => {
@@ -133,7 +133,7 @@ export function createSystemNotifier(deps: SystemNotifierDeps): SystemNotifier {
       if (r.exitCode === 0) return true
       await log('系统通知失败：' + who + ' 退出码 ' + r.exitCode + '（' + sanitize(r.stderr, 100) + '）')
     } catch (e) {
-      await log('系统通知失败：' + sanitize(e instanceof Error ? e.message : String(e), 100))
+      await log('系统通知失败：' + who + ' ' + sanitize(e instanceof Error ? e.message : String(e), 100))
     }
     return false
   }
