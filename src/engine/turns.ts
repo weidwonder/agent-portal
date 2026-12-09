@@ -18,6 +18,7 @@ import type { Ids } from '../util/ids.js'
 import { withLink } from '../util/mutex.js'
 import type { Alerter } from './lifecycle.js'
 import type { UsageGuard } from './usage.js'
+import type { AgentLive } from './status.js'
 
 
 export interface TurnDeps {
@@ -55,7 +56,7 @@ const GATE = '__turn-gate__'
 
 type StepResult = 'again' | 'stop'
 
-export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; isQueued(id: LinkId): boolean; dispose(): void; whenIdle(): Promise<void> } {
+export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): number; isQueued(id: LinkId): boolean; agentLive(id: LinkId): AgentLive; retryLimit: number; dispose(): void; whenIdle(): Promise<void> } {
   const { stores } = d
   const now = (): Date => d.clock.now()
   const iso = (): string => now().toISOString()
@@ -86,7 +87,11 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     ...(link.workspace?.inbox ? { inbox_dir: link.workspace.inbox } : {}),
   })
 
-  async function setTurn(id: LinkId, t: TurnState): Promise<void> { await stores.turn.save(id, t) }
+  /** 回合状态的每次变化都推送一次：管理台的代理状态（启动中、干活中、空闲）随它变。 */
+  async function setTurn(id: LinkId, t: TurnState): Promise<void> {
+    await stores.turn.save(id, t)
+    d.emit({ type: 'link_updated', link_id: id })
+  }
 
   async function pendingItems(id: LinkId): Promise<QueueItem[]> {
     return (await stores.queue.read(id)).filter((q) => q.status === 'pending')
@@ -137,6 +142,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     retryAt.set(link.id, now().getTime() + delay)
     await stores.events.append(link.id, { kind: 'runner_retry', text: '第 ' + n + ' 次失败，' + delay / 1000 + ' 秒后重试：' + msg })
     schedule(link.id, delay)
+    d.emit({ type: 'link_updated', link_id: link.id })
   }
 
   /** round 涨了但 ended_at 早于本次发话：会话没有真正跑起来，result 还是上一次跑完的旧值。ended_at 缺省不判。 */
@@ -181,6 +187,7 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
       return 'stop'
     }
     queued.delete(link.id)
+    d.emit({ type: 'link_updated', link_id: link.id }) // 进入起会话（含离开排队）：管理台显示启动中
     try {
       const batch = await batchOf(link, items)
       let roundBefore = 0
@@ -405,6 +412,8 @@ export function createTurnEngine(d: TurnDeps): TurnEngine & { queuedCount(): num
     },
     queuedCount: () => queued.size,
     isQueued: (id) => queued.has(id),
+    agentLive: (id) => ({ starting: starting.has(id), queued: queued.has(id), ...(retryAt.has(id) ? { retry_at: retryAt.get(id)! } : {}) }),
+    retryLimit: RETRY_DELAYS_MS.length,
     dispose() { disposed = true; for (const c of timers.values()) c(); timers.clear() },
     async whenIdle() { while (background.size > 0) await Promise.all([...background]) },
   }

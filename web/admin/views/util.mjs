@@ -101,35 +101,77 @@ export function fmtBytes(n) {
   return (n / 1048576).toFixed(1) + ' MB'
 }
 
-/** 状态徽章：与推导规则的 DisplayStatus 一一对应（设计 §7.1）。 */
-export const STATUS = {
+/** 对话状态（对方那一侧走到哪了）：与 engine/status.ts#deriveChatStatus 的取值一一对应。 */
+export const CHAT = {
   preparing: { label: '准备中', cls: 'ap-b-wait' },
   prepare_failed: { label: '准备失败', cls: 'ap-b-help' },
-  help: { label: '等管理员回答', cls: 'ap-b-help' },
-  work: { label: '代理在干活', cls: 'ap-b-work' },
-  talk: { label: '对话中', cls: 'ap-b-talk' },
   wait: { label: '等待对方打开', cls: 'ap-b-wait' },
+  talk: { label: '对话中', cls: 'ap-b-talk' },
   done: { label: '已完成', cls: 'ap-b-done' },
   expired: { label: '已过期', cls: 'ap-b-exp' },
   revoked: { label: '已收回', cls: 'ap-b-rev' },
 }
 
-export function badge(status, paused) {
-  if (paused) return h('span', { class: 'ap-badge ap-b-help' }, '已暂停')
-  const s = STATUS[status] || { label: status, cls: '' }
-  return h('span', { class: 'ap-badge ' + s.cls }, s.label)
+/** 代理状态（代理此刻在做什么）：与 engine/status.ts#deriveAgentStatus 的取值一一对应。 */
+export const AGENT = {
+  failed: { label: '没起来', cls: 'ap-b-bad' },
+  paused: { label: '已暂停', cls: 'ap-b-help' },
+  help: { label: '等管理员回答', cls: 'ap-b-help' },
+  manual: { label: '已接管', cls: 'ap-b-help' },
+  takeover_pending: { label: '待接管', cls: 'ap-b-wait' },
+  retry: { label: '重试中', cls: 'ap-b-help' },
+  queued: { label: '排队中', cls: 'ap-b-wait' },
+  starting: { label: '启动中', cls: 'ap-b-talk' },
+  working: { label: '干活中', cls: 'ap-b-work' },
+  idle: { label: '空闲', cls: 'ap-b-idle' },
+  not_started: { label: '未启动', cls: 'ap-b-wait' },
+  stopped: { label: '已停止', cls: 'ap-b-exp' },
 }
 
-/** 接管状态标：manual 显示「已接管」，等回合交付的显示「待接管」；auto 不显示。 */
-export function modeTag(mode) {
-  if (mode === 'manual') return h('span', { class: 'ap-badge ap-b-help ap-mtag', 'data-tag': 'mode' }, '已接管')
-  if (mode === 'takeover_pending') return h('span', { class: 'ap-badge ap-b-wait ap-mtag', 'data-tag': 'mode' }, '待接管')
-  return null
+const hms = (iso) => { const d = new Date(iso); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) }
+
+/** 失败说明：取不到时写「原因未记录」。 */
+export const failureText = (info) => (info && info.error ? info.error.text : '原因未记录')
+
+/** 重试简写：「第 2/3 次 · 14:35:20」；门户重启后下次时间不可知时为「即将重试」。 */
+export function retryShort(info) {
+  const r = info && info.retry
+  if (!r) return ''
+  return '第 ' + r.attempt + '/' + r.total + ' 次 · ' + (r.next_at ? hms(r.next_at) : '即将重试')
 }
 
-/** 并发上限下排队等名额。 */
-export function queueTag(queued) {
-  return queued ? h('span', { class: 'ap-badge ap-b-wait ap-mtag', 'data-tag': 'queued' }, '排队中') : null
+export function chatBadge(status) {
+  const s = CHAT[status] || { label: status, cls: '' }
+  return h('span', { class: 'ap-badge ' + s.cls, 'data-chat': status }, s.label)
+}
+
+/** 代理状态徽章；重试中与没起来悬停显示最近一次失败原因。 */
+export function agentBadge(status, info) {
+  const s = AGENT[status] || { label: status, cls: '' }
+  const title = status === 'failed' || status === 'retry' ? failureText(info) : undefined
+  return h('span', { class: 'ap-badge ' + s.cls, 'data-agent': status, ...(title ? { title } : {}) }, s.label)
+}
+
+const USAGE_LABEL = { daily_turns: '当日回合数', disk: '磁盘', file_size: '单文件大小', exchange_total: '往来总量' }
+
+/** 详情「代理状态」下的一行附带说明（PRD 代理状态表的附带说明列）。返回文本或节点数组。 */
+export function agentNote(status, info, { now = Date.now(), onInbox } = {}) {
+  const i = info || {}
+  switch (status) {
+    case 'failed': return [(i.error ? fmtTime(i.error.at) + ' 起' : '') + '不再自动重试，需要你点「重试起会话」', h('br', {}), '原因：' + failureText(i)]
+    case 'paused': return (USAGE_LABEL[i.paused_reason] || i.paused_reason || '用量') + '达到上限'
+    case 'help': return [(i.pending_asks || 1) + ' 条求助等你回答 · ', h('button', { class: 'ap-lnk', type: 'button', 'data-act': 'go-inbox', onclick: onInbox }, '去求助收件箱')]
+    case 'manual': return (i.takeover_since ? fmtTime(i.takeover_since) + ' 起' : '') + '由你接管，代理暂停自动回复'
+    case 'takeover_pending': return i.takeover_interrupted ? '代理这一轮中断了，接管还没生效；取消接管后代理会重新处理' : '代理这一轮还在干活，交付后生效'
+    case 'retry': return [(i.retry ? '第 ' + i.retry.attempt + '/' + i.retry.total + ' 次自动重试 · ' + (i.retry.next_at ? hms(i.retry.next_at) : '即将重试') : '即将重试'), h('br', {}), '最近一次失败：' + failureText(i)]
+    case 'queued': return '同时干活的代理已满，等名额'
+    case 'starting': return '正在把消息交给代理'
+    case 'working': return i.turn_sent_at ? '本轮 ' + fmtTime(i.turn_sent_at).slice(6) + ' 发出，已进行 ' + fmtDuration(Math.max(0, now - Date.parse(i.turn_sent_at))) : '代理在跑这一轮'
+    case 'idle': return (i.last_turn_at ? '上一轮 ' + fmtTime(i.last_turn_at) + ' 结束 · ' : '') + '等对方或管理员的新消息'
+    case 'not_started': return '对方说第一句话或你插话时起会话'
+    case 'stopped': return '链接已结束，代理会话已停'
+    default: return ''
+  }
 }
 
 let toastTimer = null

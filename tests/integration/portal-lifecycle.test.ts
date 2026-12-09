@@ -88,7 +88,7 @@ test('AC-048 用量暂停：超限暂停并建系统求助；对方发话得 T09
     await say(e, l, '第一句')
     await drive(e, async () => (await disk(e, l.id)).paused !== undefined, { what: '暂停' })
     const d = (await e.api('GET', '/links/' + l.id)).json
-    assert.equal(d.display_status, 'help'); assert.equal(d.link.paused.reason, 'daily_turns'); assert.equal(d.actions.unpause, true)
+    assert.equal(d.agent_status, 'paused'); assert.deepEqual(d.agent_info, { paused_reason: 'daily_turns' }); assert.equal(d.link.paused.reason, 'daily_turns'); assert.equal(d.actions.unpause, true)
     const ask = (await e.api('GET', '/asks?status=pending')).json[0]
     assert.equal(ask.origin, 'system'); assert.deepEqual(ask.system_action, { kind: 'usage_pause', link_id: l.id, limit: 'daily_turns' })
     await say(e, l, '第二句'); await say(e, l, '第三句')
@@ -399,5 +399,36 @@ test('AC-029 / AC-050 守则文件缺失：拒绝起会话，链接停在 runner
     assert.equal(e.fake.received.length, 0)
     assert.match(await readFile(join(e.cfg.data_dir, 'events.log'), 'utf8'), /runner_failed.*guard_unavailable/)
     assert.deepEqual(await replies(e, l), [T.T12])
+  } finally { await e.close() }
+})
+
+test('两项状态：起会话失败时管理台显示重试中（第几次、下次时间、失败原因）并推送，用尽后没起来、带原因；对话状态不跟着变；管理员重试后恢复', async () => {
+  const e = await makeEnv()
+  try {
+    const l = await newLink(e)
+    const events: PortalEvent[] = []
+    e.portal.core.subscribe((x) => events.push(x))
+    e.fake.failStart(4)
+    const t0 = e.clock.now().getTime()
+    await say(e, l, '你好')
+    const row = async (): Promise<any> => (await e.api('GET', '/links')).json.find((r: { id: string }) => r.id === l.id)
+    await drive(e, async () => (await row()).agent_status === 'retry', { stepMs: 100, what: '重试中' })
+    let r = await row()
+    assert.equal(r.chat_status, 'talk', '对方已来访，对话状态不随代理起落')
+    assert.equal(r.agent_info.retry.attempt, 1); assert.equal(r.agent_info.retry.total, 3)
+    assert.ok(Math.abs(Date.parse(r.agent_info.retry.next_at) - (t0 + 5000)) <= 1000, r.agent_info.retry.next_at)
+    assert.equal(r.agent_info.error.text, 'fake runner: start failed')
+    assert.ok(events.some((x) => x.type === 'link_updated' && x.link_id === l.id), '失败转入重试有推送')
+    assert.equal(r.display_status, undefined, '旧的合并状态已删除')
+    await drive(e, async () => (await row()).agent_status === 'failed', { what: '没起来' })
+    r = await row()
+    assert.equal(r.chat_status, 'talk')
+    assert.match(r.agent_info.error.text, /^起会话重试 3 次仍失败：fake runner: start failed/)
+    const d = (await e.api('GET', '/links/' + l.id)).json
+    assert.equal(d.agent_status, 'failed'); assert.deepEqual(d.agent_info, r.agent_info)
+    e.fake.reply('重试成功', { afterMs: 5000 })
+    assert.equal((await e.api('POST', '/links/' + l.id + '/retry-prepare')).status, 200)
+    assert.ok(['starting', 'working'].includes((await row()).agent_status), (await row()).agent_status)
+    await drive(e, async () => { const x = await row(); return x.agent_status === 'idle' && !!x.agent_info.last_turn_at }, { what: '空闲并带上一轮结束时间' })
   } finally { await e.close() }
 })

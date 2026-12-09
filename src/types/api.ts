@@ -1,6 +1,6 @@
 import type { AskAnswer, AskCancelReason, AskRecord, AskRequest } from './ask.js'
 import type { PortalEvent } from './events.js'
-import type { DisplayStatus, IsoTime, LinkId, LinkLimits, LinkRecord, LinkStatus, Mode, RunnerKind, Token } from './link.js'
+import type { AgentStatus, ChatStatus, IsoTime, LinkId, LinkLimits, LinkRecord, LinkStatus, Mode, RunnerKind, Token, UsageLimit } from './link.js'
 import type { ArtifactRecord, FileRecord, MessageRecord } from './message.js'
 import type { ScenarioManifest, ScenarioParam } from './scenario.js'
 import type { Settings } from './config.js'
@@ -73,7 +73,10 @@ export interface LinkRow {
   client: { ip?: string; host_name?: string }
   ip_lock: LinkRecord['ip_lock']
   scenario: string; params: Record<string, string>
-  display_status: DisplayStatus
+  chat_status: ChatStatus
+  agent_status: AgentStatus
+  /** 代理状态的附带信息，只给当前取值用得上的几项。 */
+  agent_info: AgentInfo
   /** 链接本身的状态（显示状态里的已过期、已收回也含已清理的链接）；管理台据此判断能否彻底删除。 */
   status: LinkStatus
   created_at: IsoTime
@@ -86,6 +89,27 @@ export interface LinkRow {
   progress_first?: string
   /** 发给对方的链接地址（同新建链接成功后的 url）；只在管理端返回。 */
   url: string
+}
+/**
+ * 代理状态的附带信息（PRD 2026-12-09 管理台两项状态 §信息项）；每项只在对应取值下出现。
+ * retry：重试中，attempt 是即将进行的第几次自动重试（= 已失败次数），total 是共几次；next_at 缺省表示门户重启后已不可知（即将重试）。
+ * error：重试中与没起来时最近一次失败的说明与时间（取自该链接事件日志）；取不到时缺省，管理台写「原因未记录」。
+ */
+export interface AgentInfo {
+  retry?: { attempt: number; total: number; next_at?: IsoTime }
+  error?: { text: string; at: IsoTime }
+  /** 干活中：本轮发出时间。 */
+  turn_sent_at?: IsoTime
+  /** 空闲：上一轮结束时间。 */
+  last_turn_at?: IsoTime
+  /** 等管理员回答：待答求助条数。 */
+  pending_asks?: number
+  /** 已暂停：哪一项上限。 */
+  paused_reason?: UsageLimit
+  /** 已接管、待接管：接管开始时间。 */
+  takeover_since?: IsoTime
+  /** 待接管且这一轮已中断（回合回到空闲）：接管要等取消接管后才会重新处理。 */
+  takeover_interrupted?: true
 }
 /** 宿主动作留痕：详情页「动作记录」一行（输入原文在内）。 */
 export interface ActionLogEntry { ts: string; action: string; exit_code: number | null; ms: number; input_bytes: number; output_bytes: number; input: string }
@@ -113,7 +137,9 @@ export interface LinkDetail {
   files_dir: string
   asks: AskRecord[]
   actions: LinkActions
-  display_status: DisplayStatus
+  chat_status: ChatStatus
+  agent_status: AgentStatus
+  agent_info: AgentInfo
   queued: boolean
   /** 发给对方的链接地址；只在管理端返回。 */
   url: string
@@ -143,7 +169,8 @@ export interface AdminFacade {
   listDirs(scenario: string, param: string, path?: string, q?: string): Promise<DirListing>
   /** 校验失败抛 ValidationError(errors[])。 */
   createLink(req: CreateLinkRequest): Promise<{ link: LinkRecord; url: string; words: string }>
-  listLinks(filter?: string): Promise<LinkRow[]>
+  /** scope 为 'all' 时连同一览已隐藏的、结束超过保留天数的链接一起返回（清除已结束链接用）；其余值等同缺省。 */
+  listLinks(scope?: string): Promise<LinkRow[]>
   linkDetail(id: LinkId): Promise<LinkDetail>
   extend(id: LinkId, days: number): Promise<void>
   revoke(id: LinkId): Promise<void>

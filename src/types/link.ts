@@ -11,9 +11,11 @@ export const isPurgeable = (s: string): s is PurgeableStatus => (PURGEABLE_STATU
 export interface LinkLimits { daily_turns: number | null; disk_mb: number; file_mb: number; exchange_mb: number }
 export type Mode = 'auto' | 'takeover_pending' | 'manual'
 export type RunnerKind = 'dwc' | 'claude' | 'fake'
-/** 管理台徽章，由 deriveDisplayStatus 推导；暂停与待答求助都显示为 help。 */
-export type DisplayStatus =
-  | 'preparing' | 'prepare_failed' | 'help' | 'work' | 'talk' | 'wait' | 'done' | 'expired' | 'revoked'
+/** 管理台的对话状态（对方那一侧走到哪了），由 engine/status.ts#deriveChatStatus 推导。 */
+export type ChatStatus = 'preparing' | 'prepare_failed' | 'expired' | 'revoked' | 'wait' | 'talk' | 'done'
+/** 管理台的代理状态（代理此刻在做什么），由 engine/status.ts#deriveAgentStatus 推导；顺序即优先级。 */
+export type AgentStatus =
+  | 'failed' | 'paused' | 'help' | 'manual' | 'takeover_pending' | 'retry' | 'queued' | 'starting' | 'working' | 'idle' | 'not_started' | 'stopped'
 export type UsageLimit = 'daily_turns' | 'disk' | 'file_size' | 'exchange_total'
 
 export interface LinkRecord {

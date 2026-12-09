@@ -116,7 +116,7 @@ flowchart TD
 | FR-026 | 三个监听：客户端 0.0.0.0（可配）、管理台 127.0.0.1、代理接口 127.0.0.1；管理台口令登录（所有请求校验 Host，写接口另校验 Origin 同源，登录失败全局计数、递增延迟、累计过多锁定）；客户端口上没有管理与代理路由；使用不存在令牌的请求按来源 IP 限流，持有有效令牌的请求不受影响（已彻底删除的令牌得 410、不计入限流，见 FR-058）。 |
 | FR-027 | 运行器抽象与三个实现：dwc（本机唯一启用）、直接 claude（本机配置禁用、能力声明不满足硬限定）、脚本化假运行器；dwc 命令前缀可配置（宿主 `dwc sub` / 座位内 `dwc-sub`）；核心逻辑不依赖具体运行器。 |
 | FR-028 | 配置：同时在线人数上限可配（默认不限）；席位由门户在配置的座位列表中按选座规则选定（场景可固定席位），模型、思考强度由场景指定（模型默认 opus）；运行期重载非法配置保留上一份可用配置并报错；附配置 Cheat Sheet。 |
-| FR-029 | 管理台「agent 一览」与链接详情：状态推导（含暂停、排队）、筛选、对方 IP（含锁）、「N 条求助等你回答」横幅、已结束链接保留 30 天；详情含对话（对方靠左，代理与管理员靠右；对话区一屏高、区内滚动、插话框贴底）、会话信息、产物（含预览可见范围说明）、往来文件、操作（运行日志、接管、延期 7 天、收回、撤销收回、合回源仓库、彻底删除，见 FR-058）；一览每行与详情标题栏的「复制链接」按钮复制发给对方的地址（进行中与自测链接显示，已过期与已收回不显示，剪贴板不可用时弹出可选中的文本框）；原型未覆盖的界面以设计 §7.1 文字为准。 |
+| FR-029 | 管理台「agent 一览」与链接详情：对话状态与代理状态两项分开推导与显示（§4.11，含接管、暂停、排队、重试中、没起来）、按两类分开的筛选、代理状态变化时推送重绘、对方 IP（含锁）、「N 条求助等你回答」横幅、已结束链接保留 30 天；详情含对话（对方靠左，代理与管理员靠右；对话区一屏高、区内滚动、插话框贴底）、会话信息、产物（含预览可见范围说明）、往来文件、操作（运行日志、接管、延期 7 天、收回、撤销收回、合回源仓库、彻底删除，见 FR-058）；一览每行与详情标题栏的「复制链接」按钮复制发给对方的地址（进行中与自测链接显示，已过期与已收回不显示，剪贴板不可用时弹出可选中的文本框）；原型未覆盖的界面以设计 §7.1 文字为准。 |
 | FR-030 | 管理台登录页与设置（管理员姓名，用于求助等待语）。 |
 | FR-031 | 浏览器直接对话入口 `<链接>/chat`：文字对话、上传文件与图片、下载代理发来的文件、点开产物链接；与 AI 路径同一组接口；对话区消息按 Markdown 渲染（标题、列表、表格、代码、链接等；消息文字不可信：不支持原始 HTML，链接只放行 http/https/mailto 与站内相对路径，不渲染图片）。管理台详情页的对话区同样渲染。 |
 | FR-032 | 宿主常驻：launchd 用户级服务模板（显式设置含 node 所在目录的 PATH）与命令行（初始化管理员口令、校验配置、检查防火墙端口池、启动）；服务在座位内运行时命令名可改为 dwc-sub 便于联调。 |
@@ -223,8 +223,10 @@ export type LinkStatus = 'preparing' | 'prepare_failed' | 'active' | 'expired' |
 export interface LinkLimits { daily_turns: number | null; disk_mb: number; file_mb: number; exchange_mb: number }
 export type Mode = 'auto' | 'takeover_pending' | 'manual';
 export type RunnerKind = 'dwc' | 'claude' | 'fake';
-export type DisplayStatus =                     // 管理台徽章，由 deriveDisplayStatus 推导
-  | 'preparing' | 'prepare_failed' | 'help' | 'work' | 'talk' | 'wait' | 'done' | 'expired' | 'revoked';   // 暂停与待答求助都显示为 help
+export type ChatStatus =                        // 管理台对话状态，由 deriveChatStatus 推导（§4.11）
+  | 'preparing' | 'prepare_failed' | 'expired' | 'revoked' | 'wait' | 'talk' | 'done';
+export type AgentStatus =                       // 管理台代理状态，由 deriveAgentStatus 推导（§4.11），顺序即优先级
+  | 'failed' | 'paused' | 'help' | 'manual' | 'takeover_pending' | 'retry' | 'queued' | 'starting' | 'working' | 'idle' | 'not_started' | 'stopped';
 
 export interface LinkRecord {
   id: LinkId; token: Token; agent_key: string;
@@ -578,8 +580,8 @@ deploy/                   launchd 模板与部署说明
 | `GET /scenarios` | 场景列表（`title, summary, card, params`）；`GET /scenarios/<名>/options?param=branch&project=…` 取依赖选项 |
 | `GET /scenarios/<名>/dirs?param=&path=&q=` | 目录选择器取数（FR-055），只读：`param` 须是该场景的 `dir` 参数（否则 404）；不带 `path` 列各根目录；带 `path`（绝对路径）列其子目录 → `{path, git, crumbs[{name,path}]（从根到当前，到根为止）, entries[{name, path, git}], truncated}`，`git` 标记在 `git: none` 时恒为 false；`path` 不在可浏览范围内、不存在、不是目录 403 |
 | `POST /links` | 建链接：`{scenario, params, label, ttl_days, runner, exclude_paths?, limits?, self_test?, request_id?}`（`limits.daily_turns` 可为 `null` 表示不限，其余三项为正整数） → `{link, url, words?}`（`words` 为「可复制给对方的话」；自测链接不返回）；端口池未装时 409 并带安装步骤（`preview_proxy` 开启时见 FR-061）；`request_id`（8–64 位字母数字与 `-_`，管理台每个新建弹层一个）相同的并发或 10 分钟内重发只建一条并返回同一份结果，失败不占用编号 |
-| `GET /links?status=` | 一览行：`id,label,client{ip,host_name},ip_lock,scenario,params,display_status,status（链接自身状态；显示状态里的已过期、已收回也含已清理的链接）,created_at,last_activity,expires_in_days,self_test,mode,paused,queued,progress_first?,url`（`url`：发给对方的链接地址，同建链接返回的 `url`，只在管理端返回、对方接口不含；`queued`：超出并发上限、首条消息在排队；`progress_first`：进度面板第一行，未上报时缺省） |
-| `GET /links/<id>` | 详情：链接（含 `progress`）、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性（含 `purge`：状态为 `revoked`、`expired`、`cleaned`、`prepare_failed`）、`url`（同一览行）、`files_dir`（往来文件实际所在目录）、`action_log`（最近 50 条宿主动作：`ts, action, exit_code, ms, input_bytes, output_bytes, input`，`input` 为输入原文）、`preview_via_portal`（`preview_proxy` 开启时为 true，此时产物里预览的 `url` 按当前配置现算；关闭时没有此字段，FR-061） |
+| `GET /links[?status=all]` | 一览行（缺省隐藏结束超过 `ended_list_days` 的链接，`status=all` 连同它们一起返回，供「清除已结束的链接…」；不按状态筛选，两组筛选在页面上做）：`id,label,client{ip,host_name},ip_lock,scenario,params,chat_status,agent_status,agent_info,status（链接自身状态；对话状态里的已过期、已收回也含已清理的链接）,created_at,last_activity,expires_in_days,self_test,mode,paused,queued,progress_first?,url`（`url`：发给对方的链接地址，同建链接返回的 `url`，只在管理端返回、对方接口不含；`queued`：超出并发上限、首条消息在排队；`progress_first`：进度面板第一行，未上报时缺省；`agent_info`：代理状态的附带信息，见 §4.11） |
+| `GET /links/<id>` | 详情：链接（含 `progress`）、`chat_status`、`agent_status`、`agent_info`（同一览行）、对话（含 `takeover` 标记）、会话信息、产物、往来文件、求助、操作可用性（含 `purge`：状态为 `revoked`、`expired`、`cleaned`、`prepare_failed`）、`url`（同一览行）、`files_dir`（往来文件实际所在目录）、`action_log`（最近 50 条宿主动作：`ts, action, exit_code, ms, input_bytes, output_bytes, input`，`input` 为输入原文）、`preview_via_portal`（`preview_proxy` 开启时为 true，此时产物里预览的 `url` 按当前配置现算；关闭时没有此字段，FR-061） |
 | `POST /links/<id>/extend` `…/restore` `…/unpause` `…/revoke` `…/retry-prepare` `…/ip-lock` | 延期 7 天（`{days:7}`；有效或已过期时可用；累计上限见设计 §3.4）、撤销收回（仅 `revoked` 且未清理）、恢复暂停（等同系统求助的「恢复并提高上限」）、收回、重试准备、锁定 / 解锁（`{locked:bool}`；无 IP 时 409） |
 | `DELETE /links/<id>` | 彻底删除（FR-058，§4.17）：仅 `revoked`、`expired`、`cleaned`、`prepare_failed`；其余状态 409，不存在 404，会话没能停下 409（什么都不删）→ `{ok:true}` |
 | `POST /links/purge` | 按状态批量彻底删除（FR-059）`{statuses:[…], ids?:[…]}` → `{deleted:[{id,label}], failed:[{id,label,reason}]}`；`statuses` 非数组、为空或含 `revoked`/`expired`/`prepare_failed` 以外的值 422，`ids` 不是字符串数组 422；`ids` 给出时只删状态在集合内且编号在名单里的链接，逐条执行、单条失败进 `failed` |
@@ -999,16 +1001,37 @@ resolvePreview(key, ip):
 
 ### 4.11 状态推导（`engine/status.ts`）
 
+管理台分两项显示：对话状态（对方那一侧走到哪了）与代理状态（代理此刻在做什么）。业务口径与验收见 `docs/spec/2026-12-09-agent-status-split-PRD.md`，界面见同名原型。
+
 ```text
-deriveDisplayStatus(link, asks, now):
+deriveChatStatus(link, now):                        # 顺序即优先级；不看代理此刻的状态
   link.status in (preparing, prepare_failed, expired, revoked) -> 同名
-  link.paused or any ask pending           -> help
-  turn.phase in (sending, running)         -> work
+  link.status == cleaned                   -> ended_reason == revoked ? revoked : expired
   client.first_seen is null                -> wait
   now - last_activity <= done_after_hours  -> talk
   else                                     -> done          # 仅展示，不改变链接状态或有效期
-last_activity = max(最后一条消息 ts, client.last_seen)
+last_activity = max(最后一条消息 ts（含代理与系统发给对方的）, client.last_seen)
+
+deriveAgentStatus(link, asks, turn, pending, live, now):   # 顺序即优先级
+  link.status in (preparing, prepare_failed) -> not_started
+  link.status != active                     -> stopped
+  agent.runner_failed                       -> failed
+  link.paused                               -> paused       # 暂停的系统求助不再显示成 help
+  any ask pending                           -> help
+  mode == manual                            -> manual
+  mode == takeover_pending                  -> takeover_pending
+  turn idle and not live.starting and pending and agent.start_failures > 0
+    and (live.retry_at 缺省 or now < live.retry_at) -> retry   # 重试次数 > 0 本身不算
+  live.queued and turn idle and not live.starting -> queued
+  live.starting or turn sending or (turn idle and pending) -> starting
+  turn running                              -> working
+  agent.session_name ? idle : not_started
+pending = 队列里有 pending 条目；live = turns.agentLive(id) = {starting, queued, retry_at?}
 ```
+
+- `live` 只在门户运行期间可知：`starting` 是已占到名额、正在选座与起会话；`retry_at` 是下一次自动重试的时刻，门户重启后丢失（此时 `retry` 显示「即将重试」，重启恢复随即重试）。
+- `agent_info` 只给当前取值用得上的项：`retry {attempt = start_failures, total = 重试次数上限, next_at?}` 与 `error`（重试中取该链接事件日志里最近一条自动重试记录 `runner_retry` 的失败说明，不含管理员重试那条）；`failed` 的 `error` 取最近一条 `alert:runner_failed` 或 `alert:send_unverified`；`turn_sent_at`（working）、`last_turn_at`（idle）、`pending_asks`（help）、`paused_reason`（paused）、`takeover_since`（manual、takeover_pending）、`takeover_interrupted`（takeover_pending 且回合已回到空闲）。
+- 推送：回合状态每次写入（`setTurn`）、失败转入重试、占到名额进入起会话都发 `link_updated`；详情页另在求助新增、答复、取消时重新取数。
 
 ### 4.12 用量上限与兜底定时器（`engine/usage.ts`、`engine/escalation.ts`）
 
@@ -1285,7 +1308,7 @@ stateDiagram-v2
 | AC-035 | 管理台：未登录访问管理接口 401；登录后写接口校验 Origin 与 Host（伪造 Origin 403）；监听地址为 127.0.0.1；客户端端口上的管理与代理路由 404；使用不存在令牌的请求同 IP 一分钟内 20 次后 429，持有有效令牌的请求不受影响；登录失败的延迟递增，10 分钟内 20 次失败后锁定登录并告警（AC-059）。 | FR-026、FR-030 |
 | AC-036 | 假运行器与 dwc 运行器同一接口通过同一组契约测试；dwc 运行器的 run/send/result/stop 输出解析用固定样本；命令前缀改为 dwc-sub 后命令行相应变化；直接 claude 运行器能力声明为非硬限定，配置禁用时无法选择。 | FR-027 |
 | AC-037 | 配置：并发上限默认不限、设值后超出的首条消息排队且管理台显示排队数；场景指定的模型出现在运行器参数里，缺省模型为 opus；非法重载保留上一份可用配置并产生操作员可见错误；座位列表为空时 dwc 运行器启用被拒。 | FR-028 |
-| AC-038 | agent 一览：状态由推导规则得出（等管理员回答含暂停、代理在干活、对话中、等待对方打开、已完成、已过期、已收回）；「已完成」不改变有效期；筛选芯片计数正确；已结束链接 30 天后从默认列表隐藏；详情页标题栏为返回键、标题、状态徽章依次靠左排列、退出键在最右；详情页对话区占满视口高度减标题栏、消息列表在区内独立滚动、插话输入框固定在对话区底部，打开时滚到最新一条，新消息到达时只有管理员停在底部附近才自动跟随，往上翻看时不打断并显示「有新消息」、点一下回到最新；对话左右布局、会话信息（续用次数、累计时长）、产物、往来文件、操作齐全；一览每行（已过期与已收回除外）与详情标题栏有「复制链接」按钮，点击把 `url` 写进剪贴板、提示「已复制」、不触发整行跳转，剪贴板不可用时弹出可选中的文本框；一览行与详情的 `url` 等于建链接返回的 `url`，对方接口不含 `url` 字段。 | FR-029 |
+| AC-038 | agent 一览：对话、代理两项状态按 §4.11 推导，「对话」「代理」两列各一枚徽章，接管、排队、暂停只作为代理状态出现、不单挂标；代理重试中在徽章后显示「第 n/m 次 · 下次时间」（不可知时「即将重试」），重试中与没起来的徽章悬停显示失败原因；对话、代理两组筛选芯片取交集，芯片计数按另一组当前选择计算，筛空时可清除筛选；代理状态变化（失败转重试、进入起会话、发出、开始干活、回合结束）推送后页面重绘；「已完成」不改变有效期；已结束链接 30 天后从默认列表隐藏；详情页标题栏为返回键、标题、「对话」「代理」两枚带名称的徽章依次靠左排列、退出键在最右；「代理与会话」卡依次为对话状态、代理状态（带附带说明）；代理没起来时对话列顶部有带原因与「重试起会话」的横幅；详情页对话区占满视口高度减标题栏、消息列表在区内独立滚动、插话输入框固定在对话区底部，打开时滚到最新一条，新消息到达时只有管理员停在底部附近才自动跟随，往上翻看时不打断并显示「有新消息」、点一下回到最新；对话左右布局、会话信息（续用次数、累计时长）、产物、往来文件、操作齐全；一览每行（已过期与已收回除外）与详情标题栏有「复制链接」按钮，点击把 `url` 写进剪贴板、提示「已复制」、不触发整行跳转，剪贴板不可用时弹出可选中的文本框；一览行与详情的 `url` 等于建链接返回的 `url`，对方接口不含 `url` 字段。 | FR-029 |
 | AC-039 | 登录页与设置：口令错误提示、登录后跳转；设置里改管理员姓名，下一次求助的等待语使用新姓名。 | FR-030、FR-012 |
 | AC-040 | 浏览器对话入口：不借助 AI 客户端即可收发文字、上传文件与图片、下载代理发来的文件、点开产物链接，且调用的是同一组客户端接口；对话页与管理台详情的消息气泡按 Markdown 渲染成元素，原始 HTML、危险协议链接、嵌在代码块与表格里的 HTML 都不产生可执行内容。 | FR-031 |
 | AC-041 | 部署：launchd 模板可渲染并通过 plutil 校验，且 `EnvironmentVariables.PATH` 含配置的 node 所在目录；任务书与代理命令里 node 为绝对路径；init-admin 写入口令哈希；check-config 对非法配置给出可读错误；服务在宿主启动后三个监听都起来。 | FR-032、FR-026 |

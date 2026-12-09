@@ -62,15 +62,15 @@ const ask = (id: string, over: Partial<AskView> = {}): AskView => ({
 
 function makeWorld(): World {
   const link = sampleLink({ label: '产品经理甲', client: { ip: '192.168.50.31', host_name: '甲的电脑', ips_seen: [] }, params: { project: 'Ace', branch: 'feat/x' } })
-  const row = (id: string, label: string, st: LinkRow['display_status'], over: Partial<LinkRow> = {}): LinkRow => ({
+  const row = (id: string, label: string, st: LinkRow['chat_status'], ag: LinkRow['agent_status'], over: Partial<LinkRow> = {}): LinkRow => ({
     id, label, client: { ip: '10.0.0.' + id.length }, ip_lock: { locked: false }, scenario: 'prd', params: { project: 'Ace', branch: 'feat/' + id },
-    display_status: st, status: st === 'expired' || st === 'revoked' || st === 'prepare_failed' ? st : 'active', created_at: new Date().toISOString(), expires_in_days: 7, self_test: false, mode: 'auto', queued: false, url: 'http://192.168.50.20:7300/l/TOK' + id, last_activity: new Date().toISOString(), ...over,
+    chat_status: st, agent_status: ag, agent_info: {}, status: st === 'expired' || st === 'revoked' || st === 'prepare_failed' ? st : 'active', created_at: new Date().toISOString(), expires_in_days: 7, self_test: false, mode: 'auto', queued: false, url: 'http://192.168.50.20:7300/l/TOK' + id, last_activity: new Date().toISOString(), ...over,
   })
   return {
     authed: false, me: { admin_name: '管理员' }, calls: [], es: null, mergeConflictOnce: false,
-    rows: [row('a', '产品经理甲', 'work'), row('bb', '产品经理乙', 'help'), row('ccc', '产品经理丙', 'work'), row('dddd', '产品经理丁', 'expired')],
+    rows: [row('a', '产品经理甲', 'talk', 'working'), row('bb', '产品经理乙', 'talk', 'help'), row('ccc', '产品经理丙', 'talk', 'working'), row('dddd', '产品经理丁', 'expired', 'stopped')],
     detail: {
-      link, display_status: 'work', messages: [msg(1, 'client', '我想给开票加红冲'), msg(2, 'agent', '先确认三件事'), msg(3, 'admin', '金额不能大于原发票'), msg(4, 'system', '代理开始整理 PRD')],
+      link, chat_status: 'talk', agent_status: 'working', agent_info: { turn_sent_at: new Date(Date.now() - 120_000).toISOString() }, messages: [msg(1, 'client', '我想给开票加红冲'), msg(2, 'agent', '先确认三件事'), msg(3, 'admin', '金额不能大于原发票'), msg(4, 'system', '代理开始整理 PRD')],
       session: { name: 'ps-1', turns: 4, resumes: 1, running_ms: 7_200_000, runner_failed: false }, artifacts: [
         { id: 'art_1', kind: 'preview', title: '原型预览', note: '3 页', registered_at: '', url: 'http://192.168.50.20:7311/', port: 7311, reachable: true }],
       files: [{ id: 'f_1', name: '流程图.png', bytes: 2048, sha256: 'x', ts: '2026-11-26T02:05:00.000Z', direction: 'client_to_agent' },
@@ -234,23 +234,25 @@ describe('管理台冒烟', () => {
     w.rows[1].ip_lock = { locked: true, ip: '10.0.0.2' }
     const t = await boot({ world: w })
     const ths = t.all('table.ap-table th'), cols = t.all('table.ap-table col'), tds = t.all('#ap-rows tr')[0].children
-    assert.equal(ths.length, 9)
-    assert.equal(cols.length, 9)
-    assert.equal(tds.length, 9)
+    assert.equal(ths.length, 10)
+    assert.deepEqual(ths.map((x) => x.textContent).slice(5, 7), ['对话', '代理'])
+    assert.equal(cols.length, 10)
+    assert.equal(tds.length, 10)
     const widths = cols.map((c) => Number(/width:(\d+)%/.exec(c.getAttribute('style')!)![1]))
     assert.equal(widths.reduce((a, b) => a + b, 0), 100)
     assert.equal(t.all('img').length, 0)
     assert.match(t.all('#ap-rows tr')[0].textContent, /<img src=x onerror=alert\(1\)>/)
-    const chips = Object.fromEntries(t.all('.ap-chip').map((c) => [c.getAttribute('data-filter'), c.textContent]))
-    assert.equal(chips.all, '全部 4')
-    assert.equal(chips.work, '代理在干活 2')
-    assert.equal(chips.help, '等管理员回答 1')
-    assert.equal(chips.end, '已过期 / 已收回 1')
-    assert.equal(chips.done, '已完成 0')
-    t.q('.ap-chip[data-filter=work]').click()
+    const chip = (g: string, k: string) => t.q('.ap-chip[data-group=' + g + '][data-filter=' + k + ']')
+    assert.equal(chip('chat', 'all').textContent, '全部 4')
+    assert.equal(chip('chat', 'talk').textContent, '对话中 3')
+    assert.equal(chip('chat', 'end').textContent, '已过期 / 已收回 1')
+    assert.equal(chip('chat', 'done').textContent, '已完成 0')
+    assert.equal(chip('agent', 'work').textContent, '启动中 / 干活中 2')
+    assert.equal(chip('agent', 'help').textContent, '等管理员回答 1')
+    chip('agent', 'work').click()
     assert.equal(t.all('#ap-rows tr').length, 2)
     assert.equal(t.all('#ap-rows tr .ap-lock.is-locked').length, 0, '没锁的行是空心锁')
-    t.q('.ap-chip[data-filter=help]').click()
+    chip('agent', 'help').click()
     assert.equal(t.all('#ap-rows tr .ap-lock.is-locked').length, 1, '锁定的链接是实心锁')
   })
 
@@ -448,8 +450,8 @@ describe('管理台冒烟', () => {
   it('一览：每行「复制链接」按钮——结束态不出现，点击写剪贴板、提示已复制、不跳转；剪贴板不可用时给可选中文本框', async () => {
     const w = makeWorld()
     w.rows[1].self_test = true
-    w.rows[3].display_status = 'revoked'
-    w.rows.push({ ...w.rows[0], id: 'eeeee', label: '产品经理戊', display_status: 'expired', url: 'http://192.168.50.20:7300/l/TOKeeeee' })
+    w.rows[3].chat_status = 'revoked'
+    w.rows.push({ ...w.rows[0], id: 'eeeee', label: '产品经理戊', chat_status: 'expired', agent_status: 'stopped', url: 'http://192.168.50.20:7300/l/TOKeeeee' })
     const t = await boot({ world: w })
     const copyBtn = (i: number) => t.all('#ap-rows tr')[i].querySelector('[data-act=copy-link]')
     assert.ok(copyBtn(0), '进行中的链接有复制按钮')
@@ -487,7 +489,7 @@ describe('管理台冒烟', () => {
     await t.go('#/links/lk_00000001')
     assert.equal(doc.body.querySelector('[data-act=purge]'), null, '进行中的链接没有彻底删除')
     for (const st of ['expired', 'revoked', 'prepare_failed'] as const) {
-      t.w.detail.link.status = st; t.w.detail.display_status = st; t.w.detail.actions.purge = true
+      t.w.detail.link.status = st; t.w.detail.chat_status = st; t.w.detail.actions.purge = true
       await t.go('#/links'); await t.go('#/links/lk_00000001')
       assert.ok(t.q('[data-act=purge]').className.includes('ap-danger'), st + '：危险样式')
     }
@@ -512,9 +514,9 @@ describe('管理台冒烟', () => {
     const w = makeWorld()
     const base = w.rows[3] // dddd：已过期
     w.rows[3] = { ...base, status: 'expired' }
-    w.rows.push({ ...base, id: 'r1', label: '已收回的甲', display_status: 'revoked', status: 'revoked' },
-      { ...base, id: 'p1', label: '准备失败的乙', display_status: 'prepare_failed', status: 'prepare_failed' },
-      { ...base, id: 'c1', label: '已清理的丙', display_status: 'expired', status: 'cleaned' })
+    w.rows.push({ ...base, id: 'r1', label: '已收回的甲', chat_status: 'revoked', status: 'revoked' },
+      { ...base, id: 'p1', label: '准备失败的乙', chat_status: 'prepare_failed', agent_status: 'not_started', status: 'prepare_failed' },
+      { ...base, id: 'c1', label: '已清理的丙', chat_status: 'expired', status: 'cleaned' })
     const t = await boot({ world: w })
     assert.equal(t.q('[data-act=open-purge]').visible, true)
     t.q('[data-act=open-purge]').click()
@@ -557,17 +559,18 @@ describe('管理台冒烟', () => {
     const t = await boot()
     await t.go('#/links/lk_00000001')
     assert.ok(t.q('#ap-detail-copy [data-act=copy-link]'))
-    t.w.detail.display_status = 'expired'
+    t.w.detail.chat_status = 'expired'
     await t.go('#/links')
     await t.go('#/links/lk_00000001')
     assert.equal(doc.body.querySelector('#ap-detail-copy [data-act=copy-link]'), null)
   })
 
-  it('一览：IP 悬停电脑名，锁图标可点且先确认；已接管与排队标出，顶部有排队数（FR-029 FR-008 AC-037）', async () => {
+  it('一览：IP 悬停电脑名，锁图标可点且先确认；接管与排队是代理状态的取值、不再单挂标，顶部有排队数（FR-029 FR-008 AC-037）', async () => {
     const w = makeWorld()
     w.rows[0].client = { ip: '10.0.0.5', host_name: '甲的电脑' }
-    w.rows[1].mode = 'manual'
-    w.rows[2].mode = 'takeover_pending'; w.rows[2].queued = true
+    w.rows[1].mode = 'manual'; w.rows[1].agent_status = 'manual'
+    w.rows[2].mode = 'takeover_pending'; w.rows[2].agent_status = 'takeover_pending'; w.rows[2].queued = true
+    w.rows.push({ ...w.rows[0], id: 'q', label: '产品经理排', agent_status: 'queued', queued: true })
     const t = await boot({ world: w })
     const first = t.all('#ap-rows tr')[0]
     assert.equal(first.querySelector('[data-col=ip] .ap-ip')!.getAttribute('title'), '电脑名：甲的电脑')
@@ -575,20 +578,25 @@ describe('管理台冒烟', () => {
     t.q('.ap-modal [data-act=confirm]').click()
     await flush()
     assert.deepEqual(t.w.calls.find((c) => c.path === '/links/a/ip-lock')!.body, { locked: true })
-    assert.match(t.all('#ap-rows tr')[1].textContent, /已接管/)
-    assert.match(t.all('#ap-rows tr')[2].textContent, /待接管/); assert.match(t.all('#ap-rows tr')[2].textContent, /排队中/)
-    assert.doesNotMatch(t.all('#ap-rows tr')[0].textContent, /排队中|已接管/)
-    assert.equal(t.q('#ap-queued').visible, true); assert.match(t.q('#ap-queued').textContent, /^1 个链接在排队/)
+    const agentCell = (i: number) => t.all('#ap-rows tr')[i].querySelector('[data-col=agent]')!
+    assert.equal(agentCell(1).textContent, '已接管')
+    assert.equal(agentCell(2).textContent, '待接管', '待接管优先于排队，且不再单挂排队标')
+    assert.equal(agentCell(4).textContent, '排队中')
+    assert.equal(t.all('#ap-rows [data-tag]').length, 0, '徽章旁不再单挂接管、排队标')
+    assert.equal(t.q('#ap-queued').visible, true); assert.match(t.q('#ap-queued').textContent, /^2 个链接在排队/)
   })
 
-  it('详情：接管等待中可取消接管；已接管与排队标出（FR-015 FR-029）', async () => {
+  it('详情：接管等待中可取消接管；代理状态显示待接管与附带说明，这一轮中断时说明改写（FR-015 FR-029）', async () => {
     const t = await boot()
-    t.w.detail.link.mode = 'takeover_pending'
+    t.w.detail.link.mode = 'takeover_pending'; t.w.detail.agent_status = 'takeover_pending'; t.w.detail.agent_info = {}
     t.w.detail.actions.cancel_takeover = true; t.w.detail.actions.takeover = false
-    t.w.detail.queued = true
     await t.go('#/links/lk_00000001')
     assert.match(t.q('#ap-banner').textContent, /接管等待中/)
-    assert.match(t.q('.ap-side').textContent, /待接管/); assert.match(t.q('.ap-side').textContent, /排队中/)
+    assert.match(t.q('.ap-side').textContent, /待接管/)
+    assert.equal(t.q('#ap-agent-note').textContent, '代理这一轮还在干活，交付后生效')
+    t.w.detail.agent_info = { takeover_interrupted: true }
+    await t.go('#/links'); await t.go('#/links/lk_00000001')
+    assert.match(t.q('#ap-agent-note').textContent, /代理这一轮中断了，接管还没生效/)
     t.q('#ap-banner [data-act=cancel-takeover]').click()
     await flush()
     assert.ok(t.w.calls.some((c) => c.method === 'POST' && c.path === '/links/lk_00000001/cancel-takeover'))
@@ -983,7 +991,7 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     assert.match(t.q('.app-bar .app-title').textContent, /返回/)
     assert.match(t.q('.app-bar .app-title').textContent, /产品经理甲 · feat\/x/)
     assert.equal(t.all('.app-bar .app-title [data-act=back]').length, 1)
-    assert.match(t.q('.app-bar #ap-detail-badge').textContent, /代理在干活/)
+    assert.equal(t.q('.app-bar #ap-detail-badge').textContent, '对话对话中代理干活中')
     assert.equal(t.all('.screen [data-act=back]').length, 0, '返回键只在标题栏')
     t.q('.app-bar [data-act=back]').click()
     await flush()
@@ -1054,13 +1062,15 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     } finally { doc.createElement = orig }
   })
 
-  it('一览：筛选芯片顺序与原型一致，已过期与已收回合为一枚；横幅按钮与计数的写法', async () => {
+  it('一览：筛选分对话、代理两组，顺序与原型一致，已过期与已收回合为一枚；横幅按钮与计数的写法', async () => {
     const w = makeWorld()
-    w.rows.push({ ...w.rows[0], id: 'e', label: '产品经理戊', display_status: 'revoked' })
+    w.rows.push({ ...w.rows[0], id: 'e', label: '产品经理戊', chat_status: 'revoked', agent_status: 'stopped' })
     const t = await boot({ world: w })
-    assert.deepEqual(t.all('.ap-chip').map((c) => c.getAttribute('data-filter')), ['all', 'help', 'work', 'talk', 'wait', 'done', 'end'])
-    assert.equal(t.q('.ap-chip[data-filter=end]').textContent, '已过期 / 已收回 2')
-    t.q('.ap-chip[data-filter=end]').click()
+    assert.deepEqual(t.all('.ap-chip[data-group=chat]').map((c) => c.getAttribute('data-filter')), ['all', 'wait', 'talk', 'done', 'prep', 'end'])
+    assert.deepEqual(t.all('.ap-chip[data-group=agent]').map((c) => c.getAttribute('data-filter')), ['all', 'failed', 'help', 'paused', 'retry', 'work', 'queued', 'takeover', 'idle', 'not_started'])
+    assert.deepEqual(t.all('.ap-frow .ap-flab').map((x) => x.textContent), ['对话', '代理'])
+    assert.equal(t.q('.ap-chip[data-group=chat][data-filter=end]').textContent, '已过期 / 已收回 2')
+    t.q('.ap-chip[data-group=chat][data-filter=end]').click()
     assert.equal(t.all('#ap-rows tr').length, 2)
     t.w.pending = [ask('ask_1')]
     t.w.es!.emit({ type: 'help_new', link_id: 'lk_00000001', ask_id: 'ask_1' })
@@ -1071,13 +1081,69 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     assert.equal(go.classList.contains('ap-primary'), false, '原型里去回答是普通按钮')
   })
 
+  it('一览：代理状态的重试简写与失败原因悬停；两组筛选取交集、计数按另一组联动；筛空时可清除筛选（PRD 2026-12-09 两项状态）', async () => {
+    const w = makeWorld()
+    const next = new Date(2026, 11, 9, 14, 35, 20).toISOString()
+    w.rows[0].agent_status = 'retry'; w.rows[0].agent_info = { retry: { attempt: 2, total: 3, next_at: next }, error: { text: '没有可用席位', at: next } }
+    w.rows[1].agent_status = 'failed'; w.rows[1].agent_info = { error: { text: '起会话重试 3 次仍失败：x', at: next } }
+    w.rows[2].chat_status = 'wait'; w.rows[2].agent_status = 'retry'; w.rows[2].agent_info = { retry: { attempt: 1, total: 3 } }
+    const t = await boot({ world: w })
+    const agentCell = (i: number) => t.all('#ap-rows tr')[i].querySelector('[data-col=agent]')!
+    assert.equal(agentCell(0).textContent, '重试中第 2/3 次 · 14:35:20')
+    assert.equal(agentCell(0).querySelector('.ap-badge')!.getAttribute('title'), '没有可用席位')
+    assert.equal(agentCell(1).textContent, '没起来', '只有重试中跟简写')
+    assert.equal(agentCell(1).querySelector('.ap-badge')!.getAttribute('title'), '起会话重试 3 次仍失败：x')
+    assert.ok(agentCell(1).querySelector('.ap-badge')!.classList.contains('ap-b-bad'))
+    assert.equal(agentCell(2).textContent, '重试中第 1/3 次 · 即将重试', '门户重启后下次时间不可知')
+    assert.equal(t.all('#ap-rows tr')[2].querySelector('[data-col=chat]')!.textContent, '等待对方打开', '对话状态不随代理起落')
+    const chip = (g: string, k: string) => t.q('.ap-chip[data-group=' + g + '][data-filter=' + k + ']')
+    chip('chat', 'talk').click()
+    assert.equal(chip('agent', 'retry').textContent, '重试中 1', '代理组计数按对话中重新计算')
+    assert.equal(chip('chat', 'wait').textContent, '等待对方打开 1')
+    chip('agent', 'retry').click()
+    assert.deepEqual(t.all('#ap-rows tr').map((r) => r.getAttribute('data-link')), ['a'])
+    assert.equal(chip('chat', 'wait').textContent, '等待对方打开 1', '对话组计数按重试中计算')
+    chip('chat', 'done').click()
+    assert.equal(t.all('#ap-rows tr').length, 0)
+    assert.equal(t.q('#ap-empty').visible, true)
+    t.q('#ap-empty [data-act=clear-filter]').click()
+    assert.equal(t.all('#ap-rows tr').length, 4)
+    assert.equal(t.q('#ap-empty').visible, false)
+    assert.ok(chip('chat', 'all').classList.contains('is-on') && chip('agent', 'all').classList.contains('is-on'))
+  })
+
+  it('详情：代理没起来时对话列顶部有横幅与原因，点重试起会话；代理状态区两行带附带说明；求助事件触发重新取数', async () => {
+    const t = await boot()
+    t.w.detail.agent_status = 'failed'
+    t.w.detail.agent_info = { error: { text: '运行器拒绝启动（no_confine）：x', at: '2026-12-09T06:37:00.000Z' } }
+    t.w.detail.actions.retry_prepare = true
+    await t.go('#/links/lk_00000001')
+    assert.equal(t.q('#ap-runner-failed').visible, true)
+    assert.match(t.q('#ap-runner-failed').textContent, /代理没有起来：运行器拒绝启动（no_confine）：x/)
+    assert.deepEqual(t.all('.ap-side .ap-kv dt').slice(0, 2).map((x) => x.textContent), ['对话状态', '代理状态'])
+    assert.match(t.q('#ap-agent-note').textContent, /不再自动重试，需要你点「重试起会话」原因：运行器拒绝启动/)
+    assert.match(t.q('.app-bar #ap-detail-badge').textContent, /代理没起来/)
+    t.q('#ap-runner-failed [data-act=retry-runner]').click()
+    await flush()
+    assert.ok(t.w.calls.some((c) => c.method === 'POST' && c.path === '/links/lk_00000001/retry-prepare'))
+    t.w.detail.agent_status = 'help'; t.w.detail.agent_info = { pending_asks: 2 }; t.w.detail.actions.retry_prepare = false
+    t.w.es!.emit({ type: 'help_new', link_id: 'lk_00000001', ask_id: 'ask_9' })
+    await flush()
+    assert.equal(t.q('#ap-runner-failed').visible, false)
+    assert.match(t.q('#ap-agent-note').textContent, /^2 条求助等你回答/)
+    t.w.detail.agent_status = 'failed'; t.w.detail.agent_info = {}
+    t.w.es!.emit({ type: 'link_updated', link_id: 'lk_00000001' })
+    await flush()
+    assert.match(t.q('#ap-runner-failed').textContent, /原因未记录/)
+  })
+
   it('一览：行的单元格结构——头像、IP 小字与锁（空心实心两个图标）、项目与分支分段等宽、剩余天数、查看按钮', async () => {
     const w = makeWorld()
     w.rows[0].client = { ip: '10.0.0.5', host_name: '甲的电脑' }
     w.rows[0].expires_in_days = 12
     w.rows[0].progress_first = '当前：第 2 步'
     w.rows[1].client = {}; delete w.rows[1].last_activity; w.rows[1].created_at = new Date(Date.now() - 86_400_000).toISOString()
-    w.rows[3].display_status = 'expired'
+    w.rows[3].chat_status = 'expired'
     const t = await boot({ world: w })
     const [r0, r1, , r3] = t.all('#ap-rows tr')
     const c0 = r0.children
@@ -1090,16 +1156,16 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     assert.equal(c0[3].textContent, 'Ace · feat/a')
     assert.equal(c0[4].textContent, '当前：第 2 步', '进度列显示进度面板第一行')
     assert.equal(r1.children[4].textContent, '', '未上报的行进度列为空')
-    assert.equal(c0[7].textContent, '剩 12 天')
-    const open = c0[8].querySelector('[data-act=open-link]')!
+    assert.equal(c0[8].textContent, '剩 12 天')
+    const open = c0[9].querySelector('[data-act=open-link]')!
     assert.equal(open.textContent, '查看')
-    assert.equal(c0[8].classList.contains('ap-right'), true)
-    assert.ok(c0[8].querySelector('[data-act=copy-link]'), '操作列在「查看」旁有复制链接')
+    assert.equal(c0[9].classList.contains('ap-right'), true)
+    assert.ok(c0[9].querySelector('[data-act=copy-link]'), '操作列在「查看」旁有复制链接')
     assert.equal(r1.children[1].querySelector('.ap-lock'), null, '还没上报 IP 的行不显示锁')
     assert.equal(r1.children[1].textContent, '—')
-    assert.match(r1.children[6].textContent, /^昨天 \d{2}:\d{2} 创建$/)
-    assert.equal(r3.children[7].textContent, '已过期')
-    assert.equal(r3.children[7].classList.contains('ap-muted'), true)
+    assert.match(r1.children[7].textContent, /^昨天 \d{2}:\d{2} 创建$/)
+    assert.equal(r3.children[8].textContent, '已过期')
+    assert.equal(r3.children[8].classList.contains('ap-muted'), true)
   })
 
   it('详情：侧栏会话信息按原型分行；产物有打开与文件操作；往来文件的操作在文字列里；运行日志是右侧抽屉', async () => {
@@ -1107,7 +1173,7 @@ describe('管理台对照原型（问题 5：结构与类名）', () => {
     t.w.detail.link.workspace = { root: '/Users/x/agent-portal/work/k7', inbox: '/i', preview: '/p', project: 'Ace' }
     t.w.detail.artifacts.push({ id: 'art_2', kind: 'file', title: '方案', note: '', registered_at: new Date().toISOString(), file_id: 'f_2' })
     await t.go('#/links/lk_00000001')
-    assert.deepEqual(t.all('.ap-kv dt').map((e) => e.textContent), ['代理状态', '运行方式', '对方电脑', '会话', '链接有效期', '工作区'])
+    assert.deepEqual(t.all('.ap-kv dt').map((e) => e.textContent), ['对话状态', '代理状态', '运行方式', '对方电脑', '会话', '链接有效期', '工作区'])
     assert.match(t.q('.ap-kv').textContent, /已续用 1 次，累计 2 小时 0 分钟/)
     assert.match(t.q('.ap-kv').textContent, /剩 \d+ 天（\d{2}-\d{2} 到期）/)
     assert.equal(t.q('.ap-kv .ap-mono').textContent, '/Users/x/agent-portal/work/k7')

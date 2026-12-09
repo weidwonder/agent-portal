@@ -488,3 +488,16 @@ body{min-height:100vh}
 .ap-progress-body{margin:6px 0 0;font-family:var(--font-mono,ui-monospace,Menlo,monospace);font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
 .ap-purge-list{max-height:220px;overflow-y:auto;margin:0;padding-left:18px;font-size:13px}
 .ap-purge-row{justify-content:flex-end}.ap-purge-opt{display:inline-flex;align-items:center;gap:4px;font-size:13px;margin-right:12px}
+/* 对话状态与代理状态分开显示（docs/spec/2026-12-09-agent-status-split-prototype.html） */
+.ap-b-bad{background:color-mix(in srgb,var(--destructive) 12%,white);color:var(--destructive);font-weight:600}
+.ap-b-idle{background:var(--muted);color:var(--foreground)}
+.ap-named{display:inline-flex;align-items:center;gap:4px;margin-left:10px}
+.ap-named-k{font-size:11px;color:var(--muted-foreground);font-weight:400}
+.ap-sub-inline{margin-left:6px;font-size:11.5px;color:var(--muted-foreground)}
+.ap-filters{display:flex;flex-direction:column;gap:8px}
+.ap-frow{display:flex;align-items:center;gap:10px}
+.ap-flab{flex:none;width:30px;font-size:12px;color:var(--muted-foreground);text-align:right}
+.ap-banner-bad{background:color-mix(in srgb,var(--destructive) 8%,white);border-color:color-mix(in srgb,var(--destructive) 35%,white)}
+.ap-banner-bad .icon{color:var(--destructive)}
+.ap-agentnote{margin-top:4px;font-size:12px;color:var(--muted-foreground);line-height:1.5}
+.ap-emptybox{display:flex;align-items:center;gap:10px;padding:18px 16px}
